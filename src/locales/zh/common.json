@@ -1,0 +1,12 @@
+{
+  "app_name": "HONGTA Tracker",
+  "app_name_zh": "跟踪系统",
+  "app_subtitle": "Control Tower 控制塔 · v0.1.0",
+  "loading": "加载中…",
+  "save": "保存",
+  "cancel": "取消",
+  "logout": "退出",
+  "language": "语言",
+  "coming_soon": "此页面尚未搭建。流程以 Testing 为准，稍后补齐界面。",
+  "error": "出错了"
+}

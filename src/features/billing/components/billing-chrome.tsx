@@ -1,0 +1,180 @@
+import { useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { JOB_OWNERS } from "@/constants/order-types";
+import { JobDocLink } from "@/features/jobs/components/job-doc-link";
+import { useFilteredJobs, useSaveJob } from "@/shared/queries/job.query";
+import { emptyJob } from "@/shared/services/job.service";
+import { useUiStore } from "@/shared/stores/ui-store";
+import { downloadCsv, JOB_CSV_TEMPLATE, jobsToCsvRows, parseCsv } from "@/util/csv";
+
+const SELECT_CLASS =
+  "h-8 rounded-md border border-input bg-card px-2 text-[12px] text-foreground outline-none focus-visible:border-ring";
+
+export function BillingChrome() {
+  const { t } = useTranslation("billing");
+  const { t: tNav } = useTranslation("nav");
+  const { data: jobs, all } = useFilteredJobs();
+  const openNewJob = useUiStore((state) => state.openNewJob);
+  const filter = useUiStore((state) => state.billingFilter);
+  const setBillingFilter = useUiStore((state) => state.setBillingFilter);
+  const saveJob = useSaveJob();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+
+  const hits = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q || !jobs) return [];
+    return jobs.filter((job) =>
+      [job.qtNo, job.soNo, job.customerName, job.owner, job.currentStage].join(" ").toLowerCase().includes(q),
+    );
+  }, [jobs, query]);
+
+  function exportJobs(openOnly: boolean) {
+    const source = (openOnly ? (jobs ?? []).filter((job) => !job.closeStatus) : jobs) ?? [];
+    downloadCsv(openOnly ? "hongta-open.csv" : "hongta-jobs.csv", jobsToCsvRows(source));
+    toast.success(t("chrome.exported"));
+  }
+
+  async function onImportFile(file: File) {
+    const text = await file.text();
+    const rows = parseCsv(text);
+    let count = 0;
+    for (const row of rows) {
+      if (!row.customerName && !row.qtNo) continue;
+      await saveJob.mutateAsync({
+        ...emptyJob((row.orderType as "SO") || "SO"),
+        qtNo: row.qtNo || "",
+        soNo: row.soNo || "",
+        customerName: row.customerName || "—",
+        owner: row.owner || "",
+        amount: Number(row.amount) || 0,
+        date: row.date || new Date().toISOString().slice(0, 10),
+      });
+      count += 1;
+    }
+    toast.success(`${t("chrome.imported")} (${count})`);
+  }
+
+  return (
+    <div className="mb-3.5">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Button type="button" className="h-auto px-4 py-2 font-medium" onClick={() => openNewJob("SO")}>
+          {tNav("actions.new_qt")} <span className="text-[0.78em] opacity-80">{tNav("actions.new_qt_zh")}</span>
+        </Button>
+        <Button type="button" variant="outline" className="h-auto border-doc-sx px-3 py-2 text-doc-sx hover:bg-doc-sx/10 hover:text-doc-sx" onClick={() => openNewJob("SX")}>
+          + SX ซ่อม·维修
+        </Button>
+        <Button type="button" variant="outline" className="h-auto border-doc-sd px-3 py-2 text-doc-sd hover:bg-doc-sd/10 hover:text-doc-sd" onClick={() => openNewJob("SD")}>
+          + SD ของเสียทำใหม่·损坏重做
+        </Button>
+        <Button type="button" variant="outline" className="h-auto border-doc-ss px-3 py-2 text-doc-ss hover:bg-doc-ss/10 hover:text-doc-ss" onClick={() => openNewJob("SS")}>
+          + SS ดูหน้างาน·看现场
+        </Button>
+        <Button type="button" variant="outline" className="h-auto border-doc-sf px-3 py-2 text-doc-sf hover:bg-doc-sf/10 hover:text-doc-sf" onClick={() => openNewJob("SF")}>
+          + SF ฟรี·免费
+        </Button>
+        <Button type="button" variant="outline" className="h-auto border-doc-stock px-3 py-2 text-doc-stock hover:bg-doc-stock/10 hover:text-doc-stock" onClick={() => openNewJob("Stock")}>
+          + 📦 Stock·库存
+        </Button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".csv,text/csv"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void onImportFile(file);
+            event.target.value = "";
+          }}
+        />
+        <Button type="button" variant="outline" className="h-auto px-3 py-2" onClick={() => fileRef.current?.click()}>
+          📥 {t("chrome.import")}
+        </Button>
+        <Button type="button" variant="outline" className="h-auto px-3 py-2" onClick={() => toast.success(t("chrome.synced"))}>
+          🔄 {t("chrome.sync_so")}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-auto px-3 py-2"
+          onClick={() => {
+            const blob = new Blob([JOB_CSV_TEMPLATE], { type: "text/csv;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "hongta-template.csv";
+            link.click();
+            URL.revokeObjectURL(url);
+          }}
+        >
+          📋 {t("chrome.template")}
+        </Button>
+      </div>
+
+      <div className="mb-2.5 flex flex-wrap items-center gap-2">
+        <select className={SELECT_CLASS} value={filter.year} aria-label={t("chrome.year")} onChange={(event) => setBillingFilter({ year: event.target.value })}>
+          <option value="">{t("chrome.year")}</option>
+          <option value="2026">2026</option>
+          <option value="2025">2025</option>
+        </select>
+        <select className={SELECT_CLASS} value={filter.month} aria-label={t("chrome.month")} onChange={(event) => setBillingFilter({ month: event.target.value })}>
+          <option value="">{t("chrome.month")}</option>
+          {Array.from({ length: 12 }, (_, i) => (
+            <option key={i + 1} value={String(i + 1)}>
+              {i + 1}
+            </option>
+          ))}
+        </select>
+        <select className={SELECT_CLASS} value={filter.owner} aria-label={t("chrome.owner")} onChange={(event) => setBillingFilter({ owner: event.target.value })}>
+          <option value="">{t("chrome.owner")}</option>
+          {JOB_OWNERS.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <select className={SELECT_CLASS} value={filter.doctype} aria-label={t("chrome.doctype")} onChange={(event) => setBillingFilter({ doctype: event.target.value })}>
+          <option value="">{t("chrome.doctype")}</option>
+          <option value="SO">SO</option>
+          <option value="IV">IV</option>
+          <option value="BI">BI</option>
+        </select>
+        <Button type="button" variant="outline" size="sm" onClick={() => exportJobs(false)}>
+          📤 {t("chrome.export_all")}
+        </Button>
+        <Button type="button" variant="outline" size="sm" className="border-warning text-warning" onClick={() => exportJobs(true)}>
+          📤 {t("chrome.export_open")}
+        </Button>
+      </div>
+
+      <Input
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={t("chrome.find_placeholder")}
+        className="h-auto rounded-[10px] border-2 border-info/40 px-[15px] py-3 text-sm"
+      />
+      {query.trim() ? (
+        <div className="mt-1 rounded-[10px] border border-border bg-card">
+          {hits.length === 0 ? (
+            <p className="px-3 py-2 text-xs text-muted-foreground">{t("dashboard.empty")}</p>
+          ) : (
+            hits.map((job) => (
+              <div key={job.id} className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-1.5 text-xs first:border-t-0">
+                <JobDocLink jobId={job.id}>{job.qtNo}</JobDocLink>
+                <span>{job.customerName}</span>
+                <span className="text-muted-foreground">{job.owner}</span>
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
+      {all && jobs && jobs.length !== all.length ? (
+        <p className="mt-1 text-[11px] text-muted-foreground">{t("list.footer", { count: jobs.length })}</p>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,12 @@
+{
+  "app_name": "HONGTA Tracker",
+  "app_name_zh": "跟踪系统",
+  "app_subtitle": "Control Tower 控制塔 · v0.1.0",
+  "loading": "กำลังโหลด…",
+  "save": "บันทึก",
+  "cancel": "ยกเลิก",
+  "logout": "ออกจากระบบ",
+  "language": "ภาษา",
+  "coming_soon": "หน้านี้อยู่ระหว่างทำ ใช้ flow จากระบบ Testing เป็นต้นแบบ",
+  "error": "เกิดข้อผิดพลาด"
+}

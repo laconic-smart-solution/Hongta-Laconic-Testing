@@ -1,0 +1,170 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useEffect, useMemo, useState } from "react";
+import { FormProvider, useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { JobFoldBar } from "@/features/jobs/components/job-fold-bar";
+import { JobInfoForm } from "@/features/jobs/components/job-info-form";
+import { JobJumpBar } from "@/features/jobs/components/job-jump-bar";
+import { JobModalFooter } from "@/features/jobs/components/job-modal-footer";
+import { JobSummaryCard } from "@/features/jobs/components/job-summary-card";
+import { JobTimeline } from "@/features/jobs/components/job-timeline";
+import { formToJob, jobToForm, NEW_JOB_ID } from "@/features/jobs/job-form-map";
+import { jobFormSchema, type JobFormValues } from "@/features/jobs/job-form-schema";
+import { useDeleteJob, useJob, useSaveJob } from "@/shared/queries/job.query";
+import { emptyJob } from "@/shared/services/job.service";
+import { useUiStore } from "@/shared/stores/ui-store";
+import { cn } from "@/util/cn";
+
+export function JobModal() {
+  const { t } = useTranslation("billing");
+  const { t: tCommon } = useTranslation("common");
+  const openJobId = useUiStore((state) => state.openJobId);
+  const draftOrderType = useUiStore((state) => state.draftOrderType);
+  const expandedJob = useUiStore((state) => state.expandedJob);
+  const closeJob = useUiStore((state) => state.closeJob);
+  const toggleExpandedJob = useUiStore((state) => state.toggleExpandedJob);
+  const isNew = openJobId === NEW_JOB_ID;
+  const { data: loaded, isLoading } = useJob(openJobId);
+  const saveJob = useSaveJob();
+  const deleteJob = useDeleteJob();
+  const [sectionsOpen, setSectionsOpen] = useState(true);
+
+  const source = useMemo(() => {
+    if (isNew) return emptyJob(draftOrderType);
+    return loaded ?? null;
+  }, [draftOrderType, isNew, loaded]);
+
+  const form = useForm<JobFormValues>({
+    resolver: zodResolver(jobFormSchema),
+    defaultValues: jobToForm(emptyJob()),
+  });
+
+  useEffect(() => {
+    if (source) form.reset(jobToForm(source));
+  }, [form, source]);
+
+  const watched = form.watch();
+
+  async function onSubmit(values: JobFormValues) {
+    if (!source) return;
+    try {
+      const saved = await saveJob.mutateAsync(formToJob(values, source));
+      toast.success(t("job.saved"));
+      if (isNew) useUiStore.setState({ openJobId: saved.id });
+    } catch {
+      toast.error(tCommon("error"));
+    }
+  }
+
+  return (
+    <Dialog open={Boolean(openJobId)} onOpenChange={(open) => !open && closeJob()}>
+      <DialogContent
+        showCloseButton
+        className={cn(
+          "flex flex-col gap-0 overflow-hidden p-0 sm:max-w-none",
+          expandedJob
+            ? "h-[100dvh] w-[100vw] max-h-[100dvh] max-w-none rounded-none"
+            : "max-h-[92vh] w-[min(1080px,calc(100%-1.5rem))] max-w-none",
+        )}
+      >
+        <DialogHeader className="border-b border-border px-4 py-3 text-left">
+          <div className="flex items-center justify-between gap-2 pr-8">
+            <div>
+              <DialogTitle className="text-[16px] font-extrabold">
+                {isNew ? t("job.new_title") : t("job.title")}
+              </DialogTitle>
+              <DialogDescription className="text-[12px]">
+                {isNew
+                  ? t("job.new_sub")
+                  : source
+                    ? `${source.qtNo || source.soNo || source.code} · ${source.customerName || "—"}`
+                    : t("job.subtitle")}
+              </DialogDescription>
+            </div>
+            <button
+              type="button"
+              className="rounded-md border border-border px-2 py-1 text-[12px]"
+              onClick={toggleExpandedJob}
+            >
+              {expandedJob ? "⛶ ย่อ · 还原" : "⛶ เต็มจอ · 全屏"}
+            </button>
+          </div>
+        </DialogHeader>
+
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
+          <JobJumpBar />
+          <JobModalFooter
+            saving={saveJob.isPending}
+            deleting={deleteJob.isPending}
+            onCancel={closeJob}
+            onPrint={() => {
+              window.print();
+              toast.message(t("job.print"));
+            }}
+            onReturn={async () => {
+              if (!source) return;
+              try {
+                await saveJob.mutateAsync(formToJob({ ...form.getValues(), closeStatus: "returned" }, source));
+                toast.success(t("job.returned"));
+                closeJob();
+              } catch {
+                toast.error(tCommon("error"));
+              }
+            }}
+            onDelete={async () => {
+              if (isNew || !source?.id) {
+                closeJob();
+                return;
+              }
+              if (!window.confirm(t("job.delete_confirm"))) return;
+              try {
+                await deleteJob.mutateAsync(source.id);
+                toast.success(t("job.deleted"));
+                closeJob();
+              } catch {
+                toast.error(tCommon("error"));
+              }
+            }}
+          />
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          {isLoading && !isNew ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">{tCommon("loading")}</p>
+          ) : !source && !isNew ? (
+            <p className="py-8 text-center text-sm text-destructive">{t("job.not_found")}</p>
+          ) : (
+            <FormProvider {...form}>
+              <form id="job-form" onSubmit={form.handleSubmit(onSubmit)}>
+                <JobSummaryCard
+                  job={{
+                    ...(source ?? emptyJob()),
+                    customerName: watched.customerName,
+                    branch: watched.branch,
+                    group: watched.group,
+                    qtNo: watched.qtNo,
+                    soNo: watched.soNo,
+                    owner: watched.owner,
+                    amount: Number(watched.amount) || 0,
+                  }}
+                />
+                <JobFoldBar open={sectionsOpen} onToggle={() => setSectionsOpen((value) => !value)} />
+                <JobTimeline current={source?.currentStage ?? "QT"} />
+                <JobInfoForm expanded={sectionsOpen} />
+              </form>
+            </FormProvider>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

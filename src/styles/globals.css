@@ -1,0 +1,235 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Prompt", ui-sans-serif, system-ui, sans-serif;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: var(--radius);
+  --radius-xl: 16px;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-dark: var(--primary-dark);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-auth-from: var(--auth-from);
+  --color-auth-to: var(--auth-to);
+  --color-doc-sx: var(--doc-sx);
+  --color-doc-sd: var(--doc-sd);
+  --color-doc-ss: var(--doc-ss);
+  --color-doc-sf: var(--doc-sf);
+  --color-doc-stock: var(--doc-stock);
+  --shadow-brand: 0 2px 8px color-mix(in srgb, var(--primary) 30%, transparent);
+  --shadow-login: 0 10px 30px rgb(0 0 0 / 0.08), 0 4px 10px rgb(0 0 0 / 0.04);
+}
+
+:root {
+  --radius: 10px;
+  --background: #f5f6f8;
+  --foreground: #1a1f2c;
+  --card: #ffffff;
+  --card-foreground: #1a1f2c;
+  --popover: #ffffff;
+  --popover-foreground: #1a1f2c;
+  --primary: #b8232f;
+  --primary-foreground: #ffffff;
+  --primary-dark: #8c1a23;
+  --secondary: #f5f6f8;
+  --secondary-foreground: #1a1f2c;
+  --muted: #f5f6f8;
+  --muted-foreground: #6b7280;
+  --accent: #d4a24a;
+  --accent-foreground: #1a1f2c;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e4e7ec;
+  --input: #e4e7ec;
+  --ring: #b8232f;
+  --success: #16a34a;
+  --success-foreground: #ffffff;
+  --warning: #f59e0b;
+  --warning-foreground: #1a1f2c;
+  --info: #2563eb;
+  --info-foreground: #ffffff;
+  --auth-from: #1a1f2c;
+  --auth-to: #2d1f24;
+  --doc-sx: #7c3aed;
+  --doc-sd: #dc2626;
+  --doc-ss: #0891b2;
+  --doc-sf: #16a34a;
+  --doc-stock: #854d0e;
+}
+
+.dark {
+  --background: #1a1f2c;
+  --foreground: #f5f6f8;
+  --card: #2d1f24;
+  --card-foreground: #f5f6f8;
+  --popover: #2d1f24;
+  --popover-foreground: #f5f6f8;
+  --primary: #b8232f;
+  --primary-foreground: #ffffff;
+  --primary-dark: #8c1a23;
+  --secondary: #2d1f24;
+  --secondary-foreground: #f5f6f8;
+  --muted: #2d1f24;
+  --muted-foreground: #9ca3af;
+  --accent: #d4a24a;
+  --accent-foreground: #1a1f2c;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #3f3a3c;
+  --input: #3f3a3c;
+  --ring: #b8232f;
+  --success: #16a34a;
+  --success-foreground: #ffffff;
+  --warning: #f59e0b;
+  --warning-foreground: #1a1f2c;
+  --info: #2563eb;
+  --info-foreground: #ffffff;
+  --auth-from: #1a1f2c;
+  --auth-to: #2d1f24;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply font-sans text-[14px];
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
+
+/* Department row palettes — hex lives here only (Testing dashboard colors). */
+@layer components {
+  .dept-row[data-tone="mine"] {
+    --dept-row: #f5f7ff;
+    --dept-border: #c7d2fe;
+    --dept-label: #eef2ff;
+    --dept-title: #3730a3;
+    --dept-sub: #6366f1;
+  }
+  .dept-row[data-tone="sales"] {
+    --dept-row: #f5f9ff;
+    --dept-border: #dbeafe;
+    --dept-label: #eff6ff;
+    --dept-title: #1e3a8a;
+    --dept-sub: #2563eb;
+  }
+  .dept-row[data-tone="purchasing"] {
+    --dept-row: #fffdf5;
+    --dept-border: #fde68a;
+    --dept-label: #fffbeb;
+    --dept-title: #92400e;
+    --dept-sub: #d97706;
+  }
+  .dept-row[data-tone="production"] {
+    --dept-row: #f5fdf8;
+    --dept-border: #bbf7d0;
+    --dept-label: #f0fdf4;
+    --dept-title: #166534;
+    --dept-sub: #16a34a;
+  }
+  .dept-row[data-tone="accounting"] {
+    --dept-row: #fdf9ff;
+    --dept-border: #e9d5ff;
+    --dept-label: #faf5ff;
+    --dept-title: #6b21a8;
+    --dept-sub: #9333ea;
+  }
+  .dept-row[data-tone="management"] {
+    --dept-row: #fffdf5;
+    --dept-border: #fde68a;
+    --dept-label: #fffbeb;
+    --dept-title: #92400e;
+    --dept-sub: #b45309;
+  }
+
+  .pb-unit[data-status="todo"] {
+    --pb-bg: #ffffff;
+    --pb-bd: #e2e8f0;
+  }
+  .pb-unit[data-status="doing"] {
+    --pb-bg: #fffbeb;
+    --pb-bd: #fde047;
+  }
+  .pb-unit[data-status="done"] {
+    --pb-bg: #f0fdf4;
+    --pb-bd: #86efac;
+  }
+
+  .jd-jump[data-kind="qt"],
+  .jd-jump[data-kind="so"] {
+    color: #1e3a8a;
+    background: #eef2ff;
+    border-color: #c7d2fe;
+  }
+  .jd-jump[data-kind="ai"] {
+    color: #065f46;
+    background: #ecfdf5;
+    border-color: #a7f3d0;
+  }
+  .jd-jump[data-kind="iv"] {
+    color: #1e40af;
+    background: #eff6ff;
+    border-color: #bfdbfe;
+  }
+  .jd-jump[data-kind="bi"] {
+    color: #6d28d9;
+    background: #f5f3ff;
+    border-color: #ddd6fe;
+  }
+  .jd-jump[data-kind="re"] {
+    color: #166534;
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+  }
+  .jd-jump[data-kind="qc"] {
+    color: #b45309;
+    background: #fefce8;
+    border-color: #fde68a;
+  }
+  .jd-jump[data-kind="extra"] {
+    color: #0d9488;
+    background: #ecfeff;
+    border-color: #5eead4;
+  }
+
+  .jd-stage[data-state="done"] {
+    --jd-stage: #16a34a;
+  }
+  .jd-stage[data-state="current"] {
+    --jd-stage: #b8232f;
+  }
+  .jd-stage[data-state="todo"] {
+    --jd-stage: #94a3b8;
+  }
+}
