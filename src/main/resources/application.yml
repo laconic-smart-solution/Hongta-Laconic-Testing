@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: hongta-api
+  profiles:
+    active: local
+  datasource:
+    url: jdbc:oracle:thin:@//192.168.0.236:1521/LACONIC
+    username: LACONIC_PGB9
+    password: ${HONGTA_DB_PASSWORD:}
+    driver-class-name: oracle.jdbc.OracleDriver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 1
+      connection-timeout: 10000
+      data-source-properties:
+        oracle.jdbc.J2EE13Compliant: true
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+  web:
+    resources:
+      static-locations: file:./client/
+
+server:
+  port: 8088
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+
+hongta:
+  super-admins: thanapornxie@gmail.com
+  jwt:
+    secret: ${HONGTA_JWT_SECRET:change-this-secret-to-at-least-32-bytes}
+    ttl-minutes: 720

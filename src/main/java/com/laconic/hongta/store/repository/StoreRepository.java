@@ -1,0 +1,27 @@
+package com.laconic.hongta.store.repository;
+
+import com.laconic.hongta.store.model.ProjectScalars;
+import com.laconic.hongta.store.model.StoredDoc;
+import java.util.List;
+import java.util.Optional;
+
+public interface StoreRepository {
+
+    List<StoredDoc> list(String collection, int page, int size);
+
+    long count(String collection);
+
+    Optional<StoredDoc> find(String collection, String docKey);
+
+    void save(String collection, String docKey, String body, String actor);
+
+    void delete(String collection, String docKey);
+
+    String nextKey(String collection);
+
+    long projectIdFor(String docKey);
+
+    void syncProject(ProjectScalars row);
+
+    void markProjectDeleted(String docKey, String actor);
+}
