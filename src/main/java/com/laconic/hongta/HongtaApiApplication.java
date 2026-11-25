@@ -9,6 +9,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class HongtaApiApplication {
 
     public static void main(String[] args) {
+        EnvFile.load();
         SpringApplication.run(HongtaApiApplication.class, args);
     }
 }

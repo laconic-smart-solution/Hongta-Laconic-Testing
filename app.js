@@ -3,21 +3,16 @@
 // QT → SO/SN → (Capex/GR) → IV → (BI) → รับเงิน
 // =============================================================
 
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import {
-  getAuth, signOut, onAuthStateChanged,
-  // 🔑 เข้าระบบด้วยอีเมล+รหัสผ่าน แทนปุ่ม Google (เจ้าของสั่ง 2026-08-20) · 改用邮箱+密码登录
+  initializeApp, getAuth, signOut, onAuthStateChanged,
   signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail,
-  updatePassword, EmailAuthProvider, reauthenticateWithCredential
-} from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-// ☁️ เรียกฟังก์ชันฝั่งเซิร์ฟเวอร์ (ตั้ง/รีเซ็ตรหัสผ่านให้พนักงาน — ทำจากเบราว์เซอร์ตรง ๆ ไม่ได้)
-import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js";
-import {
+  updatePassword, EmailAuthProvider, reauthenticateWithCredential,
+  getFunctions, httpsCallable,
   getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, addDoc, setDoc, getDoc, deleteDoc, deleteField,
   onSnapshot, serverTimestamp, query, orderBy, limit, where,
   writeBatch, getDocs, increment, runTransaction
-} from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+} from "./api.js?v=1";
 
 import { firebaseConfig, ALLOWED_EMAILS, DEPARTMENTS, SUPER_ADMINS } from "./firebase-config.js?v=5282";   // ⚠️ ?v= 防缓存卡旧config(2026-07-17 authDomain事故根源); 改config时手动+1
 import { escapeHTML, escapeAttr, _ymd, _todayStr, _driveImageUrl, fixYear, toIsoDate, displayYear, isoDate, displayDate } from "./shared/utils.js?v=5.1123.0";   // 🧩 重构批2: 纯工具搬独立模块(含佛历日期); ?v= 跟版本一起升防缓存
@@ -303,13 +298,7 @@ $("btn-forgot-pw")?.addEventListener("click", async () => {
   const email = _loginEmailVal();
   if (!email) { toast("กรอกอีเมลของคุณในช่องด้านบนก่อน แล้วกดปุ่มนี้อีกครั้ง · 请先在上面填邮箱, 再点这里", "error"); return; }
   _loginErrClear();
-  try {
-    await sendPasswordResetEmail(auth, email);
-    toast(`📧 ส่งลิงก์ตั้งรหัสใหม่ไปที่ ${email} แล้ว — เปิดอีเมลแล้วกดลิงก์ (ดูในถังขยะ/สแปมด้วย) · 重置链接已发到你的邮箱, 记得看垃圾邮件`, "success");
-  } catch (e) {
-    if (e?.code === "auth/user-not-found") { toast("ไม่พบบัญชีของอีเมลนี้ — ตรวจว่าพิมพ์ถูกไหม หรือแจ้งคุณเจสซี่ · 找不到此邮箱的账号", "error"); return; }
-    _loginErrShow(e);
-  }
+  toast("แจ้งผู้ดูแลถาวรให้กดรีเซ็ตรหัสในหน้าผู้ใช้ — ระบบไม่ส่งลิงก์อีเมลแล้ว · 请联系管理员在用户页重置密码", "error");
 });
 
 // ═══ 🔐 หน้าตั้ง/เปลี่ยนรหัสผ่าน ═══

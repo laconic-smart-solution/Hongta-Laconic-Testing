@@ -1,12 +1,10 @@
 spring:
   application:
     name: hongta-api
-  profiles:
-    active: local
   datasource:
-    url: jdbc:oracle:thin:@//192.168.0.236:1521/LACONIC
-    username: LACONIC_PGB9
-    password: ${HONGTA_DB_PASSWORD:}
+    url: ${HONGTA_DB_URL}
+    username: ${HONGTA_DB_USER}
+    password: ${HONGTA_DB_PASSWORD}
     driver-class-name: oracle.jdbc.OracleDriver
     hikari:
       maximum-pool-size: 10
@@ -30,7 +28,7 @@ server:
       force: true
 
 hongta:
-  super-admins: thanapornxie@gmail.com
+  super-admins: ${HONGTA_SUPER_ADMINS:}
   jwt:
-    secret: ${HONGTA_JWT_SECRET:change-this-secret-to-at-least-32-bytes}
-    ttl-minutes: 720
+    secret: ${HONGTA_JWT_SECRET}
+    ttl-minutes: ${HONGTA_JWT_TTL_MINUTES:720}

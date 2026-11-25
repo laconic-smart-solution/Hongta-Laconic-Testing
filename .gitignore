@@ -18,6 +18,7 @@ Thumbs.db
 
 # Java API build output and local secrets
 target/
+.env
 config/application-local.yml
 .idea/
 *.iml
