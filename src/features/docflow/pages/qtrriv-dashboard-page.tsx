@@ -15,14 +15,19 @@ export function QtrrivDashboardPage() {
   return (
     <div>
       <PageHead crumb={t("qrd.crumb")} title={t("qrd.title")} subtitle={t("qrd.sub")} />
-      <KpiGrid items={data.kpis} />
+      <KpiGrid
+        items={data.kpis.map((kpi) => ({
+          ...kpi,
+          label: t(`qrd.kpi_${kpi.key.replace(/-/g, "_")}`),
+        }))}
+      />
       <section className="mb-3.5 rounded-[12px] border border-border bg-card p-4">
         <h3 className="mb-3 text-[14px] font-extrabold">{t("qrd.avg")}</h3>
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
           {data.avgDays.map((item) => (
             <div key={item.key} className="rounded-[10px] bg-muted px-3 py-2">
-              <div className="text-[11px] text-muted-foreground">{item.label}</div>
-              <div className="text-[22px] font-black">{item.days}<span className="text-[12px] font-semibold"> วัน</span></div>
+              <div className="text-[11px] text-muted-foreground">{t(`qrd.avg_${item.key}`)}</div>
+              <div className="text-[22px] font-black">{item.days}<span className="text-[12px] font-semibold"> {t("days_unit")}</span></div>
             </div>
           ))}
         </div>
@@ -32,7 +37,7 @@ export function QtrrivDashboardPage() {
           <h3 className="mb-2 text-[14px] font-extrabold">{t("qrd.status")}</h3>
           {data.statuses.map((item) => (
             <div key={item.key} className="mb-1.5 flex items-center justify-between text-[12.5px]">
-              <span>{item.label}</span>
+              <span>{t(`qrd.status_${item.key.replace(/-/g, "_")}`)}</span>
               <b>{item.count}</b>
             </div>
           ))}
@@ -51,7 +56,7 @@ export function QtrrivDashboardPage() {
           {data.stuck.map((item) => (
             <div key={item.label} className="mb-1.5 flex justify-between text-[12.5px]">
               <span>{item.label}</span>
-              <b className="text-destructive">{item.value}</b>
+              <b className="text-destructive">{t("qrd.days", { count: item.value })}</b>
             </div>
           ))}
         </section>

@@ -1,6 +1,8 @@
 # Hongta-Laconic-Web
 
-Frontend-only React rewrite of HONGTA Tracker. Behavior reference is `Hongta-Laconic-Testing`. Styling is Tailwind + shadcn/ui only, using the same theme tokens as Testing.
+React frontend for HONGTA Tracker. Behavior reference is `Hongta-Laconic-Testing`. Styling is Tailwind + shadcn/ui.
+
+The UI talks to the Spring API in Testing (`/api/v1/...` on port **8088**). In `yarn dev`, Vite proxies `/api` to that server.
 
 ## Scripts
 
@@ -11,10 +13,8 @@ yarn typecheck
 yarn build
 ```
 
-## Mock login
+## Run
 
-- `demo@hongta.local` / `hongta123` — full access
-- `new@hongta.local` / `123456789` — forced password change
-- `profile@hongta.local` / `hongta123` — profile setup
-
-Mocks live in `src/shared/services` only. Queries and UI are real.
+1. Start the Testing API on `http://localhost:8088`.
+2. `yarn dev` in this folder (port 5173).
+3. Sign in with a real API user (JWT is stored in `sessionStorage`).

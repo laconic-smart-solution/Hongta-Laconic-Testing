@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Navigate, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { z } from "zod";
 
 import { AuthCard } from "@/components/common/auth-card";
@@ -16,7 +17,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { useLogin, useSession } from "@/shared/queries/auth.query";
+import { useLogin, useRegister, useSession } from "@/shared/queries/auth.query";
 import { AuthError } from "@/shared/services/auth.service";
 
 const loginSchema = z.object({
@@ -33,8 +34,11 @@ export function LoginPage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
   const login = useLogin();
+  const register = useRegister();
   const { data: session, isLoading } = useSession();
   const [showPassword, setShowPassword] = useState(false);
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const pending = login.isPending || register.isPending;
 
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -48,7 +52,7 @@ export function LoginPage() {
 
   async function onSubmit(values: LoginFormValues) {
     try {
-      const next = await login.mutateAsync(values);
+      const next = mode === "signup" ? await register.mutateAsync(values) : await login.mutateAsync(values);
       if (next.mustChangePassword) {
         navigate("/change-password", { replace: true });
         return;
@@ -121,20 +125,28 @@ export function LoginPage() {
           />
           <Button
             type="submit"
-            disabled={login.isPending}
+            disabled={pending}
             className="mt-4 h-auto w-full rounded-[9px] py-[13px] text-[15.5px] font-bold"
           >
-            {t("login.submit")}
+            {mode === "signup" ? t("login.signup") : t("login.submit")}
           </Button>
         </form>
       </Form>
       <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-        <button type="button" className="text-[12.5px] font-semibold text-primary underline">
+        <button
+          type="button"
+          className="text-[12.5px] font-semibold text-primary underline"
+          onClick={() => toast.message(t("login.note"))}
+        >
           {t("login.forgot")}
         </button>
         <span className="text-xs text-border">|</span>
-        <button type="button" className="text-[12.5px] font-semibold text-primary underline">
-          {t("login.signup")}
+        <button
+          type="button"
+          className="text-[12.5px] font-semibold text-primary underline"
+          onClick={() => setMode((value) => (value === "login" ? "signup" : "login"))}
+        >
+          {mode === "login" ? t("login.signup") : t("login.submit")}
         </button>
       </div>
       <p className="mt-4 text-xs leading-relaxed text-muted-foreground">

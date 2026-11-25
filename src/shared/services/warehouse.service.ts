@@ -1,4 +1,4 @@
-import { delay } from "@/util/delay";
+import { getAllPagesSafe, httpClient } from "@/app/api/http-client";
 
 export interface WarehouseItem {
   id: string;
@@ -25,19 +25,109 @@ export interface WarehouseOverview {
   moves: WarehouseMove[];
 }
 
-const MOCK: WarehouseOverview = {
-  items: [
-    { id: "w1", sku: "ACM-3", name: "อะคริลิก 3mm", qty: 48, unit: "แผ่น", location: "A-01" },
-    { id: "w2", sku: "LED-12", name: "ไฟ LED 12V", qty: 120, unit: "ม้วน", location: "B-04" },
-    { id: "w3", sku: "VINYL", name: "วินิลตัด", qty: 8, unit: "ม้วน", location: "C-02" },
-  ],
-  moves: [
-    { id: "m1", date: "2026-03-18", type: "in", sku: "ACM-3", name: "อะคริลิก 3mm", qty: 20, reason: "รับเข้าซื้อ", so: "" },
-    { id: "m2", date: "2026-03-19", type: "out", sku: "LED-12", name: "ไฟ LED 12V", qty: 4, reason: "เบิกผลิต", so: "SO6901199" },
-  ],
-};
+interface StockItemDto {
+  itemId: number;
+  partCode?: string;
+  itemName?: string;
+  unitName?: string;
+  warehouseCode?: string;
+  balance?: number;
+}
+
+interface StockMoveDto {
+  moveId: number;
+  moveType?: string;
+  qty?: number;
+  reason?: string;
+  refEoNo?: string;
+  createdAt?: string;
+}
 
 export async function getWarehouse(): Promise<WarehouseOverview> {
-  await delay();
-  return structuredClone(MOCK);
+  const items = await getAllPagesSafe<StockItemDto>("/api/v1/warehouse/items");
+  const sample = items.slice(0, 8);
+  const traces = await Promise.all(
+    sample.map(async (item) => {
+      try {
+        const { data } = await httpClient.get<StockMoveDto[]>(`/api/v1/warehouse/items/${item.itemId}/trace`);
+        return (data ?? []).map((move) => ({
+          id: String(move.moveId),
+          date: (move.createdAt || "").slice(0, 10),
+          type: (move.moveType || "").toUpperCase().includes("OUT") || (move.moveType || "").toUpperCase().includes("ISSUE") ? "out" as const : "in" as const,
+          sku: item.partCode || "",
+          name: item.itemName || "",
+          qty: Number(move.qty) || 0,
+          reason: move.reason || "",
+          so: move.refEoNo || "",
+        }));
+      } catch {
+        return [] as WarehouseMove[];
+      }
+    }),
+  );
+  return {
+    items: items.map((item) => ({
+      id: String(item.itemId),
+      sku: item.partCode || "",
+      name: item.itemName || "",
+      qty: Number(item.balance) || 0,
+      unit: item.unitName || "",
+      location: item.warehouseCode || "",
+    })),
+    moves: traces.flat().slice(0, 40),
+  };
+}
+
+export async function createWarehouseItem(input: { sku: string; name: string; unit: string; location: string }) {
+  await httpClient.post("/api/v1/warehouse/items", {
+    partCode: input.sku,
+    itemName: input.name,
+    unitName: input.unit,
+    warehouseCode: input.location,
+  });
+}
+
+export async function receiveWarehouse(itemId: string, qty: number, reason: string, so = "") {
+  await httpClient.post("/api/v1/warehouse/receive", {
+    itemId: Number(itemId),
+    qty,
+    reason,
+    refEoNo: so || undefined,
+  });
+}
+
+export async function issueWarehouse(itemId: string, qty: number, reason: string, so = "") {
+  await httpClient.post("/api/v1/warehouse/issue", {
+    itemId: Number(itemId),
+    qty,
+    reason,
+    refEoNo: so || undefined,
+  });
+}
+
+export async function approveWarehouseMove(moveId: string) {
+  await httpClient.post(`/api/v1/warehouse/moves/${moveId}/approve`);
+}
+
+export async function approveWarehouseMove2(moveId: string) {
+  await httpClient.post(`/api/v1/warehouse/moves/${moveId}/approve2`);
+}
+
+export async function listIdleWarehouseItems() {
+  const { data } = await httpClient.get<StockItemDto[]>("/api/v1/warehouse/idle");
+  return (data ?? []).map((item) => ({
+    id: String(item.itemId),
+    sku: item.partCode || "",
+    name: item.itemName || "",
+    qty: Number(item.balance) || 0,
+    unit: item.unitName || "",
+    location: item.warehouseCode || "",
+  }));
+}
+
+export async function openWarehouseJob(itemId: string, qty: number, eoNo = "") {
+  const { data } = await httpClient.post<number>("/api/v1/warehouse/jobs", null, {
+    params: { itemId: Number(itemId), qty, eoNo: eoNo || undefined },
+  });
+  return String(data);
 }

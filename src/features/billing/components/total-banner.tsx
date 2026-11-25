@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
 
+import { formatBaht } from "@/util/money";
+
 interface TotalBannerProps {
   openCount: number;
   openAmount: number;
@@ -21,7 +23,7 @@ export function TotalBanner({ openCount, openAmount, closedCount }: TotalBannerP
           {openCount.toLocaleString()}
           <span className="text-sm font-semibold text-muted-foreground"> {t("dashboard.sys_unit")}</span>
         </div>
-        <div className="text-[13px] font-semibold text-muted-foreground">฿{openAmount.toLocaleString()}</div>
+        <div className="text-[13px] font-semibold text-muted-foreground">{formatBaht(openAmount)}</div>
       </div>
       <div className="border-l border-border pl-4 text-right">
         <div className="text-[11px] text-muted-foreground">{t("dashboard.sys_closed")}</div>

@@ -1,4 +1,5 @@
-import { MOCK_JOBS } from "@/shared/services/job.service.mock";
+import { httpClient } from "@/app/api/http-client";
+import { listJobs, type Job } from "@/shared/services/job.service";
 
 export interface OutstandingBucket {
   so: number;
@@ -29,10 +30,12 @@ export interface OutstandingOverview {
   byCustomer: OutstandingRow[];
 }
 
-function delay(ms = 280) {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
+interface ApiOutstanding {
+  bucket?: string;
+  customerName?: string;
+  year?: number;
+  balance?: number;
+  jobs?: number;
 }
 
 function emptyBucket(): OutstandingBucket {
@@ -46,11 +49,7 @@ function addAmount(bucket: OutstandingBucket, stage: string, amount: number) {
   else bucket.other += amount;
 }
 
-function openJobs() {
-  return MOCK_JOBS.filter((job) => !job.closeStatus);
-}
-
-function toRow(key: string, label: string, sub: string | undefined, jobs: typeof MOCK_JOBS): OutstandingRow {
+function toRow(key: string, label: string, sub: string | undefined, jobs: Job[]): OutstandingRow {
   const bucket = emptyBucket();
   jobs.forEach((job) => addAmount(bucket, job.currentStage, job.amount));
   return {
@@ -65,26 +64,44 @@ function toRow(key: string, label: string, sub: string | undefined, jobs: typeof
 }
 
 export async function getOutstanding(): Promise<OutstandingOverview> {
-  await delay();
-  const open = openJobs();
+  const [open, apiRows] = await Promise.all([
+    listJobs().then((jobs) => jobs.filter((job) => !job.closeStatus)),
+    httpClient
+      .get<ApiOutstanding[]>("/api/v1/projects/outstanding")
+      .then((res) => res.data ?? [])
+      .catch(() => [] as ApiOutstanding[]),
+  ]);
   const years = [...new Set(open.map((job) => job.year))].sort((a, b) => b - a);
-  const customers = [...new Set(open.map((job) => job.customerName))];
-
-  const byYear = years.map((year) => toRow(String(year), String(year), undefined, open.filter((job) => job.year === year)));
+  const customers = [...new Set(open.map((job) => job.customerName).filter(Boolean))];
+  const byYear = years.map((year) => {
+    const jobs = open.filter((job) => job.year === year);
+    const row = toRow(String(year), String(year), undefined, jobs);
+    const hit = apiRows.find((item) => item.year === year || item.bucket === String(year));
+    if (hit) {
+      row.count = Number(hit.jobs) || row.count;
+      row.total = Number(hit.balance) || row.total;
+    }
+    return row;
+  });
   const byCustomer = customers
     .map((name) => {
       const jobs = open.filter((job) => job.customerName === name);
-      return toRow(name, name, jobs[0]?.group, jobs);
+      const row = toRow(name, name, jobs[0]?.group, jobs);
+      const hit = apiRows.find((item) => item.customerName === name || item.bucket === name);
+      if (hit) {
+        row.count = Number(hit.jobs) || row.count;
+        row.total = Number(hit.balance) || row.total;
+      }
+      return row;
     })
     .sort((a, b) => b.total - a.total);
-
   const totals = toRow("all", "all", undefined, open);
   return {
     kpis: [
-      { key: "jobs", label: "งานค้าง · 未结", count: totals.count, amount: totals.total },
-      { key: "so", label: "SO ค้าง · SO未付", count: open.filter((j) => j.currentStage === "SO").length, amount: totals.so },
-      { key: "iv", label: "IV ค้าง · IV未付", count: open.filter((j) => j.currentStage === "IV").length, amount: totals.iv },
-      { key: "bi", label: "BI ค้าง · BI未付", count: open.filter((j) => j.currentStage === "BI").length, amount: totals.bi },
+      { key: "jobs", label: "jobs", count: totals.count, amount: totals.total },
+      { key: "so", label: "so", count: open.filter((job) => job.currentStage === "SO").length, amount: totals.so },
+      { key: "iv", label: "iv", count: open.filter((job) => job.currentStage === "IV").length, amount: totals.iv },
+      { key: "bi", label: "bi", count: open.filter((job) => job.currentStage === "BI").length, amount: totals.bi },
     ],
     byYear,
     byCustomer,

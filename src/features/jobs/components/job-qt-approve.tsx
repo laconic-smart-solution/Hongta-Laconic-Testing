@@ -1,6 +1,6 @@
 import { useFormContext } from "react-hook-form";
-import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import type { JobFormValues } from "@/features/jobs/job-form-schema";
@@ -13,11 +13,13 @@ export function JobQtApprove() {
 
   return (
     <section id="sec-qt-approve" className="rounded-[12px] border border-success/30 bg-success/5 p-3">
-      <div className="mb-2 text-[13px] font-extrabold">✅ อนุมัติ QT · 批准报价</div>
+      <div className="mb-2 text-[13px] font-extrabold">✅ {t("job.form.qt_approve_title")}</div>
       {approved ? (
-        <p className="mb-2 text-[12.5px] text-success">อนุมัติแล้ว · 已批准 {at}</p>
+        <p className="mb-2 text-[12.5px] text-success">
+          {t("job.form.qt_approved")} {at}
+        </p>
       ) : (
-        <p className="mb-2 text-[12.5px] text-muted-foreground">ยังไม่อนุมัติ · 未批准</p>
+        <p className="mb-2 text-[12.5px] text-muted-foreground">{t("job.form.qt_not_approved")}</p>
       )}
       <div className="flex flex-wrap gap-2">
         <Button
@@ -30,7 +32,7 @@ export function JobQtApprove() {
             toast.success(t("job.approved"));
           }}
         >
-          ✅ อนุมัติ QT · 批准
+          ✅ {t("job.form.qt_approve_btn")}
         </Button>
         <Button
           type="button"
@@ -41,7 +43,7 @@ export function JobQtApprove() {
             setValue("qtApprovedAt", "");
           }}
         >
-          ↺ ยกเลิกอนุมัติ · 撤销
+          ↺ {t("job.form.qt_revoke")}
         </Button>
       </div>
     </section>

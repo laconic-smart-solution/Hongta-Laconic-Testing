@@ -1,4 +1,5 @@
 import { useFieldArray, useFormContext } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,6 +7,7 @@ import type { JobFormValues } from "@/features/jobs/job-form-schema";
 import { formatBaht } from "@/util/money";
 
 export function JobVariations() {
+  const { t } = useTranslation("billing");
   const { control, register, watch } = useFormContext<JobFormValues>();
   const { fields, append, remove } = useFieldArray({ control, name: "variations" });
   const rows = watch("variations");
@@ -13,7 +15,7 @@ export function JobVariations() {
 
   return (
     <section id="sec-info" className="rounded-[12px] border border-success/40 bg-success/5 p-3">
-      <div className="mb-2 text-[13px] font-extrabold">🧩 รายการเพิ่ม/ลด · 增减项目</div>
+      <div className="mb-2 text-[13px] font-extrabold">🧩 {t("job.form.variations_title")}</div>
       <Button
         type="button"
         variant="outline"
@@ -21,12 +23,12 @@ export function JobVariations() {
         className="mb-2"
         onClick={() => append({ id: `var-${Date.now()}`, desc: "", amount: 0 })}
       >
-        + เพิ่มรายการ · 加一项
+        {t("job.form.variations_add")}
       </Button>
       <div className="flex flex-col gap-1.5">
         {fields.map((field, index) => (
           <div key={field.id} className="flex gap-1.5">
-            <Input className="h-8 flex-1 text-[12px]" placeholder="รายการ · 项目" {...register(`variations.${index}.desc`)} />
+            <Input className="h-8 flex-1 text-[12px]" placeholder={t("job.form.variations_ph")} {...register(`variations.${index}.desc`)} />
             <Input
               type="number"
               className="h-8 w-28 text-[12px]"
@@ -38,7 +40,9 @@ export function JobVariations() {
           </div>
         ))}
       </div>
-      <div className="mt-1 text-right text-[12px] font-bold">รวม · 合计 {formatBaht(total)}</div>
+      <div className="mt-1 text-right text-[12px] font-bold">
+        {t("job.form.variations_total")} {formatBaht(total)}
+      </div>
     </section>
   );
 }

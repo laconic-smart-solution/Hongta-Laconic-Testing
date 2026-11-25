@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+
 import type { OutstandingRow } from "@/shared/services/outstanding.service";
 import { formatBaht } from "@/util/money";
 
@@ -8,6 +10,7 @@ interface OutstandingTableProps {
 }
 
 export function OutstandingTable({ rows, empty, onOpenRow }: OutstandingTableProps) {
+  const { t } = useTranslation("billing");
   const totals = rows.reduce(
     (acc, row) => ({
       count: acc.count + row.count,
@@ -29,13 +32,13 @@ export function OutstandingTable({ rows, empty, onOpenRow }: OutstandingTablePro
       <table className="w-full border-collapse text-[12.5px]">
         <thead>
           <tr className="text-left text-[11px] text-muted-foreground">
-            <th className="px-2.5 py-2">ปี / ลูกค้า</th>
-            <th className="px-2.5 py-2 text-right">งาน</th>
-            <th className="px-2.5 py-2 text-right">SO ค้าง</th>
-            <th className="px-2.5 py-2 text-right">IV ค้าง</th>
-            <th className="px-2.5 py-2 text-right">BI ค้าง</th>
-            <th className="px-2.5 py-2 text-right">ขั้นอื่นๆ</th>
-            <th className="px-2.5 py-2 text-right">รวมยอดค้าง</th>
+            <th className="px-2.5 py-2">{t("outstanding.col_label")}</th>
+            <th className="px-2.5 py-2 text-right">{t("outstanding.col_jobs")}</th>
+            <th className="px-2.5 py-2 text-right">{t("outstanding.col_so")}</th>
+            <th className="px-2.5 py-2 text-right">{t("outstanding.col_iv")}</th>
+            <th className="px-2.5 py-2 text-right">{t("outstanding.col_bi")}</th>
+            <th className="px-2.5 py-2 text-right">{t("outstanding.col_other")}</th>
+            <th className="px-2.5 py-2 text-right">{t("outstanding.col_total")}</th>
           </tr>
         </thead>
         <tbody>
@@ -60,7 +63,7 @@ export function OutstandingTable({ rows, empty, onOpenRow }: OutstandingTablePro
         </tbody>
         <tfoot>
           <tr className="border-t-2 border-border font-bold">
-            <td className="px-2.5 py-2">รวม · 合计</td>
+            <td className="px-2.5 py-2">{t("outstanding.total")}</td>
             <td className="px-2.5 py-2 text-right">{totals.count}</td>
             <td className="px-2.5 py-2 text-right">{formatBaht(totals.so)}</td>
             <td className="px-2.5 py-2 text-right">{formatBaht(totals.iv)}</td>

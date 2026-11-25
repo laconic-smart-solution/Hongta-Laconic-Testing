@@ -6,12 +6,13 @@ import { toast } from "sonner";
 import { PageHead } from "@/components/common/page-head";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useOps } from "@/shared/queries/ops.query";
+import { useAddSupportTicket, useOps } from "@/shared/queries/ops.query";
 
 export function OpsIssuesPage() {
   const { t } = useTranslation("ops");
   const { t: tCommon } = useTranslation("common");
   const { data, isLoading, isError } = useOps();
+  const addIssue = useAddSupportTicket();
   const [cat, setCat] = useState("");
   const [title, setTitle] = useState("");
 
@@ -51,9 +52,12 @@ export function OpsIssuesPage() {
         <Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t("oi.write")} className="h-9 max-w-md" />
         <Button
           type="button"
+          disabled={!title.trim() || addIssue.isPending}
           onClick={() => {
-            toast.success(t("oi.saved"));
-            setTitle("");
+            void addIssue.mutateAsync(title.trim()).then(() => {
+              toast.success(t("oi.saved"));
+              setTitle("");
+            });
           }}
         >
           {t("oi.send")}

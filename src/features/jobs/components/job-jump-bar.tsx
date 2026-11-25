@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+
 const JUMPS = [
   { id: "sec-qt", kind: "qt", label: "QT" },
   { id: "sec-so", kind: "so", label: "SO" },
@@ -5,42 +7,44 @@ const JUMPS = [
   { id: "sec-iv", kind: "iv", label: "IV" },
   { id: "sec-bi", kind: "bi", label: "BI" },
   { id: "sec-re", kind: "re", label: "RE" },
-  { id: "sec-prod", kind: "qc", label: "🔍 QC" },
-  { id: "sec-info", kind: "extra", label: "🧩 เพิ่ม/ลด·增减" },
+  { id: "sec-prod", kind: "qc", labelKey: "jump_qc" as const, prefix: "🔍 " },
+  { id: "sec-info", kind: "extra", labelKey: "jump_extra" as const, prefix: "🧩 " },
 ] as const;
 
 const JUMP_SELECT = [
-  { value: "qtNo", label: "เลขที่ QT · QT号码" },
-  { value: "qtGross", label: "💰 ราคาเสนอ · 报价金额" },
-  { value: "qt-items-wrap", label: "รายการสินค้า(QT) · 项目明细" },
-  { value: "price-breakdown-wrap", label: "ยอดเงิน/แยกบิล · 金额/账单拆分" },
-  { value: "poNo", label: "เลขที่ PO · PO号" },
-  { value: "orderType", label: "ประเภทออเดอร์ · 订单类型" },
-  { value: "sec-install", label: "ติดตั้ง/ส่งของ · 安装/送货" },
-  { value: "soNo", label: "เลขที่ SO · SO号" },
-  { value: "sec-info", label: "🧩 รายการเพิ่ม/ลด · 增减项目" },
-  { value: "customerName", label: "ลูกค้า · 客户" },
-  { value: "mapsUrl", label: "ลิงก์ที่อยู่ · 地址链接" },
-  { value: "owner", label: "ผู้รับผิดชอบ · 主负责人" },
-  { value: "designUrl", label: "🎨 ช่องแบบ · 设计图栏" },
-  { value: "sec-prod", label: "🔍 QC ตรวจก่อนออก · QC检验" },
-  { value: "sec-rush", label: "⚡ งานด่วน · 加急" },
-  { value: "sec-installer", label: "🔧 ช่างติดตั้ง · 安装师傅" },
-  { value: "sec-qt-approve", label: "✅ อนุมัติ QT · 批准" },
-  { value: "sec-files", label: "📁 ศูนย์ไฟล์ · 文件中心" },
-  { value: "sec-iv", label: "IV · ใบกำกับ · 发票" },
-  { value: "sec-bi", label: "BI · ใบวางบิล · 账单" },
-  { value: "sec-re", label: "RE รับเงิน · 收款" },
-];
+  { value: "qtNo", labelKey: "qt_no" as const },
+  { value: "qtGross", labelKey: "quote_amount" as const },
+  { value: "qt-items-wrap", labelKey: "jump_qt_items" as const },
+  { value: "price-breakdown-wrap", labelKey: "jump_price" as const },
+  { value: "poNo", labelKey: "po_no" as const },
+  { value: "orderType", labelKey: "order_type" as const },
+  { value: "sec-install", labelKey: "jump_install" as const },
+  { value: "soNo", labelKey: "so_no" as const },
+  { value: "sec-info", labelKey: "jump_variations" as const },
+  { value: "customerName", labelKey: "customer" as const },
+  { value: "mapsUrl", labelKey: "jump_maps" as const },
+  { value: "owner", labelKey: "owner" as const },
+  { value: "designUrl", labelKey: "jump_design" as const },
+  { value: "sec-prod", labelKey: "jump_qc" as const },
+  { value: "sec-rush", labelKey: "jump_rush" as const },
+  { value: "sec-installer", labelKey: "jump_installer" as const },
+  { value: "sec-qt-approve", labelKey: "jump_qt_approve" as const },
+  { value: "sec-files", labelKey: "jump_files" as const },
+  { value: "sec-iv", labelKey: "sec_iv" as const },
+  { value: "sec-bi", labelKey: "sec_bi" as const },
+  { value: "sec-re", labelKey: "sec_re" as const },
+] as const;
 
 function scrollToSection(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 export function JobJumpBar() {
+  const { t } = useTranslation("billing");
+
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[11px] font-bold text-muted-foreground">⤳ ไปที่ · 跳到:</span>
+      <span className="text-[11px] font-bold text-muted-foreground">⤳ {t("job.form.jump_to")}</span>
       {JUMPS.map((jump) => (
         <button
           key={jump.id}
@@ -49,7 +53,7 @@ export function JobJumpBar() {
           className="jd-jump rounded-[7px] border px-3 py-1 text-[12px] font-bold"
           onClick={() => scrollToSection(jump.id)}
         >
-          {jump.label}
+          {"label" in jump ? jump.label : `${jump.prefix}${t(`job.form.${jump.labelKey}`)}`}
         </button>
       ))}
       <select
@@ -61,10 +65,10 @@ export function JobJumpBar() {
           event.target.value = "";
         }}
       >
-        <option value="">⤳ ไปหัวข้ออื่น · 跳到…</option>
+        <option value="">⤳ {t("job.form.jump_other")}</option>
         {JUMP_SELECT.map((item) => (
           <option key={item.value} value={item.value}>
-            {item.label}
+            {t(`job.form.${item.labelKey}`)}
           </option>
         ))}
       </select>

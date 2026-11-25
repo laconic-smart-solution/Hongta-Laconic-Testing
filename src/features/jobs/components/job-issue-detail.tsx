@@ -1,68 +1,71 @@
 import { useFormContext } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import { FILTER_SELECT_CLASS } from "@/constants/filter";
 import { JobTextField } from "@/features/jobs/components/job-text-field";
 import type { JobFormValues } from "@/features/jobs/job-form-schema";
 
 const STAGES = [
-  { value: "QT", label: "QT — ใบเสนอราคา" },
-  { value: "PO", label: "PO — ใบสั่งซื้อลูกค้า" },
-  { value: "SO", label: "SO/SN — ใบสั่งขาย" },
-  { value: "STEP", label: "ติดตั้งงาน" },
-  { value: "IV", label: "IV — ใบกำกับภาษี" },
-  { value: "BI", label: "BI — ใบวางบิล" },
-  { value: "PAID", label: "RE — รอรับชำระ" },
-];
+  { value: "QT", key: "stage_qt" },
+  { value: "PO", key: "stage_po" },
+  { value: "SO", key: "stage_so" },
+  { value: "STEP", key: "stage_step" },
+  { value: "IV", key: "stage_iv" },
+  { value: "BI", key: "stage_bi" },
+  { value: "PAID", key: "stage_paid" },
+] as const;
 
+/** Stored values kept as legacy Thai strings for existing job data compatibility. */
 const CAUSES = [
-  "รอ PO จากลูกค้า",
-  "เอกสารไม่ครบ/ผิด",
-  "ลูกค้าผัดผ่อนการจ่าย",
-  "รอข้อมูลจากลูกค้า",
-  "แก้งาน/ปัญหาคุณภาพ",
-  "ปัญหาอื่นๆ",
-];
+  { value: "รอ PO จากลูกค้า", key: "cause_wait_po" },
+  { value: "เอกสารไม่ครบ/ผิด", key: "cause_docs" },
+  { value: "ลูกค้าผัดผ่อนการจ่าย", key: "cause_payment" },
+  { value: "รอข้อมูลจากลูกค้า", key: "cause_info" },
+  { value: "แก้งาน/ปัญหาคุณภาพ", key: "cause_quality" },
+  { value: "ปัญหาอื่นๆ", key: "cause_other" },
+] as const;
 
 export function JobIssueDetail() {
+  const { t } = useTranslation("billing");
   const { register } = useFormContext<JobFormValues>();
 
   return (
     <section className="rounded-[12px] border border-destructive/40 bg-destructive/5 p-3">
-      <div className="mb-2 text-[13px] font-extrabold text-destructive">🚩 เหตุการณ์พิเศษ / ติดปัญหา · 特殊事件/问题</div>
+      <div className="mb-2 text-[13px] font-extrabold text-destructive">🚩 {t("job.form.issue_title")}</div>
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="grid gap-1">
           <label className="text-[12px]" htmlFor="issueStage">
-            🎯 ติดปัญหาที่ขั้นไหน
+            🎯 {t("job.form.issue_stage")}
           </label>
           <select id="issueStage" className={FILTER_SELECT_CLASS} {...register("issueStage")}>
-            <option value="">- เลือกขั้น -</option>
+            <option value="">{t("job.form.issue_stage_ph")}</option>
             {STAGES.map((item) => (
               <option key={item.value} value={item.value}>
-                {item.label}
+                {t(`job.form.${item.key}`)}
               </option>
             ))}
           </select>
         </div>
         <div className="grid gap-1">
           <label className="text-[12px]" htmlFor="issueCause">
-            ⚡ สาเหตุปัญหา
+            ⚡ {t("job.form.issue_cause")}
           </label>
           <select id="issueCause" className={FILTER_SELECT_CLASS} {...register("issueCause")}>
-            <option value="">- เลือกสาเหตุ -</option>
+            <option value="">{t("job.form.issue_cause_ph")}</option>
             {CAUSES.map((item) => (
-              <option key={item} value={item}>
-                {item}
+              <option key={item.value} value={item.value}>
+                {t(`job.form.${item.key}`)}
               </option>
             ))}
           </select>
         </div>
-        <JobTextField name="issue" label="📝 รายละเอียด · 详细说明" />
-        <JobTextField name="issueOwner" label="🙋 ผู้รับผิดชอบการแก้ไข" />
-        <JobTextField name="issueStart" label="📅 วันที่เริ่มติดปัญหา" type="date" />
-        <JobTextField name="issueDue" label="⏰ วันที่คาดว่าจะแก้เสร็จ" type="date" />
-        <JobTextField name="issueResult" label="✅ ผลการแก้ไข" className="sm:col-span-2" />
-        <JobTextField name="notes" label="หมายเหตุงาน · 工作备注" className="sm:col-span-2" />
-        <JobTextField name="closeStatus" label="สถานะปิดงาน · 结案状态" />
+        <JobTextField name="issue" label={`📝 ${t("job.form.issue_detail")}`} />
+        <JobTextField name="issueOwner" label={`🙋 ${t("job.form.issue_owner")}`} />
+        <JobTextField name="issueStart" label={`📅 ${t("job.form.issue_start")}`} type="date" />
+        <JobTextField name="issueDue" label={`⏰ ${t("job.form.issue_due")}`} type="date" />
+        <JobTextField name="issueResult" label={`✅ ${t("job.form.issue_result")}`} className="sm:col-span-2" />
+        <JobTextField name="notes" label={t("job.form.notes")} className="sm:col-span-2" />
+        <JobTextField name="closeStatus" label={t("job.form.close_status")} />
       </div>
     </section>
   );

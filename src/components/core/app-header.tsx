@@ -14,7 +14,8 @@ interface AppHeaderProps {
 }
 
 export function AppHeader({ user, workspace }: AppHeaderProps) {
-  const { t } = useTranslation("common");
+  const { t, i18n } = useTranslation("common");
+  const showZh = i18n.language === "th";
 
   return (
     <>
@@ -23,7 +24,8 @@ export function AppHeader({ user, workspace }: AppHeaderProps) {
           <img src="/logo.jpg" alt="HONGTA" className="size-[38px] rounded-[10px] object-cover" />
           <div className="leading-tight">
             <div className="text-[15px] font-bold text-primary">
-              {t("app_name")} <span className="text-[0.85em] font-medium text-muted-foreground">{t("app_name_zh")}</span>
+              {t("app_name")}
+              {showZh ? <span className="text-[0.85em] font-medium text-muted-foreground"> {t("app_name_zh")}</span> : null}
             </div>
             <div className="mt-0.5 text-[11px] text-muted-foreground">{t("app_subtitle")}</div>
           </div>

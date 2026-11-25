@@ -15,11 +15,12 @@ import { JobFoldBar } from "@/features/jobs/components/job-fold-bar";
 import { JobInfoForm } from "@/features/jobs/components/job-info-form";
 import { JobJumpBar } from "@/features/jobs/components/job-jump-bar";
 import { JobModalFooter } from "@/features/jobs/components/job-modal-footer";
+import { JobOwners } from "@/features/jobs/components/job-owners";
 import { JobSummaryCard } from "@/features/jobs/components/job-summary-card";
 import { JobTimeline } from "@/features/jobs/components/job-timeline";
 import { formToJob, jobToForm, NEW_JOB_ID } from "@/features/jobs/job-form-map";
 import { jobFormSchema, type JobFormValues } from "@/features/jobs/job-form-schema";
-import { useDeleteJob, useJob, useSaveJob } from "@/shared/queries/job.query";
+import { useCancelJob, useDeleteJob, useJob, usePinJob, useSaveJob } from "@/shared/queries/job.query";
 import { emptyJob } from "@/shared/services/job.service";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { cn } from "@/util/cn";
@@ -36,6 +37,8 @@ export function JobModal() {
   const { data: loaded, isLoading } = useJob(openJobId);
   const saveJob = useSaveJob();
   const deleteJob = useDeleteJob();
+  const cancelJob = useCancelJob();
+  const pin = usePinJob();
   const [sectionsOpen, setSectionsOpen] = useState(true);
 
   const source = useMemo(() => {
@@ -90,13 +93,30 @@ export function JobModal() {
                     : t("job.subtitle")}
               </DialogDescription>
             </div>
-            <button
-              type="button"
-              className="rounded-md border border-border px-2 py-1 text-[12px]"
-              onClick={toggleExpandedJob}
-            >
-              {expandedJob ? "⛶ ย่อ · 还原" : "⛶ เต็มจอ · 全屏"}
-            </button>
+            <div className="flex items-center gap-1">
+              {!isNew && source?.id ? (
+                <button
+                  type="button"
+                  className="rounded-md border border-border px-2 py-1 text-[12px]"
+                  disabled={pin.isPending}
+                  onClick={() =>
+                    pin
+                      .mutateAsync({ id: source.id, pinFlag: "Y", pinNote: "pinned" })
+                      .then(() => toast.success(t("job.pinned")))
+                      .catch(() => toast.error(tCommon("error")))
+                  }
+                >
+                  {t("job.pin")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="rounded-md border border-border px-2 py-1 text-[12px]"
+                onClick={toggleExpandedJob}
+              >
+                {expandedJob ? t("job.collapse") : t("job.expand")}
+              </button>
+            </div>
           </div>
         </DialogHeader>
 
@@ -111,9 +131,9 @@ export function JobModal() {
               toast.message(t("job.print"));
             }}
             onReturn={async () => {
-              if (!source) return;
+              if (!source?.id || isNew) return;
               try {
-                await saveJob.mutateAsync(formToJob({ ...form.getValues(), closeStatus: "returned" }, source));
+                await cancelJob.mutateAsync(source.id);
                 toast.success(t("job.returned"));
                 closeJob();
               } catch {
@@ -158,7 +178,11 @@ export function JobModal() {
                   }}
                 />
                 <JobFoldBar open={sectionsOpen} onToggle={() => setSectionsOpen((value) => !value)} />
-                <JobTimeline current={source?.currentStage ?? "QT"} />
+                <JobTimeline jobId={isNew ? null : source?.id ?? null} current={source?.currentStage ?? "QT"} />
+                <JobOwners
+                  orderId={source?.orderId ? String(source.orderId) : source?.id}
+                  stageCode={source?.currentStage ?? "QT"}
+                />
                 <JobInfoForm expanded={sectionsOpen} />
               </form>
             </FormProvider>

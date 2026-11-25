@@ -5,7 +5,8 @@ import { cn } from "@/util/cn";
 import { UTILITY_LINKS } from "@/constants/workspaces";
 
 export function UtilityNav() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const showZh = i18n.language === "th";
 
   return (
     <nav className="flex shrink-0 flex-nowrap items-center gap-1.5">
@@ -25,7 +26,7 @@ export function UtilityNav() {
           <span className="text-lg">{link.icon}</span>
           <span>
             {t(link.titleKey)}
-            <small className="ml-1 inline-block text-[0.78em] font-normal opacity-70">{t(link.zhKey)}</small>
+            {showZh ? <small className="ml-1 inline-block text-[0.78em] font-normal opacity-70">{t(link.zhKey)}</small> : null}
           </span>
         </NavLink>
       ))}

@@ -4,7 +4,7 @@ export const jobFormSchema = z.object({
   qtNo: z.string(),
   qtDate: z.string(),
   owner: z.string(),
-  customerName: z.string().min(1, "ระบุลูกค้า · 请填客户"),
+  customerName: z.string().min(1, "job.customer_required"),
   customerCode: z.string(),
   branch: z.string(),
   group: z.string(),

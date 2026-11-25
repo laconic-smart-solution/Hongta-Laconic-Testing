@@ -95,7 +95,7 @@ export function ProdboardPage() {
               </div>
               <div className="text-[12px]">{unit.desc}</div>
             </div>
-            <div className="text-[12px] text-muted-foreground">{unit.who || "— ยังไม่มีคนทำ·待开始 —"}</div>
+            <div className="text-[12px] text-muted-foreground">{unit.who || t("prodboard.no_who")}</div>
             <button
               type="button"
               disabled={setUnit.isPending}
@@ -105,7 +105,7 @@ export function ProdboardPage() {
                 void setUnit.mutateAsync({ id: unit.id, status: next, who: "Demo" });
               }}
             >
-              {unit.status === "todo" ? "▶️ เริ่มงาน·开始" : unit.status === "doing" ? "⏹ เสร็จงาน·结束" : "↺ แก้·撤销"}
+              {unit.status === "todo" ? `▶️ ${t("prodboard.start")}` : unit.status === "doing" ? `⏹ ${t("prodboard.finish")}` : `↺ ${t("prodboard.undo")}`}
             </button>
           </div>
         ))}

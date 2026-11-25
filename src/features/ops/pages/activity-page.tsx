@@ -35,13 +35,13 @@ export function ActivityPage() {
           <thead>
             <tr className="text-left text-[11px] text-muted-foreground">
               <th className="px-2.5 py-2">#</th>
-              <th className="px-2.5 py-2">เวลา</th>
-              <th className="px-2.5 py-2">ผู้ใช้</th>
-              <th className="px-2.5 py-2">ชื่อเล่น</th>
-              <th className="px-2.5 py-2">ฝ่าย</th>
-              <th className="px-2.5 py-2">การกระทำ</th>
-              <th className="px-2.5 py-2">เป้าหมาย</th>
-              <th className="px-2.5 py-2">รายละเอียด</th>
+              <th className="px-2.5 py-2">{t("act.col_time")}</th>
+              <th className="px-2.5 py-2">{t("act.col_user")}</th>
+              <th className="px-2.5 py-2">{t("act.col_nick")}</th>
+              <th className="px-2.5 py-2">{t("act.col_dept")}</th>
+              <th className="px-2.5 py-2">{t("act.col_action")}</th>
+              <th className="px-2.5 py-2">{t("act.col_target")}</th>
+              <th className="px-2.5 py-2">{t("act.col_detail")}</th>
             </tr>
           </thead>
           <tbody>

@@ -47,7 +47,7 @@ export function BoardPage() {
   return (
     <div>
       <PageHead crumb={t("board.crumb")} title={t("board.title")} subtitle={t("board.sub")} />
-      <KpiGrid items={data.kpis.map((kpi) => ({ key: kpi.key, label: kpi.label, value: kpi.value }))} />
+      <KpiGrid items={data.kpis.map((kpi) => ({ key: kpi.key, label: t(`board.kpi_${kpi.key}`), value: kpi.value }))} />
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
         {data.stages.map((item) => (
           <button

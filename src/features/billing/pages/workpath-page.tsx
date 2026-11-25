@@ -82,7 +82,7 @@ export function WorkpathPage() {
               dept === item.id ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card",
             )}
           >
-            {item.title}
+            {t(`workpath.dept_${item.id}`)}
           </button>
         ))}
       </div>
@@ -99,8 +99,7 @@ export function WorkpathPage() {
                   stepKey === step.key ? "border-primary" : "border-border",
                 )}
               >
-                <div className="text-[12px] font-extrabold">{step.title}</div>
-                <div className="text-[11px] text-muted-foreground">{step.zh}</div>
+                <div className="text-[12px] font-extrabold">{t(`workpath.step_${step.key}`)}</div>
                 <div className="mt-2 text-[22px] leading-none font-black">{step.count}</div>
                 <div className="mt-1 text-[11px] text-muted-foreground">{formatBaht(step.amount)}</div>
               </button>

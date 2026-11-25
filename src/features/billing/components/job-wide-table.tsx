@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+
 import { JobDocLink } from "@/features/jobs/components/job-doc-link";
 import type { Job } from "@/shared/services/job.service";
 import { formatBaht } from "@/util/money";
@@ -8,6 +10,8 @@ interface JobWideTableProps {
 }
 
 export function JobWideTable({ jobs, emptyLabel }: JobWideTableProps) {
+  const { t } = useTranslation("billing");
+
   if (jobs.length === 0) {
     return <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">{emptyLabel}</p>;
   }
@@ -18,24 +22,24 @@ export function JobWideTable({ jobs, emptyLabel }: JobWideTableProps) {
         <thead>
           <tr className="text-left text-[11px] text-muted-foreground">
             <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">#</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">ปี · 年</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">วันที่ · 日期</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">รหัส · 编号</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">ชื่อลูกค้า · 客户</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">สาขา · 分行</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">กลุ่ม · 组别</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">รายละเอียด · 详情</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 text-right font-semibold">ยอดคงค้าง</th>
-            <th className="sticky top-0 bg-destructive/10 px-2.5 py-2 font-semibold text-destructive">🚩 ปัญหา</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">ผู้ดูแล</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">ฝ่าย</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.year")}</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.date")}</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.code")}</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.customer")}</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.branch")}</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.group")}</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.detail")}</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 text-right font-semibold">{t("cols.amount")}</th>
+            <th className="sticky top-0 bg-destructive/10 px-2.5 py-2 font-semibold text-destructive">{t("cols.issue")}</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.owner")}</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.dept")}</th>
             <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">QT</th>
             <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">PO</th>
             <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">SO/SN</th>
             <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">IV</th>
             <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">BI</th>
             <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">RE</th>
-            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">ปิดงาน</th>
+            <th className="sticky top-0 bg-muted px-2.5 py-2 font-semibold">{t("cols.close")}</th>
           </tr>
         </thead>
         <tbody>

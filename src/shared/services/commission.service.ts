@@ -1,5 +1,5 @@
-import { MOCK_JOBS } from "@/shared/services/job.service.mock";
-import type { CommissionState, Job } from "@/shared/services/job.service";
+import { httpClient } from "@/app/api/http-client";
+import { emptyJob, type CommissionState, type Job } from "@/shared/services/job.service";
 
 export interface CommissionChip {
   state: CommissionState;
@@ -12,23 +12,45 @@ export interface CommissionOverview {
   jobs: Job[];
 }
 
-function delay(ms = 280) {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
+interface CommissionDto {
+  projectId: number;
+  eoNo?: string;
+  ownerName?: string;
+  soDate?: string;
+  ivDate?: string;
+  withinThreeMonths?: boolean;
+  amount?: number;
 }
 
 const CHIP_LABEL: Record<CommissionState, string> = {
-  warn: "⚠ ใกล้ครบ 3 เดือน · 快超时",
-  overdue: "❌ เกิน 3 เดือน · 已超时",
-  ontrack: "🟢 ยังอยู่ในเวลา · 在期内",
-  ok: "✅ ออก IV ทัน · 已达标",
-  late: "⛔ ออก IV ช้า · IV超时",
+  warn: "warn",
+  overdue: "overdue",
+  ontrack: "ontrack",
+  ok: "ok",
+  late: "late",
 };
 
+function stateOf(row: CommissionDto): CommissionState {
+  if (row.ivDate && row.withinThreeMonths) return "ok";
+  if (row.ivDate && !row.withinThreeMonths) return "late";
+  if (!row.ivDate) return "overdue";
+  return "ontrack";
+}
+
 export async function getCommission(): Promise<CommissionOverview> {
-  await delay();
-  const jobs = MOCK_JOBS.map((job) => ({ ...job }));
+  const { data } = await httpClient.get<CommissionDto[]>("/api/v1/projects/commission");
+  const jobs: Job[] = (data ?? []).map((row) => ({
+    ...emptyJob("SO"),
+    id: String(row.projectId),
+    soNo: row.eoNo || "",
+    code: row.eoNo || String(row.projectId),
+    owner: row.ownerName || "",
+    soDate: row.soDate || "",
+    ivDate: row.ivDate || "",
+    date: row.soDate || "",
+    amount: Number(row.amount) || 0,
+    commissionState: stateOf(row),
+  }));
   const chips = (Object.keys(CHIP_LABEL) as CommissionState[]).map((state) => ({
     state,
     label: CHIP_LABEL[state],

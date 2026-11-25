@@ -20,7 +20,7 @@ export function PricelistPage() {
   const [size, setSize] = useState("");
   const [brand, setBrand] = useState("");
   const [price, setPrice] = useState("");
-  const [unit, setUnit] = useState("ชุด");
+  const [unit, setUnit] = useState("");
 
   const rows = useMemo(() => {
     const list = data?.prices ?? [];
@@ -57,12 +57,12 @@ export function PricelistPage() {
             });
           }}
         >
-          <Input value={item} onChange={(event) => setItem(event.target.value)} placeholder="รายการ" required />
-          <Input value={size} onChange={(event) => setSize(event.target.value)} placeholder="ขนาด" />
-          <Input value={brand} onChange={(event) => setBrand(event.target.value)} placeholder="แบรนด์" />
-          <Input value={price} onChange={(event) => setPrice(event.target.value)} placeholder="ราคา" type="number" />
-          <Input value={unit} onChange={(event) => setUnit(event.target.value)} placeholder="หน่วย" />
-          <Button type="submit" size="sm" className="sm:col-span-5" disabled={add.isPending}>{t("oi.send")}</Button>
+          <Input value={item} onChange={(event) => setItem(event.target.value)} placeholder={t("pl.ph_item")} required />
+          <Input value={size} onChange={(event) => setSize(event.target.value)} placeholder={t("pl.ph_size")} />
+          <Input value={brand} onChange={(event) => setBrand(event.target.value)} placeholder={t("pl.ph_brand")} />
+          <Input value={price} onChange={(event) => setPrice(event.target.value)} placeholder={t("pl.ph_price")} type="number" />
+          <Input value={unit} onChange={(event) => setUnit(event.target.value)} placeholder={t("pl.ph_unit")} />
+          <Button type="submit" size="sm" className="sm:col-span-5" disabled={add.isPending}>{tCommon("save")}</Button>
         </form>
       ) : null}
       {rows.length === 0 ? (
@@ -74,11 +74,11 @@ export function PricelistPage() {
           <table className="w-full text-[12.5px]">
             <thead>
               <tr className="text-left text-[11px] text-muted-foreground">
-                <th className="px-2.5 py-2">รายการ</th>
-                <th className="px-2.5 py-2">ขนาด</th>
-                <th className="px-2.5 py-2">แบรนด์</th>
-                <th className="px-2.5 py-2">ราคา</th>
-                <th className="px-2.5 py-2">หน่วย</th>
+                <th className="px-2.5 py-2">{t("pl.col_item")}</th>
+                <th className="px-2.5 py-2">{t("pl.col_size")}</th>
+                <th className="px-2.5 py-2">{t("pl.col_brand")}</th>
+                <th className="px-2.5 py-2">{t("pl.col_price")}</th>
+                <th className="px-2.5 py-2">{t("pl.col_unit")}</th>
               </tr>
             </thead>
             <tbody>

@@ -36,7 +36,13 @@ export function WorkflowPage() {
   return (
     <div>
       <PageHead crumb={t("workflow.crumb")} title={t("workflow.title")} subtitle={t("workflow.sub")} />
-      <KpiGrid items={data.kpis.map((kpi) => ({ key: kpi.key, label: kpi.label, value: String(kpi.count) }))} />
+      <KpiGrid
+        items={data.kpis.map((kpi) => ({
+          key: kpi.key,
+          label: kpi.key === "active" ? t("workflow.kpi_active") : kpi.label,
+          value: String(kpi.count),
+        }))}
+      />
       <div className="mb-2.5 flex flex-wrap gap-2">
         {(["gr", "capex", "mail"] as WorkflowKind[]).map((item) => (
           <button

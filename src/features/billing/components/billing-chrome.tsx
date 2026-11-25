@@ -66,19 +66,19 @@ export function BillingChrome() {
           {tNav("actions.new_qt")} <span className="text-[0.78em] opacity-80">{tNav("actions.new_qt_zh")}</span>
         </Button>
         <Button type="button" variant="outline" className="h-auto border-doc-sx px-3 py-2 text-doc-sx hover:bg-doc-sx/10 hover:text-doc-sx" onClick={() => openNewJob("SX")}>
-          + SX ซ่อม·维修
+          {t("chrome.new_sx")}
         </Button>
         <Button type="button" variant="outline" className="h-auto border-doc-sd px-3 py-2 text-doc-sd hover:bg-doc-sd/10 hover:text-doc-sd" onClick={() => openNewJob("SD")}>
-          + SD ของเสียทำใหม่·损坏重做
+          {t("chrome.new_sd")}
         </Button>
         <Button type="button" variant="outline" className="h-auto border-doc-ss px-3 py-2 text-doc-ss hover:bg-doc-ss/10 hover:text-doc-ss" onClick={() => openNewJob("SS")}>
-          + SS ดูหน้างาน·看现场
+          {t("chrome.new_ss")}
         </Button>
         <Button type="button" variant="outline" className="h-auto border-doc-sf px-3 py-2 text-doc-sf hover:bg-doc-sf/10 hover:text-doc-sf" onClick={() => openNewJob("SF")}>
-          + SF ฟรี·免费
+          {t("chrome.new_sf")}
         </Button>
         <Button type="button" variant="outline" className="h-auto border-doc-stock px-3 py-2 text-doc-stock hover:bg-doc-stock/10 hover:text-doc-stock" onClick={() => openNewJob("Stock")}>
-          + 📦 Stock·库存
+          {t("chrome.new_stock")}
         </Button>
         <input
           ref={fileRef}

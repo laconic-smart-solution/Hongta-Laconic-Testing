@@ -44,7 +44,7 @@ export function CommissionPage() {
           <option value="">{t("commission.all")}</option>
           {data.chips.map((chip) => (
             <option key={chip.state} value={chip.state}>
-              {chip.label}
+              {t(`commission.chip_${chip.state}`)}
             </option>
           ))}
         </select>
@@ -63,7 +63,7 @@ export function CommissionPage() {
               state === chip.state ? "border-primary bg-primary/5" : "border-border bg-card",
             )}
           >
-            <div className="text-[11px] text-muted-foreground">{chip.label}</div>
+            <div className="text-[11px] text-muted-foreground">{t(`commission.chip_${chip.state}`)}</div>
             <div className="text-[20px] font-black">{chip.count}</div>
           </button>
         ))}
@@ -75,7 +75,9 @@ export function CommissionPage() {
             <span>{job.customerName}</span>
             <span className="text-muted-foreground">{job.owner}</span>
             <span className="font-semibold">{formatBaht(job.amount)}</span>
-            <span className="text-[11px]">{data.chips.find((chip) => chip.state === job.commissionState)?.label}</span>
+            <span className="text-[11px]">
+              {job.commissionState ? t(`commission.chip_${job.commissionState}`) : "—"}
+            </span>
           </div>
         ))}
       </div>

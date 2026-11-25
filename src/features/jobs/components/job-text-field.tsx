@@ -1,4 +1,5 @@
 import { useFormContext } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,8 +23,10 @@ export function JobTextField({
   placeholder,
   className,
 }: JobTextFieldProps) {
+  const { t } = useTranslation("billing");
   const { register, formState } = useFormContext<JobFormValues>();
-  const error = formState.errors[name]?.message;
+  const raw = formState.errors[name]?.message;
+  const error = typeof raw === "string" ? (raw.startsWith("job.") ? t(raw) : raw) : undefined;
 
   return (
     <div className={cn("grid gap-1", className)}>
@@ -41,7 +44,7 @@ export function JobTextField({
           setValueAs: (value) => (type === "number" ? Number(value) || 0 : value),
         })}
       />
-      {typeof error === "string" ? <p className="text-[11px] text-destructive">{error}</p> : null}
+      {error ? <p className="text-[11px] text-destructive">{error}</p> : null}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { STAGES } from "@/constants/stages";
-import { MOCK_JOBS } from "@/shared/services/job.service.mock";
+import { httpClient } from "@/app/api/http-client";
+import { listJobs } from "@/shared/services/job.service";
 
 export interface PipelineKpi {
   key: string;
@@ -20,32 +21,34 @@ export interface PipelineOverview {
   stages: PipelineStage[];
 }
 
-function delay(ms = 280) {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
+interface StageCountDto {
+  stage?: string;
+  count?: number;
 }
 
 export async function getPipeline(): Promise<PipelineOverview> {
-  await delay();
-  const open = MOCK_JOBS.filter((job) => !job.closeStatus);
+  const [jobs, apiStages] = await Promise.all([
+    listJobs(),
+    httpClient.get<StageCountDto[]>("/api/v1/projects/pipeline").then((res) => res.data ?? []).catch(() => [] as StageCountDto[]),
+  ]);
+  const open = jobs.filter((job) => !job.closeStatus);
+  const countByStage = new Map(apiStages.map((row) => [row.stage || "", Number(row.count) || 0]));
   const stages = STAGES.map((stage) => {
-    const jobs = open.filter((job) => job.currentStage === stage.key);
+    const matched = open.filter((job) => job.currentStage === stage.key);
     return {
       key: stage.key,
       short: stage.short,
-      count: jobs.length,
-      amount: jobs.reduce((sum, job) => sum + job.amount, 0),
-      jobIds: jobs.map((job) => job.id),
+      count: countByStage.get(stage.key) ?? matched.length,
+      amount: matched.reduce((sum, job) => sum + job.amount, 0),
+      jobIds: matched.map((job) => job.id),
     };
   });
-
   return {
     kpis: [
-      { key: "open", label: "งานเปิด · 未结", value: String(open.length) },
-      { key: "amount", label: "ยอดค้าง · 应付", value: `฿${open.reduce((sum, job) => sum + job.amount, 0).toLocaleString()}` },
-      { key: "issue", label: "ติดปัญหา · 有问题", value: String(open.filter((job) => job.issue).length) },
-      { key: "closed", label: "ปิดแล้ว · 已结", value: String(MOCK_JOBS.filter((job) => job.closeStatus).length) },
+      { key: "open", label: "open", value: String(open.length) },
+      { key: "amount", label: "amount", value: `฿${open.reduce((sum, job) => sum + job.amount, 0).toLocaleString()}` },
+      { key: "issue", label: "issue", value: String(open.filter((job) => job.issue).length) },
+      { key: "closed", label: "closed", value: String(jobs.filter((job) => job.closeStatus).length) },
     ],
     stages,
   };

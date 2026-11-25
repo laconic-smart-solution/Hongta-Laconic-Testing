@@ -1,4 +1,5 @@
-import { delay } from "@/util/delay";
+import { httpClient } from "@/app/api/http-client";
+import { listJobs } from "@/shared/services/job.service";
 
 export type DocflowStatus = "wait-install" | "wait-qt" | "wait-iv" | "done" | "credit";
 
@@ -45,141 +46,90 @@ export interface DocflowOverview {
   jobs: DocflowJob[];
 }
 
-const JOBS: DocflowJob[] = [
-  {
-    id: "d1",
-    jobId: "job-1",
-    yearWeek: "2026 / W12",
-    so: "SO6901268",
-    qt: "QT6901101",
-    rr: "RR-088",
-    brand: "Swensen's",
-    installDate: "2026-03-02",
-    qtSign: "2026-03-08",
-    iv: "IV6900881",
-    amount: 128500,
-    discount: 0,
-    net: 128500,
-    daysO: 6,
-    daysP: 4,
-    daysQ: 10,
-    po: "PO-8812",
-    sr: "",
-    status: "wait-iv",
-  },
-  {
-    id: "d2",
-    jobId: "job-2",
-    yearWeek: "2026 / W09",
-    so: "SO6901302",
-    qt: "QT6901108",
-    rr: "RR-102",
-    brand: "Central",
-    installDate: "2026-02-20",
-    qtSign: "",
-    iv: "",
-    amount: 86400,
-    discount: 2000,
-    net: 84400,
-    daysO: 28,
-    daysP: 0,
-    daysQ: 28,
-    po: "",
-    sr: "",
-    status: "wait-qt",
-  },
-  {
-    id: "d3",
-    jobId: "job-4",
-    yearWeek: "2026 / W07",
-    so: "SO6901199",
-    qt: "QT6901088",
-    rr: "RR-077",
-    brand: "TCC",
-    installDate: "",
-    qtSign: "",
-    iv: "",
-    amount: 41200,
-    discount: 0,
-    net: 41200,
-    daysO: 0,
-    daysP: 0,
-    daysQ: 0,
-    po: "PO-7701",
-    sr: "",
-    status: "wait-install",
-  },
-  {
-    id: "d4",
-    jobId: "job-6",
-    yearWeek: "2025 / W48",
-    so: "SO6901012",
-    qt: "QT6900991",
-    rr: "RR-044",
-    brand: "Index",
-    installDate: "2025-11-01",
-    qtSign: "2025-11-04",
-    iv: "IV6900511",
-    amount: 156000,
-    discount: 5000,
-    net: 151000,
-    daysO: 3,
-    daysP: 5,
-    daysQ: 8,
-    po: "PO-5502",
-    sr: "SR-12",
-    status: "credit",
-  },
-];
+interface RrCountsDto {
+  total: number;
+  withInstall: number;
+  withQuotation: number;
+  withInvoice: number;
+}
 
 const STATUS_LABEL: Record<DocflowStatus, string> = {
-  "wait-install": "ยังไม่ติดตั้ง · 未安装",
-  "wait-qt": "รอเจ้านายเซ็น QT · 等签QT",
-  "wait-iv": "รอออก IV · 等开IV",
-  done: "เสร็จสมบูรณ์ · 已完成",
-  credit: "มี Credit Note · 有信用单",
+  "wait-install": "wait_install",
+  "wait-qt": "wait_qt",
+  "wait-iv": "wait_iv",
+  done: "done",
+  credit: "credit",
 };
 
+function statusOf(job: { installDate?: string; qtNo: string; ivNo: string; closeStatus: string; creditNote?: string }): DocflowStatus {
+  if (job.creditNote) return "credit";
+  if (job.closeStatus) return "done";
+  if (job.ivNo) return "wait-iv";
+  if (!job.installDate) return "wait-install";
+  return "wait-qt";
+}
+
 export async function getDocflow(): Promise<DocflowOverview> {
-  await delay();
-  const jobs = structuredClone(JOBS);
+  const [jobs, rr] = await Promise.all([
+    listJobs(),
+    httpClient.get<RrCountsDto>("/api/v1/projects/rr-qt-iv").then((res) => res.data).catch(() => null),
+  ]);
+  const mapped: DocflowJob[] = jobs.map((job) => ({
+    id: job.id,
+    jobId: job.id,
+    yearWeek: `${job.year}`,
+    so: job.soNo,
+    qt: job.qtNo,
+    rr: "",
+    brand: job.brand || job.group || job.customerName,
+    installDate: job.installDate || "",
+    qtSign: job.qtApprovedAt || "",
+    iv: job.ivNo,
+    amount: job.amount,
+    discount: job.qtDiscount || 0,
+    net: job.amount,
+    daysO: job.ageDays,
+    daysP: 0,
+    daysQ: job.ageDays,
+    po: job.poNo,
+    sr: job.creditNote || "",
+    status: statusOf(job),
+  }));
   const statuses = (Object.keys(STATUS_LABEL) as DocflowStatus[]).map((key) => ({
     key,
     label: STATUS_LABEL[key],
-    count: jobs.filter((job) => job.status === key).length,
+    count: mapped.filter((job) => job.status === key).length,
   }));
+  const brandMap = new Map<string, number>();
+  mapped.forEach((job) => brandMap.set(job.brand, (brandMap.get(job.brand) ?? 0) + 1));
+  const monthMap = new Map<string, number>();
+  jobs.forEach((job) => {
+    const month = (job.date || "").slice(0, 7);
+    if (month) monthMap.set(month, (monthMap.get(month) ?? 0) + 1);
+  });
   return {
     kpis: [
-      { key: "all", label: "งานทั้งหมด · 全部", value: String(jobs.length) },
-      { key: "wait-qt", label: "รอเซ็น QT", value: String(jobs.filter((j) => j.status === "wait-qt").length) },
-      { key: "wait-iv", label: "รอออก IV", value: String(jobs.filter((j) => j.status === "wait-iv").length) },
-      { key: "overdue", label: "ล่าช้า >20 วัน", value: String(jobs.filter((j) => j.daysQ > 20).length) },
-      { key: "nopo", label: "ยังไม่มี PO", value: String(jobs.filter((j) => !j.po).length) },
-      { key: "credit", label: "Credit Note", value: String(jobs.filter((j) => j.sr).length) },
+      { key: "all", label: "all", value: String(rr?.total ?? mapped.length) },
+      { key: "wait-qt", label: "wait_qt", value: String(rr?.withQuotation ?? statuses.find((item) => item.key === "wait-qt")?.count ?? 0) },
+      { key: "wait-iv", label: "wait_iv", value: String(rr?.withInvoice ?? statuses.find((item) => item.key === "wait-iv")?.count ?? 0) },
+      { key: "overdue", label: "overdue", value: String(mapped.filter((job) => job.daysQ > 20).length) },
+      { key: "nopo", label: "nopo", value: String(mapped.filter((job) => !job.po).length) },
+      { key: "credit", label: "credit", value: String(mapped.filter((job) => job.sr).length) },
     ],
     avgDays: [
-      { key: "o", label: "ติดตั้ง → เซ็น QT", days: 12 },
-      { key: "p", label: "เซ็น QT → IV", days: 5 },
-      { key: "q", label: "รวมทั้งเส้น", days: 17 },
-      { key: "install", label: "รอดติดตั้ง", days: 8 },
+      { key: "o", label: "o", days: 0 },
+      { key: "p", label: "p", days: 0 },
+      { key: "q", label: "q", days: 0 },
+      { key: "install", label: "install", days: 0 },
     ],
     statuses,
-    brands: [
-      { label: "Swensen's", value: "1" },
-      { label: "Central", value: "1" },
-      { label: "TCC", value: "1" },
-      { label: "Index", value: "1" },
-    ],
-    stuck: jobs
+    brands: [...brandMap.entries()].slice(0, 8).map(([label, value]) => ({ label, value: String(value) })),
+    stuck: mapped
       .slice()
       .sort((a, b) => b.daysQ - a.daysQ)
       .slice(0, 5)
-      .map((job) => ({ label: `${job.so} ${job.brand}`, value: `${job.daysQ} วัน` })),
-    monthly: [
-      { month: "2026-01", count: 1 },
-      { month: "2026-02", count: 1 },
-      { month: "2026-03", count: 2 },
-    ],
-    jobs,
+      .map((job) => ({ label: `${job.so || job.qt} ${job.brand}`, value: String(job.daysQ) })),
+    monthly: [...monthMap.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, count]) => ({ month, count })),
+    jobs: mapped,
   };
 }

@@ -70,6 +70,7 @@ const router = createBrowserRouter([
       { path: "/support", lazy: lazyPage(async () => ({ Component: (await import("@/features/ops/pages/support-page")).SupportPage })) },
       { path: "/ops-issues", lazy: lazyPage(async () => ({ Component: (await import("@/features/ops/pages/ops-issues-page")).OpsIssuesPage })) },
       { path: "/signature", lazy: lazyPage(async () => ({ Component: (await import("@/features/ops/pages/signature-page")).SignaturePage })) },
+      { path: "/integrations", lazy: lazyPage(async () => ({ Component: (await import("@/features/ops/pages/integrations-page")).IntegrationsPage })) },
     ],
   },
   { path: "/", element: <Navigate to="/billing/dashboard" replace /> },

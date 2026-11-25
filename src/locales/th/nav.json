@@ -1,10 +1,30 @@
 {
   "workspaces": {
-    "billing": { "title": "Billing & Collection", "zh": "账单收款", "subtitle": "วางบิล / รับเงิน · 开票收钱" },
-    "rr": { "title": "RR", "zh": "安装", "subtitle": "ทีมช่างติดตั้ง · 安装团队" },
-    "docflow": { "title": "QT-IV Flow", "zh": "单据流程", "subtitle": "ติดตั้ง / เซ็น / ออก IV · 安装·签字·开票" },
-    "warehouse": { "title": "ฝ่ายคลังสินค้า", "zh": "库存部", "subtitle": "รับเข้า / จ่ายออก / คงเหลือ · 入库·出库·余额" },
-    "petty": { "title": "เงินสดย่อย", "zh": "备用金", "subtitle": "ขออนุมัติจ่าย / โอน / เคลียร์ · 申请·转账·核销" }
+    "billing": {
+      "title": "Billing & Collection",
+      "zh": "账单收款",
+      "subtitle": "วางบิล / รับเงิน"
+    },
+    "rr": {
+      "title": "RR",
+      "zh": "安装",
+      "subtitle": "ทีมช่างติดตั้ง"
+    },
+    "docflow": {
+      "title": "QT-IV Flow",
+      "zh": "单据流程",
+      "subtitle": "ติดตั้ง / เซ็น / ออก IV · 安装·签字"
+    },
+    "warehouse": {
+      "title": "ฝ่ายคลังสินค้า",
+      "zh": "库存部",
+      "subtitle": "รับเข้า / จ่ายออก / คงเหลือ · 入库·出库"
+    },
+    "petty": {
+      "title": "เงินสดย่อย",
+      "zh": "备用金",
+      "subtitle": "ขออนุมัติจ่าย / โอน / เคลียร์ · 申请·转账"
+    }
   },
   "tabs": {
     "dashboard": "Dashboard",
@@ -54,7 +74,9 @@
     "groups": "กลุ่ม",
     "groups_zh": "分组",
     "users": "จัดการผู้ใช้",
-    "users_zh": "用户管理"
+    "users_zh": "用户管理",
+    "integrations": "Integrations",
+    "integrations_zh": "集成"
   },
   "actions": {
     "report": "แจ้งปัญหา",
@@ -65,7 +87,7 @@
     "signature_zh": "签名",
     "password": "รหัสผ่าน",
     "password_zh": "密码",
-    "logout": "ออก · 退出",
+    "logout": "ออก",
     "new_qt": "+ เปิดใบเสนอราคา QT",
     "new_qt_zh": "开报价单(QT)"
   }

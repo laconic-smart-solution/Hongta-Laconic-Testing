@@ -30,7 +30,7 @@ export function QtrrivListPage() {
 
   return (
     <div>
-      <PageHead root="RR-QT-IV Flow · 单据流程" crumb={t("qrlist.crumb")} title={t("qrlist.title")} subtitle={t("qrlist.sub")} />
+      <PageHead root={t("flow_root")} crumb={t("qrlist.crumb")} title={t("qrlist.title")} subtitle={t("qrlist.sub")} />
       <div className="mb-3 flex flex-wrap gap-2">
         <Button type="button">+ {t("qrlist.add")}</Button>
         <Button type="button" variant="outline">📥 {t("qrlist.import")}</Button>
@@ -40,7 +40,7 @@ export function QtrrivListPage() {
           <option value="">{t("qrlist.all_status")}</option>
           {data.statuses.map((item) => (
             <option key={item.key} value={item.key}>
-              {item.label}
+              {t(`qrd.status_${item.key.replace(/-/g, "_")}`)}
             </option>
           ))}
         </select>
@@ -50,11 +50,11 @@ export function QtrrivListPage() {
           <thead>
             <tr className="text-left text-[11px] text-muted-foreground">
               <th className="px-2 py-2">#</th>
-              <th className="px-2 py-2">ปี / สัปดาห์</th>
+              <th className="px-2 py-2">{t("qrlist.col_year_week")}</th>
               <th className="px-2 py-2">SO - QT</th>
               <th className="px-2 py-2">RR</th>
               <th className="px-2 py-2">Brand</th>
-              <th className="px-2 py-2">วันติดตั้ง</th>
+              <th className="px-2 py-2">{t("qrlist.col_install")}</th>
               <th className="px-2 py-2">QT Sign</th>
               <th className="px-2 py-2">IV</th>
               <th className="px-2 py-2 text-right">AMT</th>
@@ -64,7 +64,7 @@ export function QtrrivListPage() {
               <th className="px-2 py-2">Q</th>
               <th className="px-2 py-2">PO</th>
               <th className="px-2 py-2">SR</th>
-              <th className="px-2 py-2">สถานะ</th>
+              <th className="px-2 py-2">{t("qrlist.col_status")}</th>
             </tr>
           </thead>
           <tbody>
@@ -87,13 +87,13 @@ export function QtrrivListPage() {
                 <td className="px-2 py-2 font-bold">{row.daysQ}</td>
                 <td className="px-2 py-2">{row.po || "—"}</td>
                 <td className="px-2 py-2">{row.sr || "—"}</td>
-                <td className="px-2 py-2">{data.statuses.find((item) => item.key === row.status)?.label}</td>
+                <td className="px-2 py-2">{t(`qrd.status_${row.status.replace(/-/g, "_")}`)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-[12px] text-muted-foreground">{rows.length} รายการ · 条</p>
+      <p className="mt-2 text-[12px] text-muted-foreground">{t("qrlist.footer", { count: rows.length })}</p>
     </div>
   );
 }

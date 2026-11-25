@@ -1,4 +1,4 @@
-import { delay } from "@/util/delay";
+import { getAllPagesSafe, httpClient } from "@/app/api/http-client";
 
 export type PettyStatus = "pending" | "approved" | "paid" | "cleared";
 
@@ -16,14 +16,67 @@ export interface PettyOverview {
   requests: PettyRequest[];
 }
 
-const MOCK: PettyRequest[] = [
-  { id: "pc1", no: "PC-026", title: "ค่าแท็กซี่ดูหน้างาน", requester: "Nack", amount: 850, status: "pending", date: "2026-03-20" },
-  { id: "pc2", no: "PC-025", title: "ซื้อเทป/กาว", requester: "Oh", amount: 1200, status: "approved", date: "2026-03-18" },
-  { id: "pc3", no: "PC-024", title: "ค่าน้ำมันรถกระบะ", requester: "Gee", amount: 2400, status: "paid", date: "2026-03-12" },
-  { id: "pc4", no: "PC-021", title: "ค่าถ่ายเอกสาร", requester: "Nack", amount: 180, status: "cleared", date: "2026-03-01" },
-];
+interface PettyDto {
+  pettyId: number;
+  reqNo?: string;
+  purpose?: string;
+  requesterEmail?: string;
+  amount?: number;
+  statusCode?: string;
+  createdAt?: string;
+}
+
+function statusOf(code?: string): PettyStatus {
+  const value = (code || "").toUpperCase();
+  if (value.includes("CLEAR")) return "cleared";
+  if (value.includes("PAID")) return "paid";
+  if (value.includes("APPROV")) return "approved";
+  return "pending";
+}
+
+function toRequest(row: PettyDto): PettyRequest {
+  return {
+    id: String(row.pettyId),
+    no: row.reqNo || `PC-${row.pettyId}`,
+    title: row.purpose || "",
+    requester: row.requesterEmail || "",
+    amount: Number(row.amount) || 0,
+    status: statusOf(row.statusCode),
+    date: (row.createdAt || "").slice(0, 10),
+  };
+}
 
 export async function getPetty(): Promise<PettyOverview> {
-  await delay();
-  return { requests: structuredClone(MOCK) };
+  const rows = await getAllPagesSafe<PettyDto>("/api/v1/petty");
+  return { requests: rows.map(toRequest) };
+}
+
+export async function createPetty(input: { deptCode: string; amount: number; purpose: string }) {
+  const { data } = await httpClient.post<PettyDto>("/api/v1/petty", input);
+  return toRequest(data);
+}
+
+export async function approvePetty(id: string) {
+  await httpClient.post(`/api/v1/petty/${id}/approve`);
+}
+
+export async function payPetty(id: string, slipUrl: string) {
+  await httpClient.post(`/api/v1/petty/${id}/pay`, { slipUrl });
+}
+
+export async function clearPetty(id: string, note: string) {
+  await httpClient.post(`/api/v1/petty/${id}/clear`, { note });
+}
+
+export async function rejectPetty(id: string) {
+  await httpClient.post(`/api/v1/petty/${id}/reject`);
+}
+
+export async function expressPetty(id: string, note: string) {
+  await httpClient.post(`/api/v1/petty/${id}/express`, { note });
+}
+
+export async function postPettyLink(body: Record<string, unknown>) {
+  const { data } = await httpClient.post<Record<string, unknown>>("/api/v1/petty-link", body);
+  return data ?? {};
 }

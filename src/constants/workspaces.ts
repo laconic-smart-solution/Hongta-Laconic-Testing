@@ -105,6 +105,7 @@ export const UTILITY_LINKS = [
   { id: "customers", path: "/customers", titleKey: "nav:utils.customers", zhKey: "nav:utils.customers_zh", icon: "👥" },
   { id: "groups", path: "/groups", titleKey: "nav:utils.groups", zhKey: "nav:utils.groups_zh", icon: "🏷" },
   { id: "users", path: "/users", titleKey: "nav:utils.users", zhKey: "nav:utils.users_zh", icon: "🛡️" },
+  { id: "integrations", path: "/integrations", titleKey: "nav:utils.integrations", zhKey: "nav:utils.integrations_zh", icon: "🔌" },
 ] as const;
 
 export function workspaceByPath(pathname: string): WorkspaceConfig | undefined {

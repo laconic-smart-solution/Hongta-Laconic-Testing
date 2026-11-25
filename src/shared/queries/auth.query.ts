@@ -5,6 +5,7 @@ import {
   getSession,
   login,
   logout,
+  register,
   saveProfile,
 } from "@/shared/services/auth.service";
 
@@ -26,6 +27,17 @@ export function useLogin() {
   return useMutation({
     mutationFn: ({ email, password }: { email: string; password: string }) =>
       login(email, password),
+    onSuccess: (session) => {
+      queryClient.setQueryData(authKeys.session(), session);
+    },
+  });
+}
+
+export function useRegister() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ email, password }: { email: string; password: string }) =>
+      register(email, password),
     onSuccess: (session) => {
       queryClient.setQueryData(authKeys.session(), session);
     },

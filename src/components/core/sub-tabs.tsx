@@ -9,7 +9,8 @@ interface SubTabsProps {
 }
 
 export function SubTabs({ tabs }: SubTabsProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const showZh = i18n.language === "th";
 
   if (tabs.length <= 1) return null;
 
@@ -29,7 +30,7 @@ export function SubTabs({ tabs }: SubTabsProps) {
           }
         >
           {tab.icon} {t(tab.titleKey)}{" "}
-          <span className="inline-block text-[0.78em] font-normal opacity-70">{t(tab.zhKey)}</span>
+          {showZh ? <span className="inline-block text-[0.78em] font-normal opacity-70">{t(tab.zhKey)}</span> : null}
         </NavLink>
       ))}
     </nav>

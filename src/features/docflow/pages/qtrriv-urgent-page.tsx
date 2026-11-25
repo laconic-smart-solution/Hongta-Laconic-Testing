@@ -15,7 +15,7 @@ export function QtrrivUrgentPage() {
 
   return (
     <div>
-      <PageHead root="RR-QT-IV Flow · 单据流程" crumb={t("urgent.crumb")} title={t("urgent.title")} subtitle={t("urgent.sub")} />
+      <PageHead root={t("flow_root")} crumb={t("urgent.crumb")} title={t("urgent.title")} subtitle={t("urgent.sub")} />
       <KpiGrid items={data.kpis.slice(0, 4)} />
       <UrgentBlock title={t("urgent.wait_qt")} sub={t("urgent.wait_qt_sub")} jobs={data.jobs.filter((job) => job.status === "wait-qt" && job.daysO > 20)} />
       <UrgentBlock title={t("urgent.wait_iv")} sub={t("urgent.wait_iv_sub")} jobs={data.jobs.filter((job) => job.status === "wait-iv" && job.daysP > 20)} />

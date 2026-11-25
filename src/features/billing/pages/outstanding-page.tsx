@@ -53,7 +53,7 @@ export function OutstandingPage() {
       <p className="mb-3 text-[12px] text-muted-foreground">{t("outstanding.hint")}</p>
       {openRow ? (
         <OutstandingDocs
-          title={`${openRow.label} · ${openRow.count} ใบ`}
+          title={t("outstanding.docs_title", { label: openRow.label, count: openRow.count })}
           jobs={(jobs ?? []).filter((job) => openRow.jobIds.includes(job.id))}
           onClose={() => setOpenRow(undefined)}
         />
@@ -61,7 +61,7 @@ export function OutstandingPage() {
       <KpiGrid
         items={data.kpis.map((kpi) => ({
           key: kpi.key,
-          label: kpi.label,
+          label: t(`outstanding.kpi_${kpi.key}`),
           value: String(kpi.count),
           hint: formatBaht(kpi.amount),
         }))}

@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { PageHead } from "@/components/common/page-head";
-import { useFilteredJobs } from "@/shared/queries/job.query";
+import { useFilteredJobs, useUrgentJobs } from "@/shared/queries/job.query";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { downloadCsv, jobsToCsvRows } from "@/util/csv";
 import { formatBaht } from "@/util/money";
@@ -11,8 +11,12 @@ export function IssuesPage() {
   const { t } = useTranslation("billing");
   const { t: tCommon } = useTranslation("common");
   const { data, isLoading, isError } = useFilteredJobs();
+  const urgent = useUrgentJobs();
   const openJob = useUiStore((state) => state.openJob);
-  const issues = (data ?? []).filter((job) => job.issue);
+  const issues = [
+    ...(data ?? []).filter((job) => job.issue),
+    ...(urgent.data ?? []).filter((job) => !(data ?? []).some((row) => row.id === job.id)),
+  ];
 
   if (isLoading) return <p className="text-sm text-muted-foreground">{tCommon("loading")}</p>;
   if (isError || !data) return <p className="text-sm text-destructive">{tCommon("error")}</p>;

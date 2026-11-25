@@ -9,7 +9,8 @@ interface WorkspaceSwitcherProps {
 }
 
 export function WorkspaceSwitcher({ activeId }: WorkspaceSwitcherProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const showZh = i18n.language === "th";
 
   return (
     <nav className="ml-auto flex shrink-0 gap-1.5 rounded-[14px] bg-background p-[5px]">
@@ -29,9 +30,11 @@ export function WorkspaceSwitcher({ activeId }: WorkspaceSwitcherProps) {
             <span className="flex flex-col leading-tight">
               <b className={cn("text-[13px] font-bold", isActive ? "text-primary-foreground" : "text-foreground")}>
                 {t(workspace.titleKey)}{" "}
-                <span className={cn("text-[0.85em] font-medium", isActive ? "text-primary-foreground/90" : "text-muted-foreground")}>
-                  {t(workspace.zhKey)}
-                </span>
+                {showZh ? (
+                  <span className={cn("text-[0.85em] font-medium", isActive ? "text-primary-foreground/90" : "text-muted-foreground")}>
+                    {t(workspace.zhKey)}
+                  </span>
+                ) : null}
               </b>
               <small className={cn("text-[10px]", isActive ? "text-primary-foreground/85" : "text-muted-foreground")}>
                 {t(workspace.subtitleKey)}

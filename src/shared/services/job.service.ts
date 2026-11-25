@@ -1,6 +1,10 @@
+import { getAllPages, httpClient } from "@/app/api/http-client";
 import type { InstallMode, OrderType } from "@/constants/order-types";
 import type { StageKey } from "@/constants/stages";
-import { MOCK_JOBS } from "@/shared/services/job.service.mock";
+import { STAGES } from "@/constants/stages";
+import { storeGet, storeSave } from "@/shared/services/store.service";
+
+const JOB_EXTRAS = "job-extras";
 
 export type CommissionState = "warn" | "overdue" | "ontrack" | "ok" | "late";
 export type WorkflowKind = "gr" | "capex" | "mail";
@@ -128,23 +132,283 @@ export interface Job {
   installerPhone?: string;
   qtApproved?: boolean;
   qtApprovedAt?: string;
+  customerId?: number;
+  ownerEmail?: string;
+  orderId?: number;
 }
 
-function delay(ms = 280) {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
+interface ProjectDto {
+  projectId: number;
+  orderId?: number;
+  eoNo?: string;
+  orderType?: string;
+  customerId?: number;
+  customerCode?: string;
+  customerName?: string;
+  quotationRefNo?: string;
+  invoiceNo?: string;
+  billingNo?: string;
+  paymentCode?: string;
+  srNo?: string;
+  aiNo?: string;
+  capexNo?: string;
+  grNo?: string;
+  poNo?: string;
+  closeStatus?: string;
+  closeDate?: string;
+  amount?: number;
+  vatAmount?: number;
+  netAmount?: number;
+  currentStage?: string;
+  issueFlag?: string;
+  issueNote?: string;
+  ownerEmail?: string;
+  ownerName?: string;
+  soDate?: string;
+  ivDate?: string;
+  installStatus?: string;
+  installDate?: string;
+  needSiteVisit?: string;
+  poNeeded?: string;
+  aiNeeded?: string;
+  stepNeeded?: string;
+  cmNeeded?: string;
+  capexNeeded?: string;
+  grNeeded?: string;
+  billingNeeded?: string;
+  srNeeded?: string;
+  drNeeded?: string;
+  remark?: string;
+  createdAt?: string;
+}
+
+const STAGE_KEYS = new Set<string>(STAGES.map((stage) => stage.key));
+
+function num(value: unknown) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function yn(value?: string) {
+  return value === "Y" || value === "y" || value === "1";
+}
+
+function flag(value?: boolean) {
+  return value ? "Y" : "N";
+}
+
+function yearOf(date?: string) {
+  if (!date) return new Date().getFullYear();
+  const year = Number(date.slice(0, 4));
+  return Number.isFinite(year) ? year : new Date().getFullYear();
+}
+
+function asStage(value?: string): StageKey {
+  if (value === "RE") return "PAID";
+  if (value && STAGE_KEYS.has(value)) return value as StageKey;
+  return "QT";
+}
+
+function asOrderType(value?: string): OrderType {
+  if (value === "STOCK") return "Stock";
+  if (value === "SO" || value === "SN" || value === "SX" || value === "SF" || value === "SS" || value === "SD" || value === "Stock") {
+    return value;
+  }
+  return "SO";
+}
+
+function toApiOrderType(value?: OrderType) {
+  return value === "Stock" ? "STOCK" : value;
+}
+
+export function projectToJob(row: ProjectDto): Job {
+  const amount = num(row.netAmount ?? row.amount);
+  const date = (row.soDate || row.createdAt || "").slice(0, 10);
+  const closed = Boolean(row.closeStatus);
+  return {
+    id: String(row.projectId),
+    year: yearOf(date || row.createdAt),
+    date,
+    code: row.eoNo || row.quotationRefNo || `HT-${row.projectId}`,
+    qtNo: row.quotationRefNo || "",
+    soNo: row.eoNo || "",
+    poNo: row.poNo || "",
+    ivNo: row.invoiceNo || "",
+    biNo: row.billingNo || "",
+    reNo: row.paymentCode || "",
+    customerName: row.customerName || "",
+    branch: "",
+    group: "",
+    description: row.remark || "",
+    currentStage: asStage(row.currentStage),
+    amount,
+    owner: row.ownerName || row.ownerEmail || "",
+    dept: "",
+    issue: row.issueNote || "",
+    closeStatus: row.closeStatus || "",
+    closeDate: row.closeDate || "",
+    ageDays: 0,
+    commissionState: closed ? "ok" : row.ivDate ? "ontrack" : "warn",
+    workflowKind: yn(row.capexNeeded) ? "capex" : yn(row.grNeeded) ? "gr" : undefined,
+    workflowStatus: yn(row.capexNeeded) || yn(row.grNeeded) ? (closed ? "done" : "active") : undefined,
+    orderType: asOrderType(row.orderType),
+    qtDate: (row.createdAt || date).slice(0, 10),
+    soDate: row.soDate || "",
+    customerCode: row.customerCode || "",
+    noVat: false,
+    qtGross: num(row.amount),
+    qtVat: num(row.vatAmount),
+    siteVisit: yn(row.needSiteVisit),
+    installMode: row.installStatus === "delivery" ? "delivery" : row.installDate ? "install" : "",
+    installDate: row.installDate || "",
+    aiNo: row.aiNo || "",
+    creditNote: row.srNo || "",
+    optPo: yn(row.poNeeded),
+    optStep: yn(row.stepNeeded),
+    optCm: yn(row.cmNeeded),
+    optCapex: yn(row.capexNeeded),
+    optAi: yn(row.aiNeeded),
+    optBilling: yn(row.billingNeeded),
+    optSr: yn(row.srNeeded),
+    optDr: yn(row.drNeeded),
+    ivDate: row.ivDate || "",
+    ivAmount: row.invoiceNo ? amount : 0,
+    notes: row.remark || "",
+    customerId: row.customerId,
+    ownerEmail: row.ownerEmail || "",
+    orderId: row.orderId,
+  };
+}
+
+function jobToRequest(job: Job) {
+  return {
+    orderType: toApiOrderType(job.orderType),
+    customerId: job.customerId,
+    customerCode: job.customerCode,
+    customerName: job.customerName,
+    quotationRefNo: job.qtNo,
+    invoiceNo: job.ivNo,
+    billingNo: job.biNo,
+    paymentCode: job.reNo,
+    srNo: job.creditNote,
+    aiNo: job.aiNo,
+    poNo: job.poNo,
+    closeStatus: job.closeStatus || undefined,
+    closeDate: job.closeDate || undefined,
+    amount: job.qtGross || job.amount,
+    vatAmount: job.qtVat,
+    netAmount: job.amount,
+    currentStage: job.currentStage === "PAID" ? "PAID" : job.currentStage,
+    issueFlag: flag(Boolean(job.issue)),
+    issueNote: job.issue,
+    ownerName: job.owner,
+    ownerEmail: job.ownerEmail,
+    soDate: job.soDate || job.date || undefined,
+    ivDate: job.ivDate || undefined,
+    installDate: job.installDate || undefined,
+    needSiteVisit: flag(job.siteVisit),
+    poNeeded: flag(job.optPo),
+    aiNeeded: flag(job.optAi),
+    stepNeeded: flag(job.optStep),
+    cmNeeded: flag(job.optCm),
+    capexNeeded: flag(job.optCapex),
+    billingNeeded: flag(job.optBilling),
+    srNeeded: flag(job.optSr),
+    drNeeded: flag(job.optDr),
+    remark: job.description || job.notes,
+    eoNo: job.soNo,
+  };
+}
+
+function extraPayload(job: Job): Record<string, unknown> {
+  return {
+    qtItems: job.qtItems ?? [],
+    rush: job.rush ?? false,
+    rushDate: job.rushDate ?? "",
+    rushNote: job.rushNote ?? "",
+    installerName: job.installerName ?? "",
+    installerPhone: job.installerPhone ?? "",
+    qtApproved: job.qtApproved ?? false,
+    qtApprovedAt: job.qtApprovedAt ?? "",
+    mapsUrl: job.mapsUrl ?? "",
+    designUrl: job.designUrl ?? "",
+    photoUrl: job.photoUrl ?? "",
+    deliveryUrl: job.deliveryUrl ?? "",
+    invoiceUrl: job.invoiceUrl ?? "",
+    otherDocUrl: job.otherDocUrl ?? "",
+    noVat: job.noVat ?? false,
+    qtGross: job.qtGross ?? 0,
+    qtDiscount: job.qtDiscount ?? 0,
+    qtVat: job.qtVat ?? 0,
+    variations: job.variations ?? [],
+    wiring: job.wiring ?? false,
+    installMode: job.installMode ?? "",
+    installTod: job.installTod ?? "",
+    installTimeNote: job.installTimeNote ?? "",
+    cmName: job.cmName ?? "",
+    cmPhone: job.cmPhone ?? "",
+    brand: job.brand ?? "",
+    branch: job.branch ?? "",
+    group: job.group ?? "",
+    prodNote: job.prodNote ?? "",
+    qcPassed: job.qcPassed ?? false,
+  };
+}
+
+async function mergeExtras(job: Job): Promise<Job> {
+  try {
+    const extra = (await storeGet(JOB_EXTRAS, job.id)) as Partial<Job>;
+    return { ...job, ...extra, id: job.id };
+  } catch {
+    return job;
+  }
+}
+
+async function persistExtras(job: Job) {
+  try {
+    await storeSave(JOB_EXTRAS, job.id, { id: job.id, ...extraPayload(job) });
+  } catch {
+    /* extras collection may be empty on first save; retry via put is enough when store exists */
+  }
+}
+
+async function linkDocs(job: Job) {
+  const links = [
+    job.qtNo ? { docType: "QT", docNo: job.qtNo } : null,
+    job.soNo ? { docType: "SO", docNo: job.soNo } : null,
+    job.ivNo ? { docType: "IV", docNo: job.ivNo } : null,
+    job.biNo ? { docType: "BI", docNo: job.biNo } : null,
+    job.reNo ? { docType: "RE", docNo: job.reNo } : null,
+  ].filter((item): item is { docType: string; docNo: string } => Boolean(item));
+  await Promise.all(
+    links.map((item) =>
+      httpClient.post("/api/v1/documents/link", { projectId: Number(job.id), ...item }).catch(() => undefined),
+    ),
+  );
 }
 
 export async function listJobs(): Promise<Job[]> {
-  await delay();
-  return MOCK_JOBS.map((job) => ({ ...job }));
+  const rows = await getAllPages<ProjectDto>("/api/v1/projects");
+  return rows.map(projectToJob);
+}
+
+export async function listUrgentJobs(): Promise<Job[]> {
+  try {
+    const { data } = await httpClient.get<ProjectDto[]>("/api/v1/projects/urgent");
+    return (data ?? []).map(projectToJob);
+  } catch {
+    return [];
+  }
 }
 
 export async function getJob(id: string): Promise<Job | null> {
-  await delay(120);
-  const job = MOCK_JOBS.find((item) => item.id === id);
-  return job ? { ...job } : null;
+  try {
+    const { data } = await httpClient.get<ProjectDto>(`/api/v1/projects/${id}`);
+    if (!data) return null;
+    return mergeExtras(projectToJob(data));
+  } catch {
+    return null;
+  }
 }
 
 export function emptyJob(orderType: OrderType = "SO"): Job {
@@ -183,30 +447,42 @@ export function emptyJob(orderType: OrderType = "SO"): Job {
 }
 
 export async function saveJob(job: Job): Promise<Job> {
-  await delay(180);
-  if (!job.id) {
-    const created: Job = {
-      ...job,
-      id: `job-${Date.now()}`,
-      code: job.code || `HT-${String(MOCK_JOBS.length + 1).padStart(3, "0")}`,
-      year: job.year || new Date().getFullYear(),
-    };
-    MOCK_JOBS.unshift(created);
-    return { ...created };
+  const saved = job.id
+    ? projectToJob((await httpClient.put<ProjectDto>(`/api/v1/projects/${job.id}`, jobToRequest(job))).data)
+    : projectToJob((await httpClient.post<ProjectDto>("/api/v1/projects", jobToRequest(job))).data);
+  const merged = { ...job, ...saved, id: saved.id };
+  if (merged.closeStatus === "รับชำระเรียบร้อย" || merged.closeStatus === "ลดหนี้" || merged.closeStatus === "หนี้เสีย") {
+    await closeJobApi(merged.id, merged.closeStatus).catch(() => undefined);
   }
-  const index = MOCK_JOBS.findIndex((item) => item.id === job.id);
-  if (index === -1) {
-    MOCK_JOBS.unshift({ ...job });
-    return { ...job };
-  }
-  MOCK_JOBS[index] = { ...job };
-  return { ...MOCK_JOBS[index] };
+  await persistExtras(merged);
+  await linkDocs(merged);
+  return mergeExtras(saved);
 }
 
 export async function deleteJob(id: string): Promise<boolean> {
-  await delay(120);
-  const index = MOCK_JOBS.findIndex((item) => item.id === id);
-  if (index === -1) return false;
-  MOCK_JOBS.splice(index, 1);
+  await httpClient.delete(`/api/v1/projects/${id}`);
   return true;
+}
+
+export async function setJobStage(id: string, stageCode: StageKey): Promise<Job> {
+  const { data } = await httpClient.post<ProjectDto>(`/api/v1/projects/${id}/stage`, { stageCode });
+  return projectToJob(data);
+}
+
+export async function closeJobApi(id: string, closeStatus = "รับชำระเรียบร้อย"): Promise<Job> {
+  const { data } = await httpClient.post<ProjectDto>(`/api/v1/projects/${id}/close`, {
+    closeStatus,
+    closeDate: new Date().toISOString().slice(0, 10),
+  });
+  return projectToJob(data);
+}
+
+export async function cancelJob(id: string): Promise<Job> {
+  const { data } = await httpClient.post<ProjectDto>(`/api/v1/projects/${id}/cancel`, { cancelStatus: "ยกเลิก" });
+  return projectToJob(data);
+}
+
+export async function pinJob(id: string, pinFlag: "Y" | "N", pinNote = ""): Promise<Job> {
+  const { data } = await httpClient.post<ProjectDto>(`/api/v1/projects/${id}/pin`, { pinFlag, pinNote });
+  return projectToJob(data);
 }

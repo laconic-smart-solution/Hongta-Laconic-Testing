@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+
 import type { DocflowJob } from "@/shared/services/docflow.service";
 
 interface UrgentBlockProps {
@@ -7,6 +9,8 @@ interface UrgentBlockProps {
 }
 
 export function UrgentBlock({ title, sub, jobs }: UrgentBlockProps) {
+  const { t } = useTranslation("ops");
+
   return (
     <section className="mb-3 rounded-[12px] border border-border bg-card">
       <div className="border-b border-border px-4 py-3">
@@ -21,7 +25,7 @@ export function UrgentBlock({ title, sub, jobs }: UrgentBlockProps) {
             <div key={job.id} className="flex flex-wrap justify-between gap-2 border-b border-border py-2 text-[13px] last:border-0">
               <span className="font-bold text-info">{job.so}</span>
               <span>{job.brand}</span>
-              <span>{job.daysQ} วัน</span>
+              <span>{t("days", { count: job.daysQ })}</span>
             </div>
           ))
         )}

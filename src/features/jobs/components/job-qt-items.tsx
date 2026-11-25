@@ -1,4 +1,5 @@
 import { useFieldArray, useFormContext } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,6 +8,7 @@ import type { JobFormValues } from "@/features/jobs/job-form-schema";
 import { formatBaht } from "@/util/money";
 
 export function JobQtItems() {
+  const { t } = useTranslation("billing");
   const { control, register, watch } = useFormContext<JobFormValues>();
   const { fields, append, remove } = useFieldArray({ control, name: "qtItems" });
   const items = watch("qtItems");
@@ -14,7 +16,7 @@ export function JobQtItems() {
 
   return (
     <section id="qt-items-wrap" className="rounded-[12px] border border-success/40 bg-success/5 p-3">
-      <div className="mb-2 text-[13px] font-extrabold text-success">📋 รายการสินค้า/บริการ · 项目明细</div>
+      <div className="mb-2 text-[13px] font-extrabold text-success">📋 {t("job.form.qt_items_title")}</div>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <Button
           type="button"
@@ -24,20 +26,20 @@ export function JobQtItems() {
             append({ id: `qi-${Date.now()}`, desc: "", size: "", qty: 1, unit: "", price: 0 })
           }
         >
-          + เพิ่มแถว · 手动加一行
+          {t("job.form.qt_items_add")}
         </Button>
-        <span className="text-[11.5px] text-muted-foreground">{fields.length} รายการ · 条</span>
+        <span className="text-[11.5px] text-muted-foreground">{t("job.form.qt_items_count", { count: fields.length })}</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-[12px]">
           <thead>
             <tr className="text-left text-[11px] text-muted-foreground">
-              <th className="px-1 py-1">รายการ · 项目</th>
-              <th className="px-1 py-1">ขนาด · 尺寸</th>
-              <th className="px-1 py-1 w-16">จำนวน</th>
-              <th className="px-1 py-1 w-16">หน่วย</th>
-              <th className="px-1 py-1 w-24">ราคา/หน่วย</th>
-              <th className="px-1 py-1 w-24 text-right">รวม</th>
+              <th className="px-1 py-1">{t("job.form.col_item")}</th>
+              <th className="px-1 py-1">{t("job.form.col_size")}</th>
+              <th className="px-1 py-1 w-16">{t("job.form.col_qty")}</th>
+              <th className="px-1 py-1 w-16">{t("job.form.col_unit")}</th>
+              <th className="px-1 py-1 w-24">{t("job.form.col_price")}</th>
+              <th className="px-1 py-1 w-24 text-right">{t("job.form.col_total")}</th>
               <th className="w-8" />
             </tr>
           </thead>
@@ -82,11 +84,13 @@ export function JobQtItems() {
           </tbody>
         </table>
       </div>
-      <div className="mt-1 text-right text-[12px] font-extrabold">รวมรายการ · 明细合计 {formatBaht(total)}</div>
+      <div className="mt-1 text-right text-[12px] font-extrabold">
+        {t("job.form.qt_items_total")} {formatBaht(total)}
+      </div>
       <div className="mt-2 rounded-md border border-dashed border-warning bg-warning/10 p-2.5">
-        <JobTextField name="creditNote" label="➖ รายการที่ต้องลดหนี้ · 需减债项目（无明细时）" />
+        <JobTextField name="creditNote" label={`➖ ${t("job.form.credit_note")}`} />
         <div className="mt-2 max-w-[180px]">
-          <JobTextField name="creditAmt" label="💵 ลดเท่าไร · 减多少" type="number" />
+          <JobTextField name="creditAmt" label={`💵 ${t("job.form.credit_amt")}`} type="number" />
         </div>
       </div>
     </section>

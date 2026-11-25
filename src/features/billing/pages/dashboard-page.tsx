@@ -8,6 +8,7 @@ import { JobDocLink } from "@/features/jobs/components/job-doc-link";
 import { useDashboard } from "@/shared/queries/dashboard.query";
 import { useFilteredJobs } from "@/shared/queries/job.query";
 import { applyFilterToDashboard } from "@/util/filter-jobs";
+import { formatBaht } from "@/util/money";
 
 export function DashboardPage() {
   const { t } = useTranslation("billing");
@@ -58,7 +59,7 @@ export function DashboardPage() {
         <section className="mt-2.5 mb-8 rounded-[10px] border border-border bg-card p-4 shadow-sm">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-[13.5px] font-extrabold text-foreground">
-              {activeTile.emoji} {activeTile.title}
+              {activeTile.emoji} {t(`dash.tile.${activeTile.key}`)}
             </h2>
             <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setActiveKey(undefined)}>
               {t("dashboard.close_detail")}
@@ -73,7 +74,7 @@ export function DashboardPage() {
                   <JobDocLink jobId={job.id} className="text-primary">{job.qtNo}</JobDocLink>
                   <span>{job.customerName}</span>
                   <span className="text-muted-foreground">{job.owner}</span>
-                  <span className="font-semibold">฿{job.amount.toLocaleString()}</span>
+                  <span className="font-semibold">{formatBaht(job.amount)}</span>
                 </li>
               ))}
             </ul>

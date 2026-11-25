@@ -1,4 +1,5 @@
 import { useFormContext } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import { JobCheckField } from "@/features/jobs/components/job-check-field";
 import { JobTextField } from "@/features/jobs/components/job-text-field";
@@ -6,6 +7,7 @@ import type { JobFormValues } from "@/features/jobs/job-form-schema";
 import { useRrCatalog } from "@/shared/queries/rr.query";
 
 export function JobRushInstaller() {
+  const { t } = useTranslation("billing");
   const { watch, setValue } = useFormContext<JobFormValues>();
   const { data } = useRrCatalog();
   const rush = watch("rush");
@@ -13,24 +15,24 @@ export function JobRushInstaller() {
   return (
     <>
       <section id="sec-rush" className="rounded-[12px] border border-warning/40 bg-warning/5 p-3">
-        <div className="mb-2 text-[13px] font-extrabold">⚡ งานด่วน · 加急</div>
+        <div className="mb-2 text-[13px] font-extrabold">⚡ {t("job.form.rush_title")}</div>
         <JobCheckField name="rush" className="border-warning/50 bg-warning/10 text-warning">
-          ทำด่วน / เร่งงาน · 加急单
+          {t("job.form.rush_check")}
         </JobCheckField>
         {rush ? (
           <div className="grid gap-2 sm:grid-cols-2">
-            <JobTextField name="rushDate" label="📅 ส่งด่วนภายใน · 加急截止" type="date" />
-            <JobTextField name="rushNote" label="หมายเหตุด่วน · 加急备注" />
+            <JobTextField name="rushDate" label={`📅 ${t("job.form.rush_date")}`} type="date" />
+            <JobTextField name="rushNote" label={t("job.form.rush_note")} />
           </div>
         ) : null}
       </section>
 
       <section id="sec-installer" className="rounded-[12px] border border-border bg-card p-3">
-        <div className="mb-2 text-[13px] font-extrabold">🔧 ช่างติดตั้ง · 安装师傅</div>
+        <div className="mb-2 text-[13px] font-extrabold">🔧 {t("job.form.installer_title")}</div>
         <div className="grid gap-2 sm:grid-cols-2">
           <div className="grid gap-1">
             <label htmlFor="installerName" className="text-[12px] font-medium">
-              ชื่อช่าง · 师傅
+              {t("job.form.installer_name")}
             </label>
             <input
               id="installerName"
@@ -50,7 +52,7 @@ export function JobRushInstaller() {
               ))}
             </datalist>
           </div>
-          <JobTextField name="installerPhone" label="เบอร์ช่าง · 电话" />
+          <JobTextField name="installerPhone" label={t("job.form.installer_phone")} />
         </div>
       </section>
     </>

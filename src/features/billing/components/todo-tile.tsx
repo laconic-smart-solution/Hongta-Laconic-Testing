@@ -1,5 +1,8 @@
-import { cn } from "@/util/cn";
+import { useTranslation } from "react-i18next";
+
 import type { DashboardTile, TileTone } from "@/shared/services/dashboard.service";
+import { cn } from "@/util/cn";
+import { formatBaht } from "@/util/money";
 
 const TONE_CLASS: Record<TileTone, string> = {
   info: "border-info text-info",
@@ -17,7 +20,9 @@ interface TodoTileProps {
 }
 
 export function TodoTile({ tile, isActive = false, onSelect }: TodoTileProps) {
+  const { t } = useTranslation("billing");
   const isEmpty = tile.count === 0 && !tile.isTotal;
+  const unit = tile.unit ? t(`dash.unit_${tile.unit}`) : t("dash.unit_default");
 
   return (
     <button
@@ -32,16 +37,18 @@ export function TodoTile({ tile, isActive = false, onSelect }: TodoTileProps) {
         isActive && "ring-2 ring-ring ring-offset-1",
       )}
     >
-      <div className="text-[11.5px] leading-snug font-bold">{tile.emoji} {tile.title}</div>
+      <div className="text-[11.5px] leading-snug font-bold">
+        {tile.emoji} {t(`dash.tile.${tile.key}`)}
+      </div>
       <div className="mt-auto pt-1">
         <div className="text-[21px] leading-none font-extrabold text-foreground">
           {tile.count.toLocaleString()}
-          <span className="text-[10px] font-semibold text-muted-foreground"> {tile.unit ?? "单"}</span>
+          <span className="text-[10px] font-semibold text-muted-foreground"> {unit}</span>
         </div>
         {tile.note ? (
           <div className="mt-0.5 text-[11px] text-muted-foreground">{tile.note}</div>
         ) : (
-          <div className="mt-0.5 text-[11px] text-muted-foreground">฿{tile.amount.toLocaleString()}</div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">{formatBaht(tile.amount)}</div>
         )}
       </div>
     </button>
