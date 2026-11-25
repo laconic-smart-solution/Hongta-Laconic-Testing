@@ -64,7 +64,7 @@ export interface PageResult<T> {
 }
 
 export async function getAllPages<T>(url: string, extra?: Record<string, string | number | boolean | undefined>) {
-  const size = 10;
+  const size = 200;
   const { data } = await httpClient.get<PageResult<T>>(url, { params: { page: 1, size, ...extra } });
   const items = [...(data?.items ?? [])];
   const total = data?.total ?? items.length;
