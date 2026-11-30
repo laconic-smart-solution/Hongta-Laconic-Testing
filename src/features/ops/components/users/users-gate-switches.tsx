@@ -99,7 +99,7 @@ export function UsersGateSwitches({ actor }: UsersGateSwitchesProps) {
   }
 
   return (
-    <div className="um-gates">
+    <>
       {GATES.map((gate) => {
         const on = values[gate.id];
         const state = on ? gate.on : gate.off;
@@ -119,6 +119,6 @@ export function UsersGateSwitches({ actor }: UsersGateSwitchesProps) {
           </div>
         );
       })}
-    </div>
+    </>
   );
 }

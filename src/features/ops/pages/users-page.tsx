@@ -99,7 +99,7 @@ export function UsersPage() {
           </thead>
           <tbody>
             {actor.canToggleGates ? (
-              <tr className="um-plain">
+              <tr className="um-plain is-gates">
                 <td colSpan={8}>
                   <UsersGateSwitches actor={actor} />
                 </td>
