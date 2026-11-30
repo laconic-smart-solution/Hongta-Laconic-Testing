@@ -11,7 +11,7 @@ interface SubTabsProps {
 
 export function SubTabs({ tabs }: SubTabsProps) {
   const { t, i18n } = useTranslation();
-  const showZh = i18n.language === "th";
+  const showZh = i18n.language === "original";
   const { canSeePage } = useDeptView();
   const visible = tabs.filter((tab) => canSeePage(pageOfTab(tab.id === "index" ? (tab.path === "/warehouse" ? "warehouse" : tab.path === "/petty" ? "petty" : tab.id) : tab.id)));
 
