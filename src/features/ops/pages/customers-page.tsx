@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { KpiGrid } from "@/components/common/kpi-grid";
 import { PageHead } from "@/components/common/page-head";
 import { FILTER_SELECT_CLASS } from "@/constants/filter";
+import { ContactBookDialog } from "@/features/ops/components/contact-book-dialog";
 import { CustomerDialog } from "@/features/ops/components/customer-dialog";
 import {
   CUST_TEMPLATE_HEADERS,
@@ -34,6 +35,7 @@ export function CustomersPage() {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [bookOpen, setBookOpen] = useState(false);
+  const [bookSearch, setBookSearch] = useState("");
 
   const groups = useMemo(() => (groupsQ.data ?? []).map(mapGroup), [groupsQ.data]);
   const groupByKey = useMemo(() => new Map(groups.flatMap((g) => [[g.code, g], [g.id, g]] as const)), [groups]);
@@ -73,7 +75,7 @@ export function CustomersPage() {
         ]}
       />
       <div className="sd-filter-bar">
-        <button type="button" className="btn-primary btn-contact-book" onClick={() => setBookOpen((v) => !v)}>👥 {t("cust.book")}</button>
+        <button type="button" className="btn-primary btn-contact-book" onClick={() => { setBookSearch(""); setBookOpen(true); }}>👥 {t("cust.book")}</button>
         <button type="button" className="btn-primary" onClick={() => { setEditingId(null); setOpen(true); }}>+ {t("cust.add")}</button>
         <button type="button" className="btn-secondary" onClick={() => fileRef.current?.click()}>📥 {t("cust.import")}</button>
         <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importCsv(file); }} />
@@ -103,33 +105,6 @@ export function CustomersPage() {
         </select>
         <button type="button" className="btn-secondary" onClick={() => { setQuery(""); setGroupFilter(""); }}>{t("cust.reset")}</button>
       </div>
-      {bookOpen ? (
-        <div className="mb-3 rounded-[10px] border border-border bg-card p-3">
-          <div className="mb-2 text-[13px] font-bold">👥 {t("cust.book")}</div>
-          <div className="table-wrap" style={{ maxHeight: 360, minHeight: 120 }}>
-            <table className="app-table">
-              <thead>
-                <tr>
-                  <th>{t("cust.col_name")}</th>
-                  <th>{t("cust.col_contact")}</th>
-                  <th>{t("cust.col_phone")}</th>
-                  <th>{t("cust.col_group")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {customers.flatMap((row) => (row.contacts.length ? row.contacts : [{ name: row.contact, phone: row.phone, position: "" }]).map((c, i) => (
-                  <tr key={`${row.id}-${i}`}>
-                    <td>{row.name}</td>
-                    <td>{c.name || "—"}{c.position ? ` (${c.position})` : ""}</td>
-                    <td>{c.phone || row.phone || "—"}</td>
-                    <td>{row.group || "—"}</td>
-                  </tr>
-                )))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : null}
       <div className="table-wrap">
         <table className="app-table">
           <thead>
@@ -236,7 +211,7 @@ export function CustomersPage() {
                         title={t("cust.book")}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setQuery(row.name || "");
+                          setBookSearch(row.name || "");
                           setBookOpen(true);
                         }}
                       >
@@ -270,6 +245,10 @@ export function CustomersPage() {
         row={editing}
         groups={groups}
         saving={save.isPending}
+        onOpenContactBook={(customerName) => {
+          setBookSearch(customerName);
+          setBookOpen(true);
+        }}
         onSave={(input) => {
           if (!input.code || !input.name) { toast.error(t("cust.need_code_name")); return; }
           if (!input.group) { toast.error(t("cust.need_group")); return; }
@@ -280,6 +259,7 @@ export function CustomersPage() {
             branch: input.branch,
             group: input.group,
             address: input.address,
+            brands: input.brands,
             email: input.email,
             notes: input.notes,
             billingMethod: input.billingMethod,
@@ -287,8 +267,18 @@ export function CustomersPage() {
             requiresGR: input.billingMethod === "ระบบGR+VRM",
             requiresMail: input.billingMethod === "ต้องมีเอกสารตอบรับทางเมล",
             noBilling: input.billingMethod === "จ่ายตรงไม่ต้องวางบิล",
+            billDay: input.billDay,
+            billDayNote: input.billDayNote,
+            creditDays: input.creditDays,
+            billDocUrl: input.billDocUrl,
+            hasCredit: input.hasCredit,
+            creditLimit: input.creditLimit,
+            requireDeposit: input.requireDeposit,
+            depositNote: input.depositNote,
             requiresPO: input.requiresPO,
             requirePO: input.requiresPO,
+            deliverySignCount: input.deliverySignCount,
+            orderNote: input.orderNote,
             updatedAt: new Date().toISOString(),
             updatedBy: session?.displayName || session?.email || "",
           };
@@ -303,6 +293,16 @@ export function CustomersPage() {
         }}
         onDelete={(id) => {
           void remove.mutateAsync(id).then(() => { toast.success(t("cust.deleted")); setOpen(false); }).catch(() => toast.error(tCommon("error")));
+        }}
+      />
+      <ContactBookDialog
+        open={bookOpen}
+        onOpenChange={setBookOpen}
+        customers={customers}
+        initialSearch={bookSearch}
+        onEditCustomer={(customerId) => {
+          setEditingId(customerId);
+          setOpen(true);
         }}
       />
     </div>
