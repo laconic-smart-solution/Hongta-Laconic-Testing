@@ -16,11 +16,21 @@ if not exist ".env" (
 if not defined JAVA_HOME (
   if exist "C:\Program Files\Java\jdk-21" (
     set "JAVA_HOME=C:\Program Files\Java\jdk-21"
+  ) else if exist "C:\Program Files\Java\jdk-21.0.2" (
+    set "JAVA_HOME=C:\Program Files\Java\jdk-21.0.2"
+  ) else if exist "C:\Program Files\Eclipse Adoptium\jdk-21*" (
+    for /d %%i in ("C:\Program Files\Eclipse Adoptium\jdk-21*") do set "JAVA_HOME=%%i"
   )
 )
 
 if defined JAVA_HOME (
   set "PATH=%JAVA_HOME%\bin;%PATH%"
+)
+
+if exist "mvnw.cmd" (
+  echo [INFO] Starting Hongta Laconic Testing...
+  call mvnw.cmd spring-boot:run %*
+  exit /b %errorlevel%
 )
 
 where mvn >nul 2>&1
@@ -32,7 +42,7 @@ if errorlevel 1 (
 
 where mvn >nul 2>&1
 if errorlevel 1 (
-  echo [ERROR] mvn not found. Install Maven or add it to PATH.
+  echo [ERROR] Maven not found. Pull the latest dev branch so mvnw.cmd is present, or install Maven.
   exit /b 1
 )
 
