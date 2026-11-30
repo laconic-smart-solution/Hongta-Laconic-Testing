@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { KpiGrid } from "@/components/common/kpi-grid";
 import { PageHead } from "@/components/common/page-head";
 import { FILTER_SELECT_CLASS } from "@/constants/filter";
+import { useDeptView } from "@/features/billing/lib/dept-view";
 import { ContactBookDialog } from "@/features/ops/components/contact-book-dialog";
 import { CustomerDialog } from "@/features/ops/components/customer-dialog";
 import { GroupDialog } from "@/features/ops/components/group-dialog";
@@ -31,6 +32,7 @@ export function CustomersPage() {
   const batchCust = useStoreBatch("customers");
   const batchGroup = useStoreBatch("groups");
   const { data: session } = useSession();
+  const { canManageCustomerFull, canEditCustContacts } = useDeptView();
   const fileRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [groupFilter, setGroupFilter] = useState("");
@@ -80,28 +82,32 @@ export function CustomersPage() {
       />
       <div className="sd-filter-bar">
         <button type="button" className="btn-primary btn-contact-book" onClick={() => { setBookSearch(""); setBookOpen(true); }}>👥 {t("cust.book")}</button>
-        <button type="button" className="btn-primary" onClick={() => { setEditingId(null); setOpen(true); }}>+ {t("cust.add")}</button>
-        <button type="button" className="btn-secondary" onClick={() => fileRef.current?.click()}>📥 {t("cust.import")}</button>
-        <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importCsv(file); }} />
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => downloadTextFile("customer-template.csv", CUST_TEMPLATE_HEADERS.join(",") + "\n")}
-        >
-          📋 {t("cust.template")}
-        </button>
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => {
-            const headers = ["รหัสลูกค้า","ชื่อลูกค้า","สาขา","กลุ่ม","ที่อยู่","โทรศัพท์","เลขประจำตัวผู้เสียภาษี","พนักงานขาย","เครดิต","ผู้ติดต่อ","ต้อง Capex","ต้อง GR","หมายเหตุ"];
-            const body = rows.map((row) => [row.code, row.name, row.branch, row.group, row.address, row.phone, row.taxId, row.salesperson, row.creditDays || row.creditTerm, row.contact, row.requiresCapex ? "ใช่" : "", row.requiresGR ? "ใช่" : "", row.notes].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","));
-            downloadTextFile(`รายชื่อลูกค้า_${new Date().toISOString().slice(0, 10)}.csv`, [headers.join(","), ...body].join("\n"));
-            toast.success(t("users.export_ok"));
-          }}
-        >
-          📤 {t("cust.export")}
-        </button>
+        {canManageCustomerFull ? (
+          <>
+            <button type="button" className="btn-primary" onClick={() => { setEditingId(null); setOpen(true); }}>+ {t("cust.add")}</button>
+            <button type="button" className="btn-secondary" onClick={() => fileRef.current?.click()}>📥 {t("cust.import")}</button>
+            <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importCsv(file); }} />
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => downloadTextFile("customer-template.csv", CUST_TEMPLATE_HEADERS.join(",") + "\n")}
+            >
+              📋 {t("cust.template")}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                const headers = ["รหัสลูกค้า","ชื่อลูกค้า","สาขา","กลุ่ม","ที่อยู่","โทรศัพท์","เลขประจำตัวผู้เสียภาษี","พนักงานขาย","เครดิต","ผู้ติดต่อ","ต้อง Capex","ต้อง GR","หมายเหตุ"];
+                const body = rows.map((row) => [row.code, row.name, row.branch, row.group, row.address, row.phone, row.taxId, row.salesperson, row.creditDays || row.creditTerm, row.contact, row.requiresCapex ? "ใช่" : "", row.requiresGR ? "ใช่" : "", row.notes].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","));
+                downloadTextFile(`รายชื่อลูกค้า_${new Date().toISOString().slice(0, 10)}.csv`, [headers.join(","), ...body].join("\n"));
+                toast.success(t("users.export_ok"));
+              }}
+            >
+              📤 {t("cust.export")}
+            </button>
+          </>
+        ) : null}
         <input className="search-input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("cust.search")} />
         <select className={FILTER_SELECT_CLASS} value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}>
           <option value="">{t("cust.all_group")}</option>
@@ -249,6 +255,7 @@ export function CustomersPage() {
         row={editing}
         groups={groups}
         saving={save.isPending}
+        readOnly={!canManageCustomerFull}
         selectedGroupOverride={newGroupCode}
         onAddGroup={() => setGroupOpen(true)}
         onOpenContactBook={(customerName) => {
@@ -307,6 +314,7 @@ export function CustomersPage() {
         customers={customers}
         initialSearch={bookSearch}
         saving={save.isPending}
+        canEditContacts={canEditCustContacts}
         onSaveContacts={async (customerId, contacts) => {
           try {
             await save.mutateAsync({

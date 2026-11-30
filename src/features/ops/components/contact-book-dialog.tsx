@@ -21,6 +21,7 @@ interface ContactBookDialogProps {
   customers: CustomerRow[];
   initialSearch?: string;
   saving?: boolean;
+  canEditContacts?: boolean;
   onSaveContacts: (customerId: string, contacts: ContactDraft[]) => Promise<void> | void;
 }
 
@@ -163,6 +164,7 @@ export function ContactBookDialog({
   customers,
   initialSearch = "",
   saving,
+  canEditContacts = true,
   onSaveContacts,
 }: ContactBookDialogProps) {
   const { i18n } = useTranslation("common");
@@ -335,7 +337,7 @@ export function ContactBookDialog({
                                 </span>
                                 <span className="font-mono text-[11px] text-muted-foreground">{c.code}</span>
                               </div>
-                              {!isEditing ? (
+                              {!isEditing && canEditContacts ? (
                                 <button
                                   type="button"
                                   onClick={() => startEdit(c)}
