@@ -5,7 +5,9 @@ import { toast } from "sonner";
 import { KpiGrid } from "@/components/common/kpi-grid";
 import { PageHead } from "@/components/common/page-head";
 import { FILTER_SELECT_CLASS } from "@/constants/filter";
+import { ContactBookDialog } from "@/features/ops/components/contact-book-dialog";
 import { CustomerDialog } from "@/features/ops/components/customer-dialog";
+import { GroupDialog } from "@/features/ops/components/group-dialog";
 import {
   CUST_TEMPLATE_HEADERS,
   downloadTextFile,
@@ -24,6 +26,7 @@ export function CustomersPage() {
   const customersQ = useStoreDocs("customers");
   const groupsQ = useStoreDocs("groups");
   const save = useStoreSave("customers");
+  const saveGroup = useStoreSave("groups");
   const remove = useStoreRemove("customers");
   const batchCust = useStoreBatch("customers");
   const batchGroup = useStoreBatch("groups");
@@ -34,20 +37,32 @@ export function CustomersPage() {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [bookOpen, setBookOpen] = useState(false);
+  const [bookSearch, setBookSearch] = useState("");
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [newGroupCode, setNewGroupCode] = useState("");
 
   const groups = useMemo(() => (groupsQ.data ?? []).map(mapGroup), [groupsQ.data]);
-  const groupColor = useMemo(() => Object.fromEntries(groups.map((g) => [g.code, g.color])), [groups]);
-  const customers = useMemo(() => (customersQ.data ?? []).map(mapCustomer), [customersQ.data]);
+  const groupByKey = useMemo(() => new Map(groups.flatMap((g) => [[g.code, g], [g.id, g]] as const)), [groups]);
+  const customers = useMemo(
+    () => (customersQ.data ?? []).map(mapCustomer).sort((a, b) => (a.code || "").localeCompare(b.code || "", "th")),
+    [customersQ.data],
+  );
   const rows = useMemo(() => {
     let list = customers;
     if (groupFilter) list = list.filter((row) => row.group === groupFilter);
     const q = query.trim().toLowerCase();
     if (!q) return list;
-    return list.filter((row) => `${row.code} ${row.name} ${row.branch} ${row.phone} ${row.contact}`.toLowerCase().includes(q));
+    return list.filter((row) => {
+      const contactHay = row.contacts.map((c) => `${c.name} ${c.position} ${c.phone} ${c.line}`).join(" ");
+      return `${row.code} ${row.name} ${row.branch} ${row.group} ${row.contact} ${row.phone} ${row.address} ${row.notes} ${contactHay}`
+        .toLowerCase()
+        .includes(q);
+    });
   }, [customers, groupFilter, query]);
 
-  const withContact = customers.filter((row) => row.contact || row.contacts.length).length;
-  const needsCapex = customers.filter((row) => row.requiresCapex || row.requiresGR).length;
+  const groupCount = useMemo(() => new Set(rows.map((row) => row.group).filter(Boolean)).size, [rows]);
+  const withContact = rows.filter((row) => Boolean(row.contact || row.contacts.length)).length;
+  const needsCapex = rows.filter((row) => row.requiresCapex).length;
   const editing = editingId ? customers.find((row) => row.id === editingId) ?? null : null;
 
   if (customersQ.isLoading) return <p className="text-sm text-muted-foreground">{tCommon("loading")}</p>;
@@ -57,14 +72,14 @@ export function CustomersPage() {
       <PageHead crumb={t("cust.crumb")} title={t("cust.title")} subtitle={t("cust.sub")} />
       <KpiGrid
         items={[
-          { key: "all", label: t("cust.kpi_all"), value: customers.length.toLocaleString(), hint: t("cust.kpi_all_unit"), tone: "total" },
-          { key: "g", label: t("cust.kpi_groups"), value: String(groups.length), hint: t("cust.kpi_groups_unit"), tone: "amount" },
+          { key: "all", label: t("cust.kpi_all"), value: rows.length.toLocaleString(), hint: t("cust.kpi_all_unit"), tone: "total" },
+          { key: "g", label: t("cust.kpi_groups"), value: String(groupCount), hint: t("cust.kpi_groups_unit"), tone: "amount" },
           { key: "c", label: t("cust.kpi_contact"), value: String(withContact), hint: t("cust.kpi_contact_unit"), tone: "done" },
           { key: "x", label: t("cust.kpi_capex"), value: String(needsCapex), hint: t("cust.kpi_capex_unit"), tone: "wait" },
         ]}
       />
       <div className="sd-filter-bar">
-        <button type="button" className="btn-primary btn-contact-book" onClick={() => setBookOpen((v) => !v)}>👥 {t("cust.book")}</button>
+        <button type="button" className="btn-primary btn-contact-book" onClick={() => { setBookSearch(""); setBookOpen(true); }}>👥 {t("cust.book")}</button>
         <button type="button" className="btn-primary" onClick={() => { setEditingId(null); setOpen(true); }}>+ {t("cust.add")}</button>
         <button type="button" className="btn-secondary" onClick={() => fileRef.current?.click()}>📥 {t("cust.import")}</button>
         <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importCsv(file); }} />
@@ -94,35 +109,8 @@ export function CustomersPage() {
         </select>
         <button type="button" className="btn-secondary" onClick={() => { setQuery(""); setGroupFilter(""); }}>{t("cust.reset")}</button>
       </div>
-      {bookOpen ? (
-        <div className="mb-3 rounded-[10px] border border-border bg-card p-3">
-          <div className="mb-2 text-[13px] font-bold">👥 {t("cust.book")}</div>
-          <div className="sd-table-wrap" style={{ maxHeight: 360, minHeight: 120 }}>
-            <table className="sd-table">
-              <thead>
-                <tr>
-                  <th>{t("cust.col_name")}</th>
-                  <th>{t("cust.col_contact")}</th>
-                  <th>{t("cust.col_phone")}</th>
-                  <th>{t("cust.col_group")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {customers.flatMap((row) => (row.contacts.length ? row.contacts : [{ name: row.contact, phone: row.phone, position: "" }]).map((c, i) => (
-                  <tr key={`${row.id}-${i}`}>
-                    <td>{row.name}</td>
-                    <td>{c.name || "—"}{c.position ? ` (${c.position})` : ""}</td>
-                    <td>{c.phone || row.phone || "—"}</td>
-                    <td>{row.group || "—"}</td>
-                  </tr>
-                )))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : null}
-      <div className="sd-table-wrap">
-        <table className="sd-table">
+      <div className="table-wrap">
+        <table className="app-table">
           <thead>
             <tr>
               <th className="num">#</th>
@@ -139,38 +127,134 @@ export function CustomersPage() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, index) => (
-              <tr key={row.id}>
-                <td>{index + 1}</td>
-                <td>{row.code}</td>
-                <td>{row.name}</td>
-                <td>{row.branch || "—"}</td>
-                <td>
-                  {row.group ? (
-                    <span className="cust-group-pill" style={{ background: groupColor[row.group] || "#e2e8f0" }}>{row.group}</span>
-                  ) : "—"}
-                </td>
-                <td>{row.extra || "—"}</td>
-                <td>{row.contact || "—"}</td>
-                <td>{row.phone || "—"}</td>
-                <td>{row.address || "—"}</td>
-                <td>{row.notes || "—"}</td>
-                <td>
-                  <button type="button" className="btn-secondary" style={{ fontSize: 12, padding: "4px 8px" }} onClick={() => { setEditingId(row.id); setOpen(true); }}>✏</button>
-                </td>
-              </tr>
-            ))}
+            {rows.slice(0, 500).map((row, index) => {
+              const grp = row.group ? groupByKey.get(row.group) : undefined;
+              const grpColor = grp?.color || "#fef3c7";
+              const grpName = grp?.name || row.group;
+              const grpTextColor = isDarkHex(grpColor) ? "#fff" : "#444";
+              const contactList = row.contacts.length ? row.contacts : row.contact ? [{ name: row.contact, phone: row.phone, position: "" }] : [];
+              const phoneList = contactList.filter((c) => c.phone);
+
+              return (
+                <tr key={row.id} className="cursor-pointer" onClick={() => { setEditingId(row.id); setOpen(true); }}>
+                  <td className="num"><small className="text-muted-foreground">{index + 1}</small></td>
+                  <td>
+                    <code className="rounded bg-background px-2 py-[3px] font-mono text-[11.5px] font-semibold">
+                      {row.code || "-"}
+                    </code>
+                  </td>
+                  <td><b>{row.name || "-"}</b></td>
+                  <td>{renderTrunc(row.branch, 20)}</td>
+                  <td>
+                    {row.group ? (
+                      <span
+                        className="inline-block rounded px-2 py-0.5 text-[11px] font-semibold"
+                        style={{ background: grpColor, color: grpTextColor }}
+                      >
+                        {grpName}
+                      </span>
+                    ) : <span className="text-muted-foreground">-</span>}
+                  </td>
+                  <td>
+                    {row.requiresCapex || row.requiresGR ? (
+                      <div className="flex flex-wrap gap-1">
+                        {row.requiresCapex ? (
+                          <span className="rounded bg-[#fef3c7] px-1.5 py-0.5 text-[10px] font-semibold text-[#92400e]">💰 Capex</span>
+                        ) : null}
+                        {row.requiresGR ? (
+                          <span className="rounded bg-[#e0f2fe] px-1.5 py-0.5 text-[10px] font-semibold text-[#0369a1]">📦 GR</span>
+                        ) : null}
+                      </div>
+                    ) : <span className="text-muted-foreground">-</span>}
+                  </td>
+                  <td>
+                    {contactList.length ? (
+                      <>
+                        {contactList.slice(0, 3).map((c, i) => (
+                          <div key={i} className="text-xs leading-normal">
+                            {c.name || "-"}
+                            {c.position ? <span className="ml-1 text-[10.5px] text-slate-500">({c.position})</span> : null}
+                          </div>
+                        ))}
+                        {contactList.length > 3 ? (
+                          <div className="text-[10.5px] font-bold text-indigo-500">+{contactList.length - 3}</div>
+                        ) : null}
+                      </>
+                    ) : <span className="text-muted-foreground">-</span>}
+                  </td>
+                  <td>
+                    {phoneList.length ? (
+                      phoneList.slice(0, 3).map((c, i) => (
+                        <div key={i} className="leading-normal">
+                          <a
+                            href={`tel:${c.phone}`}
+                            className="text-xs text-primary no-underline"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {c.phone}
+                          </a>
+                        </div>
+                      ))
+                    ) : row.phone ? (
+                      <a
+                        href={`tel:${row.phone}`}
+                        className="text-xs text-primary no-underline"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {row.phone}
+                      </a>
+                    ) : <span className="text-muted-foreground">-</span>}
+                  </td>
+                  <td>{renderTrunc(row.address, 35)}</td>
+                  <td>{renderTrunc(row.notes, 25)}</td>
+                  <td>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        className="act-btn"
+                        title={t("cust.book")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setBookSearch(row.name || "");
+                          setBookOpen(true);
+                        }}
+                      >
+                        👥
+                      </button>
+                      <button
+                        type="button"
+                        className="act-btn"
+                        title={t("cust.modal_edit")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingId(row.id);
+                          setOpen(true);
+                        }}
+                      >
+                        ✎
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
         {rows.length === 0 ? <div className="sd-empty">{t("cust.empty")}</div> : null}
       </div>
-      <div className="sd-footer">{t("cust.footer", { shown: rows.length, total: customers.length })}</div>
+      <div className="sd-footer">{t("cust.footer", { shown: Math.min(500, rows.length).toLocaleString(), total: rows.length.toLocaleString() })}</div>
       <CustomerDialog
         open={open}
         onOpenChange={setOpen}
         row={editing}
         groups={groups}
         saving={save.isPending}
+        selectedGroupOverride={newGroupCode}
+        onAddGroup={() => setGroupOpen(true)}
+        onOpenContactBook={(customerName) => {
+          setBookSearch(customerName);
+          setBookOpen(true);
+        }}
         onSave={(input) => {
           if (!input.code || !input.name) { toast.error(t("cust.need_code_name")); return; }
           if (!input.group) { toast.error(t("cust.need_group")); return; }
@@ -181,6 +265,7 @@ export function CustomersPage() {
             branch: input.branch,
             group: input.group,
             address: input.address,
+            brands: input.brands,
             email: input.email,
             notes: input.notes,
             billingMethod: input.billingMethod,
@@ -188,8 +273,18 @@ export function CustomersPage() {
             requiresGR: input.billingMethod === "ระบบGR+VRM",
             requiresMail: input.billingMethod === "ต้องมีเอกสารตอบรับทางเมล",
             noBilling: input.billingMethod === "จ่ายตรงไม่ต้องวางบิล",
+            billDay: input.billDay,
+            billDayNote: input.billDayNote,
+            creditDays: input.creditDays,
+            billDocUrl: input.billDocUrl,
+            hasCredit: input.hasCredit,
+            creditLimit: input.creditLimit,
+            requireDeposit: input.requireDeposit,
+            depositNote: input.depositNote,
             requiresPO: input.requiresPO,
             requirePO: input.requiresPO,
+            deliverySignCount: input.deliverySignCount,
+            orderNote: input.orderNote,
             updatedAt: new Date().toISOString(),
             updatedBy: session?.displayName || session?.email || "",
           };
@@ -204,6 +299,52 @@ export function CustomersPage() {
         }}
         onDelete={(id) => {
           void remove.mutateAsync(id).then(() => { toast.success(t("cust.deleted")); setOpen(false); }).catch(() => toast.error(tCommon("error")));
+        }}
+      />
+      <ContactBookDialog
+        open={bookOpen}
+        onOpenChange={setBookOpen}
+        customers={customers}
+        initialSearch={bookSearch}
+        onEditCustomer={(customerId) => {
+          setEditingId(customerId);
+          setOpen(true);
+        }}
+      />
+      <GroupDialog
+        open={groupOpen}
+        onOpenChange={setGroupOpen}
+        row={null}
+        inUse={0}
+        saving={saveGroup.isPending}
+        onSave={(input) => {
+          if (!input.code || !input.name) { toast.error(t("grp.need_code_name")); return; }
+          const id = safeDocId(input.code);
+          const who = session?.displayName || session?.email || "";
+          const now = new Date().toISOString();
+          void saveGroup.mutateAsync({
+            id,
+            body: {
+              groupCode: input.code,
+              groupName: input.name,
+              description: input.description,
+              notes: input.notes,
+              color: input.color,
+              requiresCapex: input.requiresCapex,
+              requiresGR: input.requiresGR,
+              requiresMail: input.requiresMail,
+              requiresPO: input.requiresPO,
+              billCcEmails: input.billCcEmails,
+              createdAt: now,
+              createdBy: who,
+              updatedAt: now,
+              updatedBy: who,
+            },
+          }).then(() => {
+            setNewGroupCode(input.code);
+            setGroupOpen(false);
+            toast.success(t("grp.added"));
+          }).catch(() => toast.error(tCommon("error")));
         }}
       />
     </div>
@@ -288,4 +429,18 @@ export function CustomersPage() {
       toast.error(tCommon("error"));
     }
   }
+}
+
+function isDarkHex(color: string) {
+  if (!/^#[0-9a-f]{6}$/i.test(color)) return false;
+  const r = parseInt(color.slice(1, 3), 16);
+  const g = parseInt(color.slice(3, 5), 16);
+  const b = parseInt(color.slice(5, 7), 16);
+  return (r + g + b) / 3 < 180;
+}
+
+function renderTrunc(value: string, max: number) {
+  if (!value) return <span className="text-muted-foreground">-</span>;
+  if (value.length <= max) return value;
+  return <span title={value}>{value.slice(0, max)}…</span>;
 }
