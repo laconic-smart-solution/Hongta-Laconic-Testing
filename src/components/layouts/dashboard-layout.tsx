@@ -8,6 +8,7 @@ import { PageErrorBoundary } from "@/components/common/page-error-boundary";
 import { AppHeader } from "@/components/core/app-header";
 import { workspaceByPath } from "@/constants/workspaces";
 import { BillingChrome } from "@/features/billing/components/billing-chrome";
+import { DeptViewBar } from "@/features/billing/components/dept-view-bar";
 import { HeaderDialogs } from "@/features/ops/components/header-dialogs";
 import { JobModal } from "@/features/jobs/components/job-modal";
 import { pageKeyFromPath, pageOfTab, useDeptView } from "@/features/billing/lib/dept-view";
@@ -44,6 +45,7 @@ export function DashboardLayout() {
     <div className="min-h-svh bg-background">
       <AppHeader user={session} workspace={workspace} />
       <main className="p-5">
+        <DeptViewBar />
         {workspace?.id === "billing" ? <BillingChrome /> : null}
         <PageErrorBoundary>
           <Outlet />

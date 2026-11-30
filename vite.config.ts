@@ -8,6 +8,11 @@ const ROOT = import.meta.dirname;
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  css: {
+    postcss: {
+      plugins: [],
+    },
+  },
   resolve: {
     alias: {
       "@": resolve(ROOT, "./src"),

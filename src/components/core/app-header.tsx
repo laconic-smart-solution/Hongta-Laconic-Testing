@@ -5,7 +5,6 @@ import { SubTabs } from "@/components/core/sub-tabs";
 import { UserMenu } from "@/components/core/user-menu";
 import { UtilityNav } from "@/components/core/utility-nav";
 import { WorkspaceSwitcher } from "@/components/core/workspace-switcher";
-import { DeptViewBar } from "@/features/billing/components/dept-view-bar";
 import type { WorkspaceConfig } from "@/constants/workspaces";
 import type { SessionUser } from "@/shared/services/auth.service";
 
@@ -39,9 +38,6 @@ export function AppHeader({ user, workspace }: AppHeaderProps) {
         </div>
       </header>
       {workspace ? <SubTabs tabs={workspace.tabs} /> : null}
-      <div className="px-6">
-        <DeptViewBar />
-      </div>
     </>
   );
 }

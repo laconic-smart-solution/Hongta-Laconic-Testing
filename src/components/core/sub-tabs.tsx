@@ -18,7 +18,7 @@ export function SubTabs({ tabs }: SubTabsProps) {
   if (!visible.length) return null;
 
   return (
-    <nav className="sub-tabs sticky top-16 z-40 flex items-center gap-1 overflow-x-auto border-b border-border bg-card px-6 py-[6px] shadow-sub">
+    <nav className="sub-tabs sticky top-16 z-40 flex items-center gap-1 overflow-x-auto border-b border-border bg-card px-6 py-[6px] shadow-sub [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-thumb]:rounded-sm [&::-webkit-scrollbar-thumb]:bg-border">
       {visible.map((tab) => (
         <NavLink
           key={tab.id}
