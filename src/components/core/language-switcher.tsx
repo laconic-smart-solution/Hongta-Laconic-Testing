@@ -6,6 +6,7 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { cn } from "@/util/cn";
 
 const LABELS: Record<AppLocale, string> = {
+  original: "Original",
   th: "TH",
   zh: "中文",
   en: "EN",

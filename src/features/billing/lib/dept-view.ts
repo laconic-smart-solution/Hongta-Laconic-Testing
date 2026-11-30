@@ -102,17 +102,17 @@ const PRESET_PAGES: Record<string, string[]> = {
   purchasing: ["dashboard", "issues", "installers"],
   production_staff: ["dashboard", "board", "list", "issues", "warehouse"],
   prod_floor: ["dashboard"],
-  accounting: ["dashboard", "outstanding", "board", "list", "issues", "qtrriv", "customers", "groups", "warehouse"],
-  it_design: [...PERM_PAGES],
+  accounting: ["dashboard", "outstanding", "board", "list", "issues", "qtrriv", "warehouse"],
+  it_design: PERM_PAGES.filter((p) => p !== "customers" && p !== "groups"),
 };
 
 const PRESET_CAPS: Record<string, Record<string, boolean>> = {
   sales: { create: true, export: false, seeAmount: true, techSupport: false },
   purchasing: { create: false, export: false, seeAmount: false, techSupport: false },
   production_staff: { create: false, export: false, seeAmount: false, techSupport: false },
-  prod_floor: { create: false, export: false, floorOnly: true, seeAmount: false, techSupport: false, print: false },
-  accounting: { create: false, export: false, seeAmount: true, techSupport: false },
-  it_design: { create: false, export: false, seeAmount: false, techSupport: true, editDesign: true },
+  prod_floor: { create: false, export: false, floorOnly: true, seeAmount: false, techSupport: false, print: false, manageCustomers: false },
+  accounting: { create: false, export: false, seeAmount: true, techSupport: false, manageCustomers: true },
+  it_design: { create: false, export: false, seeAmount: false, techSupport: true, editDesign: true, manageCustomers: false },
 };
 
 export function viewDeptThai(viewKey: string): string {
@@ -174,6 +174,8 @@ export interface DeptViewState {
   hideStaffActions: boolean;
   hideBoardPicker: boolean;
   canSeeUsers: boolean;
+  canManageCustomerFull: boolean;
+  canEditCustContacts: boolean;
   findPlaceholderKey: "find_placeholder" | "find_placeholder_production" | "find_placeholder_purchasing";
   /** `null` = do not cut dept-card rows (Testing: accounting / design / IT / exec). Always include `mine` when cutting. */
   visibleDashRows: string[] | null;
@@ -245,6 +247,8 @@ export function computeDeptView(session: SessionUser | null | undefined, viewKey
   const canImport = impersonating ? inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน"]) : true;
   const canSyncSo = !impersonating;
   const canTemplate = impersonating ? (canImport || permCan("export")) && !hideStaffActions : true;
+  const canManageCustomerFull = impersonating ? permCan("manageCustomers") : true;
+  const canEditCustContacts = canManageCustomerFull || inAnyDept(myDepts, ["ฝ่ายขาย"]);
 
   let visibleDashRows: string[] | null = null;
   if (impersonating && myDepts.length && myDepts.every((d) => ROW_CUT[d])) {
@@ -274,6 +278,8 @@ export function computeDeptView(session: SessionUser | null | undefined, viewKey
     hideStaffActions,
     hideBoardPicker: hideStaffActions,
     canSeeUsers: !impersonating,
+    canManageCustomerFull,
+    canEditCustContacts,
     findPlaceholderKey,
     visibleDashRows,
     canSeePage,

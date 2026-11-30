@@ -8,10 +8,10 @@ import { EMPTY_JOB_FILTER, type JobListFilter } from "@/util/filter-jobs";
 const LOCALE_KEY = "hongta.locale";
 
 function readStoredLocale(): AppLocale {
-  if (typeof window === "undefined") return "th";
+  if (typeof window === "undefined") return "original";
   const stored = window.localStorage.getItem(LOCALE_KEY);
-  if (stored === "en" || stored === "th" || stored === "zh") return stored;
-  return "th";
+  if (stored === "original" || stored === "en" || stored === "th" || stored === "zh") return stored;
+  return "original";
 }
 
 interface UiState {

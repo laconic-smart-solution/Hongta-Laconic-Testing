@@ -15,7 +15,7 @@ interface AppHeaderProps {
 
 export function AppHeader({ user, workspace }: AppHeaderProps) {
   const { t, i18n } = useTranslation("common");
-  const showZh = i18n.language === "th";
+  const showZh = i18n.language === "original";
 
   return (
     <>

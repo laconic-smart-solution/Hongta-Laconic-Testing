@@ -11,7 +11,7 @@ interface WorkspaceSwitcherProps {
 
 export function WorkspaceSwitcher({ activeId }: WorkspaceSwitcherProps) {
   const { t, i18n } = useTranslation();
-  const showZh = i18n.language === "th";
+  const showZh = i18n.language === "original";
   const { canSeePage } = useDeptView();
 
   return (

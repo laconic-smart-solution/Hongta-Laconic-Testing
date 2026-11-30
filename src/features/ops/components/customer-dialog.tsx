@@ -38,6 +38,7 @@ interface CustomerDialogProps {
   row: CustomerRow | null;
   groups: GroupRow[];
   saving?: boolean;
+  readOnly?: boolean;
   selectedGroupOverride?: string;
   onAddGroup?: () => void;
   onOpenContactBook?: (customerName: string) => void;
@@ -61,6 +62,7 @@ export function CustomerDialog({
   row,
   groups,
   saving,
+  readOnly = false,
   selectedGroupOverride,
   onAddGroup,
   onOpenContactBook,
@@ -159,10 +161,17 @@ export function CustomerDialog({
         </div>
         <DialogDescription className="sr-only">{t("cust.sub")}</DialogDescription>
 
+        {readOnly ? (
+          <div className="rounded-[9px] border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            🔒 หน้านี้ดูอย่างเดียว — <b>ผู้ติดต่อ</b> แก้ได้ที่ปุ่ม「👥 สมุดผู้ติดต่อ」ข้างล่าง · 本页只读，联系人请到「联系簿」改
+          </div>
+        ) : null}
+
         <form
           className="mt-1 space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
+            if (readOnly) return;
             onSave({
               id: row?.id,
               code: code.trim(),
@@ -209,13 +218,15 @@ export function CustomerDialog({
                 <label className="!mb-0">
                   {t("cust.ph_group")} <span className="font-bold text-destructive">* Required</span>
                 </label>
-                <button
-                  type="button"
-                  onClick={() => onAddGroup?.()}
-                  className="text-[11px] font-medium text-primary hover:underline"
-                >
-                  + Add a new group
-                </button>
+                {!readOnly ? (
+                  <button
+                    type="button"
+                    onClick={() => onAddGroup?.()}
+                    className="text-[11px] font-medium text-primary hover:underline"
+                  >
+                    + Add a new group
+                  </button>
+                ) : null}
               </div>
               <select
                 className={`${FILTER_SELECT_CLASS} mt-1 w-full`}
@@ -395,16 +406,18 @@ export function CustomerDialog({
                   setBillDocUrl(url);
                 }}
               />
-              <button
-                type="button"
-                onClick={() => {
-                  setUploadConfirmed(false);
-                  setUploadConfirmOpen(true);
-                }}
-                className="rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100"
-              >
-                📤 Upload
-              </button>
+              {!readOnly ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUploadConfirmed(false);
+                    setUploadConfirmOpen(true);
+                  }}
+                  className="rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100"
+                >
+                  📤 Upload
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {
@@ -426,13 +439,15 @@ export function CustomerDialog({
               ) : (
                 <span className="text-[11.5px] text-emerald-600">— No file available</span>
               )}
-              <button
-                type="button"
-                onClick={() => setBillDocUrl("")}
-                className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-100"
-              >
-                Delete
-              </button>
+              {!readOnly ? (
+                <button
+                  type="button"
+                  onClick={() => setBillDocUrl("")}
+                  className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-100"
+                >
+                  Delete
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -517,7 +532,7 @@ export function CustomerDialog({
           </div>
 
           <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-            {row && onDelete ? (
+            {row && onDelete && !readOnly ? (
               <Button
                 type="button"
                 variant="destructive"
@@ -534,9 +549,11 @@ export function CustomerDialog({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 {tCommon("cancel")}
               </Button>
-              <Button type="submit" disabled={saving}>
-                {tCommon("save")}
-              </Button>
+              {!readOnly ? (
+                <Button type="submit" disabled={saving}>
+                  {tCommon("save")}
+                </Button>
+              ) : null}
             </div>
           </div>
         </form>
