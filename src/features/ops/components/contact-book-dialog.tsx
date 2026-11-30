@@ -3,15 +3,25 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { FILTER_SELECT_CLASS } from "@/constants/filter";
 import { downloadTextFile, type CustomerRow } from "@/features/ops/lib/ops-collections";
+
+export interface ContactDraft {
+  name: string;
+  position: string;
+  phone: string;
+  line: string;
+  note: string;
+}
 
 interface ContactBookDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   customers: CustomerRow[];
   initialSearch?: string;
-  onEditCustomer: (customerId: string) => void;
+  saving?: boolean;
+  onSaveContacts: (customerId: string, contacts: ContactDraft[]) => Promise<void> | void;
 }
 
 const BOOK_COPY = {
@@ -32,6 +42,18 @@ const BOOK_COPY = {
     noContactMsg: "⚠ ยังไม่มีผู้ติดต่อ — กด「✎ แก้」ใส่ให้หน่อยน้า · 还没有联系人",
     empty: "ไม่พบลูกค้าที่ตรงกัน · 没有匹配的客户",
     close: "ปิด · 关闭",
+    primary: "⭐ ผู้ติดต่อหลัก · 主要联系人",
+    secondaryPrefix: "ผู้ติดต่อที่",
+    secondaryZhPrefix: "联系人",
+    remove: "✕ ลบ · 删",
+    phName: "ชื่อ · 姓名 (เช่น คุณสมชาย)",
+    phPos: "ตำแหน่ง · 职位 (เช่น ผจก.ร้าน/จัดซื้อ)",
+    phPhone: "เบอร์โทร · 电话",
+    phLine: "LINE ID (ถ้ามี · 有就填)",
+    phNote: "หมายเหตุ · 备注 (เช่น โทรได้หลังบ่าย 2)",
+    addContact: "+ เพิ่มผู้ติดต่อ · 添加",
+    cancel: "ยกเลิก · 取消",
+    save: "💾 บันทึก · 保存",
   },
   th: {
     title: "👥 สมุดผู้ติดต่อลูกค้า",
@@ -50,6 +72,18 @@ const BOOK_COPY = {
     noContactMsg: "⚠ ยังไม่มีผู้ติดต่อ — กด「✎ แก้ผู้ติดต่อ」เพื่อเพิ่ม",
     empty: "ไม่พบลูกค้าที่ตรงกัน",
     close: "ปิด",
+    primary: "⭐ ผู้ติดต่อหลัก",
+    secondaryPrefix: "ผู้ติดต่อที่",
+    secondaryZhPrefix: "",
+    remove: "✕ ลบ",
+    phName: "ชื่อ",
+    phPos: "ตำแหน่ง (เช่น ผจก.ร้าน/จัดซื้อ)",
+    phPhone: "เบอร์โทร",
+    phLine: "LINE ID (ถ้ามี)",
+    phNote: "หมายเหตุ (เช่น โทรได้หลังบ่าย 2)",
+    addContact: "+ เพิ่มผู้ติดต่อ",
+    cancel: "ยกเลิก",
+    save: "💾 บันทึก",
   },
   zh: {
     title: "👥 客户联系簿",
@@ -68,6 +102,18 @@ const BOOK_COPY = {
     noContactMsg: "⚠ 还没有联系人 — 点击「✎ 改联系人」添加",
     empty: "没有匹配的客户",
     close: "关闭",
+    primary: "⭐ 主要联系人",
+    secondaryPrefix: "联系人",
+    secondaryZhPrefix: "",
+    remove: "✕ 删",
+    phName: "姓名",
+    phPos: "职位 (如 店长/采购)",
+    phPhone: "电话",
+    phLine: "LINE ID (如有)",
+    phNote: "备注",
+    addContact: "+ 添加联系人",
+    cancel: "取消",
+    save: "💾 保存",
   },
   en: {
     title: "👥 Customer Contact Book",
@@ -86,15 +132,30 @@ const BOOK_COPY = {
     noContactMsg: "⚠ No contacts yet — Click \"Edit contacts\" to add one",
     empty: "No matching customers found.",
     close: "Close",
+    primary: "⭐ Primary contact",
+    secondaryPrefix: "Contact #",
+    secondaryZhPrefix: "",
+    remove: "✕ Delete",
+    phName: "Name",
+    phPos: "Position (e.g. Manager / Purchasing)",
+    phPhone: "Phone",
+    phLine: "LINE ID (optional)",
+    phNote: "Note (e.g. call after 2 PM)",
+    addContact: "+ Add contact",
+    cancel: "Cancel",
+    save: "💾 Save",
   },
 } as const;
+
+const EMPTY_DRAFT: ContactDraft = { name: "", position: "", phone: "", line: "", note: "" };
 
 export function ContactBookDialog({
   open,
   onOpenChange,
   customers,
   initialSearch = "",
-  onEditCustomer,
+  saving,
+  onSaveContacts,
 }: ContactBookDialogProps) {
   const { i18n } = useTranslation("common");
   const lang = (i18n.language in BOOK_COPY ? i18n.language : "original") as keyof typeof BOOK_COPY;
@@ -103,12 +164,16 @@ export function ContactBookDialog({
   const [search, setSearch] = useState(initialSearch);
   const [branchFilter, setBranchFilter] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [editingBranchId, setEditingBranchId] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<ContactDraft[]>([]);
 
   useEffect(() => {
     if (open) {
       setSearch(initialSearch);
       setBranchFilter("");
       setExpanded(new Set());
+      setEditingBranchId(null);
+      setDrafts([]);
     }
   }, [open, initialSearch]);
 
@@ -152,6 +217,22 @@ export function ContactBookDialog({
       else next.add(name);
       return next;
     });
+  }
+
+  function startEdit(c: CustomerRow) {
+    setEditingBranchId(c.id);
+    const existing = c.contacts.map((ct) => ({
+      name: ct.name || "",
+      position: ct.position || "",
+      phone: ct.phone || "",
+      line: ct.line || "",
+      note: (ct as { note?: string }).note || "",
+    }));
+    setDrafts(existing.length ? existing : [{ ...EMPTY_DRAFT, name: c.contact || "", phone: c.phone || "" }]);
+  }
+
+  function updateDraft(index: number, patch: Partial<ContactDraft>) {
+    setDrafts((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
   }
 
   return (
@@ -245,48 +326,146 @@ export function ContactBookDialog({
                   </button>
                   {isOpen ? (
                     <div className="divide-y divide-slate-100">
-                      {items.map((c) => (
-                        <div key={c.id} className="space-y-1.5 px-3.5 py-2.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 text-xs">
-                              <span className="rounded bg-pink-50 px-2 py-0.5 font-medium text-pink-700">
-                                📍 {c.branch || copy.noBranch}
-                              </span>
-                              <span className="font-mono text-[11px] text-muted-foreground">{c.code}</span>
+                      {items.map((c) => {
+                        const isEditing = editingBranchId === c.id;
+                        return (
+                          <div key={c.id} className="space-y-2 px-3.5 py-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 text-xs">
+                                <span className="rounded bg-pink-50 px-2 py-0.5 font-medium text-pink-700">
+                                  📍 {c.branch || copy.noBranch}
+                                </span>
+                                <span className="font-mono text-[11px] text-muted-foreground">{c.code}</span>
+                              </div>
+                              {!isEditing ? (
+                                <button
+                                  type="button"
+                                  onClick={() => startEdit(c)}
+                                  className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                                >
+                                  {copy.editBtn}
+                                </button>
+                              ) : null}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onOpenChange(false);
-                                onEditCustomer(c.id);
-                              }}
-                              className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
-                            >
-                              {copy.editBtn}
-                            </button>
-                          </div>
-                          {c.contacts.length > 0 ? (
-                            <div className="space-y-1 pl-1 text-xs text-slate-700">
-                              {c.contacts.map((ct, idx) => (
-                                <div key={idx} className="flex flex-wrap items-center gap-x-2">
-                                  <b>{ct.name || "—"}</b>
-                                  {ct.position ? <span className="text-slate-500">({ct.position})</span> : null}
-                                  {ct.phone ? (
-                                    <a href={`tel:${ct.phone}`} className="text-primary hover:underline">
-                                      {ct.phone}
-                                    </a>
-                                  ) : null}
-                                  {ct.line ? <span className="text-emerald-700">LINE: {ct.line}</span> : null}
+
+                            {isEditing ? (
+                              <div className="space-y-2.5 rounded-lg border border-indigo-200 bg-indigo-50/30 p-3">
+                                {drafts.map((d, idx) => (
+                                  <div key={idx} className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[11px] font-bold text-amber-600">
+                                        {idx === 0
+                                          ? copy.primary
+                                          : copy.secondaryZhPrefix
+                                            ? `${copy.secondaryPrefix} ${idx + 1} · ${copy.secondaryZhPrefix} ${idx + 1}`
+                                            : `${copy.secondaryPrefix}${lang === "en" ? "" : " "}${idx + 1}`}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setDrafts((prev) => prev.filter((_, i) => i !== idx))}
+                                        className="rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[10.5px] font-medium text-red-600 hover:bg-red-100"
+                                      >
+                                        {copy.remove}
+                                      </button>
+                                    </div>
+                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                      <Input
+                                        value={d.name}
+                                        onChange={(e) => updateDraft(idx, { name: e.target.value })}
+                                        placeholder={copy.phName}
+                                      />
+                                      <Input
+                                        value={d.position}
+                                        onChange={(e) => updateDraft(idx, { position: e.target.value })}
+                                        placeholder={copy.phPos}
+                                      />
+                                      <Input
+                                        value={d.phone}
+                                        onChange={(e) => updateDraft(idx, { phone: e.target.value })}
+                                        placeholder={copy.phPhone}
+                                      />
+                                    </div>
+                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                      <Input
+                                        value={d.line}
+                                        onChange={(e) => updateDraft(idx, { line: e.target.value })}
+                                        placeholder={copy.phLine}
+                                      />
+                                      <Input
+                                        value={d.note}
+                                        onChange={(e) => updateDraft(idx, { note: e.target.value })}
+                                        placeholder={copy.phNote}
+                                      />
+                                    </div>
+                                  </div>
+                                ))}
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDrafts((prev) => [...prev, { ...EMPTY_DRAFT }])}
+                                    className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                                  >
+                                    {copy.addContact}
+                                  </button>
+                                  <div className="flex items-center gap-2">
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => {
+                                        setEditingBranchId(null);
+                                        setDrafts([]);
+                                      }}
+                                    >
+                                      {copy.cancel}
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      disabled={saving}
+                                      onClick={async () => {
+                                        const cleaned = drafts
+                                          .map((d) => ({
+                                            name: d.name.trim(),
+                                            position: d.position.trim(),
+                                            phone: d.phone.trim(),
+                                            line: d.line.trim(),
+                                            note: d.note.trim(),
+                                          }))
+                                          .filter((d) => d.name || d.phone || d.position || d.line || d.note);
+                                        await onSaveContacts(c.id, cleaned);
+                                        setEditingBranchId(null);
+                                      }}
+                                    >
+                                      {copy.save}
+                                    </Button>
+                                  </div>
                                 </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11.5px] text-amber-800">
-                              {copy.noContactMsg}
-                            </div>
-                          )}
-                        </div>
-                      ))}
+                              </div>
+                            ) : c.contacts.length > 0 ? (
+                              <div className="space-y-1 pl-1 text-xs text-slate-700">
+                                {c.contacts.map((ct, idx) => (
+                                  <div key={idx} className="flex flex-wrap items-center gap-x-2">
+                                    {idx === 0 ? <span>⭐</span> : null}
+                                    <b>{ct.name || "—"}</b>
+                                    {ct.position ? <span className="text-slate-500">({ct.position})</span> : null}
+                                    {ct.phone ? (
+                                      <a href={`tel:${ct.phone}`} className="text-primary hover:underline">
+                                        {ct.phone}
+                                      </a>
+                                    ) : null}
+                                    {ct.line ? <span className="text-emerald-700">LINE: {ct.line}</span> : null}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11.5px] text-amber-800">
+                                {copy.noContactMsg}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : null}
                 </div>

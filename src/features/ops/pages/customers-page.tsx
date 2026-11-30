@@ -306,9 +306,23 @@ export function CustomersPage() {
         onOpenChange={setBookOpen}
         customers={customers}
         initialSearch={bookSearch}
-        onEditCustomer={(customerId) => {
-          setEditingId(customerId);
-          setOpen(true);
+        saving={save.isPending}
+        onSaveContacts={async (customerId, contacts) => {
+          try {
+            await save.mutateAsync({
+              id: customerId,
+              body: {
+                contacts,
+                contactName: contacts[0]?.name || "",
+                phone: contacts[0]?.phone || "",
+                updatedAt: new Date().toISOString(),
+                updatedBy: session?.displayName || session?.email || "",
+              },
+            });
+            toast.success(t("cust.saved"));
+          } catch {
+            toast.error(tCommon("error"));
+          }
         }}
       />
       <GroupDialog
