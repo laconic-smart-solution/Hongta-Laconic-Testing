@@ -4,7 +4,19 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { FILTER_SELECT_CLASS } from "@/constants/filter";
 import type { GroupRow } from "@/features/ops/lib/ops-collections";
+
+const GROUP_COLORS = [
+  { value: "#fef3c7", label: "🟡 Yellow" },
+  { value: "#dbeafe", label: "🔵 Blue" },
+  { value: "#dcfce7", label: "🟢 Green" },
+  { value: "#fce7f3", label: "💗 Pink" },
+  { value: "#ede9fe", label: "🟣 Purple" },
+  { value: "#fee4e2", label: "🔴 Light Red" },
+  { value: "#e0f2fe", label: "💧 Sky Blue" },
+  { value: "#f3f4f6", label: "⚪ Gray" },
+] as const;
 
 type Group = GroupRow;
 
@@ -60,8 +72,8 @@ export function GroupDialog({ open, onOpenChange, row, inUse, saving, onSave, on
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="ops-dialog group-dialog">
-        <DialogTitle>{row ? t("grp.modal_edit") : t("grp.modal_add")}</DialogTitle>
+      <DialogContent className="ops-dialog group-dialog max-h-[90vh] overflow-y-auto">
+        <DialogTitle>{row ? t("grp.modal_edit") : "Add a new group"}</DialogTitle>
         <DialogDescription className="sr-only">{t("grp.sub")}</DialogDescription>
         <form
           className="mt-2"
@@ -84,54 +96,73 @@ export function GroupDialog({ open, onOpenChange, row, inUse, saving, onSave, on
         >
           <div className="form-row two-cols">
             <div>
-              <label>{t("grp.col_code")}</label>
-              <Input value={code} onChange={(event) => setCode(event.target.value)} placeholder={t("grp.ph_code")} disabled={Boolean(row)} />
+              <label>Group code <span className="text-destructive">*</span></label>
+              <Input value={code} onChange={(event) => setCode(event.target.value)} placeholder="For example, central / ptg / general" disabled={Boolean(row)} />
             </div>
             <div>
-              <label>{t("grp.ph_color")}</label>
-              <Input type="color" value={color} onChange={(event) => setColor(event.target.value)} className="h-9 p-1" />
+              <label>Color (for tags)</label>
+              <select className={`${FILTER_SELECT_CLASS} w-full`} value={color} onChange={(event) => setColor(event.target.value)}>
+                {GROUP_COLORS.map((c) => (
+                  <option key={c.value} value={c.value}>{c.label}</option>
+                ))}
+              </select>
             </div>
           </div>
           <div className="form-row">
-            <label>{t("grp.col_name")}</label>
-            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={t("grp.ph_name")} />
+            <label>Group Name <span className="text-destructive">*</span></label>
+            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="For example, Central Group." />
           </div>
           <div className="form-row">
-            <label>{t("grp.col_desc")}</label>
-            <Input value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t("grp.ph_desc")} />
+            <label>Description</label>
+            <Input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Brief description" />
           </div>
           <div className="form-row">
-            <label>{t("grp.ph_notes")}</label>
-            <Input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={t("grp.ph_notes")} />
-          </div>
-          <div className="section-title" style={{ color: "var(--primary)" }}>{t("grp.specials")}</div>
-          <div className="mb-3 flex flex-wrap gap-4">
-            <label className="chk">
-              <input type="checkbox" checked={requiresCapex} onChange={(event) => setRequiresCapex(event.target.checked)} />
-              {t("grp.capex")}
-            </label>
-            <label className="chk">
-              <input type="checkbox" checked={requiresGR} onChange={(event) => setRequiresGR(event.target.checked)} />
-              {t("grp.gr")}
-            </label>
-            <label className="chk">
-              <input type="checkbox" checked={requiresMail} onChange={(event) => setRequiresMail(event.target.checked)} />
-              {t("grp.mail")}
-            </label>
-            <label className="chk">
-              <input type="checkbox" checked={requiresPO} onChange={(event) => setRequiresPO(event.target.checked)} />
-              {t("grp.po")}
-            </label>
-          </div>
-          <div className="form-row">
-            <label>{t("grp.bill_cc")}</label>
+            <label>Note</label>
             <textarea
-              className="search-input min-h-[72px] w-full"
-              value={billCc}
-              onChange={(event) => setBillCc(event.target.value)}
+              rows={2}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-y"
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              placeholder="Additional notes"
             />
           </div>
-          <div className="group-special-note">{t("grp.special_note")}</div>
+          <div className="section-title" style={{ color: "var(--primary)" }}>GROUP SPECIAL PROCEDURES</div>
+          <div className="mb-3 flex flex-col gap-2">
+            <label className="chk !items-start">
+              <input type="checkbox" className="mt-1" checked={requiresCapex} onChange={(event) => setRequiresCapex(event.target.checked)} />
+              <span>💰 All customers in this group must complete the following steps: <b>Capex</b> (Investment budget)</span>
+            </label>
+            <label className="chk !items-start">
+              <input type="checkbox" className="mt-1" checked={requiresGR} onChange={(event) => setRequiresGR(event.target.checked)} />
+              <span>📦 All customers in this group must complete the following steps: <b>GR</b> (Goods receipt)</span>
+            </label>
+            <label className="chk !items-start">
+              <input type="checkbox" className="mt-1" checked={requiresMail} onChange={(event) => setRequiresMail(event.target.checked)} />
+              <span>✉️ Special steps are required: <b>Mail</b> (Send email before opening IV/billing, e.g. Central, CRG, MK)</span>
+            </label>
+            <label className="chk !items-start">
+              <input type="checkbox" className="mt-1" checked={requiresPO} onChange={(event) => setRequiresPO(event.target.checked)} />
+              <span>📄 Customers in this group must have: <b>PO</b> (Opening SO, e.g. PTG)</span>
+            </label>
+          </div>
+          <div className="form-row">
+            <label>
+              📧 CC billing emails (this group){" "}
+              <span className="text-[10.5px] font-normal text-muted-foreground">
+                (1 line/1 email or separated by commas — CC the supervisor automatically for every email)
+              </span>
+            </label>
+            <textarea
+              rows={3}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-y"
+              value={billCc}
+              onChange={(event) => setBillCc(event.target.value)}
+              placeholder={"chitlada.su@pt.co.th\npabhapat.pi@pt.co.th ..."}
+            />
+          </div>
+          <div className="group-special-note">
+            ✓ Check the box and press save → The system will automatically update for all customers in the group.
+          </div>
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             {row && onDelete ? (
               <Button

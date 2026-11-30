@@ -7,6 +7,7 @@ import { PageHead } from "@/components/common/page-head";
 import { FILTER_SELECT_CLASS } from "@/constants/filter";
 import { ContactBookDialog } from "@/features/ops/components/contact-book-dialog";
 import { CustomerDialog } from "@/features/ops/components/customer-dialog";
+import { GroupDialog } from "@/features/ops/components/group-dialog";
 import {
   CUST_TEMPLATE_HEADERS,
   downloadTextFile,
@@ -25,6 +26,7 @@ export function CustomersPage() {
   const customersQ = useStoreDocs("customers");
   const groupsQ = useStoreDocs("groups");
   const save = useStoreSave("customers");
+  const saveGroup = useStoreSave("groups");
   const remove = useStoreRemove("customers");
   const batchCust = useStoreBatch("customers");
   const batchGroup = useStoreBatch("groups");
@@ -36,6 +38,8 @@ export function CustomersPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [bookOpen, setBookOpen] = useState(false);
   const [bookSearch, setBookSearch] = useState("");
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [newGroupCode, setNewGroupCode] = useState("");
 
   const groups = useMemo(() => (groupsQ.data ?? []).map(mapGroup), [groupsQ.data]);
   const groupByKey = useMemo(() => new Map(groups.flatMap((g) => [[g.code, g], [g.id, g]] as const)), [groups]);
@@ -245,6 +249,8 @@ export function CustomersPage() {
         row={editing}
         groups={groups}
         saving={save.isPending}
+        selectedGroupOverride={newGroupCode}
+        onAddGroup={() => setGroupOpen(true)}
         onOpenContactBook={(customerName) => {
           setBookSearch(customerName);
           setBookOpen(true);
@@ -303,6 +309,42 @@ export function CustomersPage() {
         onEditCustomer={(customerId) => {
           setEditingId(customerId);
           setOpen(true);
+        }}
+      />
+      <GroupDialog
+        open={groupOpen}
+        onOpenChange={setGroupOpen}
+        row={null}
+        inUse={0}
+        saving={saveGroup.isPending}
+        onSave={(input) => {
+          if (!input.code || !input.name) { toast.error(t("grp.need_code_name")); return; }
+          const id = safeDocId(input.code);
+          const who = session?.displayName || session?.email || "";
+          const now = new Date().toISOString();
+          void saveGroup.mutateAsync({
+            id,
+            body: {
+              groupCode: input.code,
+              groupName: input.name,
+              description: input.description,
+              notes: input.notes,
+              color: input.color,
+              requiresCapex: input.requiresCapex,
+              requiresGR: input.requiresGR,
+              requiresMail: input.requiresMail,
+              requiresPO: input.requiresPO,
+              billCcEmails: input.billCcEmails,
+              createdAt: now,
+              createdBy: who,
+              updatedAt: now,
+              updatedBy: who,
+            },
+          }).then(() => {
+            setNewGroupCode(input.code);
+            setGroupOpen(false);
+            toast.success(t("grp.added"));
+          }).catch(() => toast.error(tCommon("error")));
         }}
       />
     </div>

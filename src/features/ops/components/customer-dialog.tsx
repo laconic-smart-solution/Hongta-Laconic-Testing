@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -39,6 +38,8 @@ interface CustomerDialogProps {
   row: CustomerRow | null;
   groups: GroupRow[];
   saving?: boolean;
+  selectedGroupOverride?: string;
+  onAddGroup?: () => void;
   onOpenContactBook?: (customerName: string) => void;
   onSave: (input: CustomerSaveInput) => void;
   onDelete?: (id: string) => void;
@@ -60,13 +61,14 @@ export function CustomerDialog({
   row,
   groups,
   saving,
+  selectedGroupOverride,
+  onAddGroup,
   onOpenContactBook,
   onSave,
   onDelete,
 }: CustomerDialogProps) {
   const { t } = useTranslation("ops");
   const { t: tCommon } = useTranslation("common");
-  const navigate = useNavigate();
   const billDocInputRef = useRef<HTMLInputElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [uploadConfirmOpen, setUploadConfirmOpen] = useState(false);
@@ -126,6 +128,10 @@ export function CustomerDialog({
     setDeliverySignCount(row?.deliverySignCount ?? "");
     setOrderNote(row?.orderNote ?? "");
   }, [open, row]);
+
+  useEffect(() => {
+    if (selectedGroupOverride) setGroup(selectedGroupOverride);
+  }, [selectedGroupOverride]);
 
   const contacts = row?.contacts ?? [];
   const legacyCreditHint = !row?.creditDays && extractCreditDays(row) && row?.creditTerm ? `(${row.creditTerm})` : "";
@@ -205,10 +211,7 @@ export function CustomerDialog({
                 </label>
                 <button
                   type="button"
-                  onClick={() => {
-                    onOpenChange(false);
-                    navigate("/groups");
-                  }}
+                  onClick={() => onAddGroup?.()}
                   className="text-[11px] font-medium text-primary hover:underline"
                 >
                   + Add a new group
