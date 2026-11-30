@@ -30,6 +30,8 @@ const BOOK_COPY = {
     sub: "เลือกลูกค้า → เลือกสาขา → เห็นเลยว่าติดต่อใคร เบอร์อะไร · 选客户 → 选分店 → 马上看到找谁、电话多少",
     searchPh: "🔍 ค้นหา ชื่อลูกค้า / สาขา / ชื่อคน / เบอร์ · 搜 客户/分店/人名/电话",
     allBranches: "ทุกสาขา · 全部门店",
+    filterHas: "✅ มีผู้ติดต่อแล้ว · 已有联系人",
+    filterNone: "⚠ ยังไม่มีผู้ติดต่อ · 还没有联系人",
     export: "📤 ส่งออก · 导出报表",
     kCust: "ลูกค้า · 客户",
     kBranch: "สาขา · 分店",
@@ -60,6 +62,8 @@ const BOOK_COPY = {
     sub: "เลือกลูกค้า → เลือกสาขา → เห็นเลยว่าติดต่อใคร เบอร์อะไร",
     searchPh: "🔍 ค้นหา ชื่อลูกค้า / สาขา / ชื่อคน / เบอร์",
     allBranches: "ทุกสาขา",
+    filterHas: "✅ มีผู้ติดต่อแล้ว",
+    filterNone: "⚠ ยังไม่มีผู้ติดต่อ",
     export: "📤 ส่งออก",
     kCust: "ลูกค้า",
     kBranch: "สาขา",
@@ -90,6 +94,8 @@ const BOOK_COPY = {
     sub: "选客户 → 选分店 → 马上看到找谁、电话多少",
     searchPh: "🔍 搜 客户/分店/人名/电话",
     allBranches: "全部门店",
+    filterHas: "✅ 已有联系人",
+    filterNone: "⚠ 还没有联系人",
     export: "📤 导出报表",
     kCust: "客户",
     kBranch: "分店",
@@ -120,6 +126,8 @@ const BOOK_COPY = {
     sub: "Select customer → Select branch → See who to contact and phone number",
     searchPh: "🔍 Search customer / branch / contact name / phone",
     allBranches: "All branches",
+    filterHas: "✅ Has contacts",
+    filterNone: "⚠ No contacts",
     export: "📤 Export",
     kCust: "Customers",
     kBranch: "Branches",
@@ -162,7 +170,7 @@ export function ContactBookDialog({
   const copy = BOOK_COPY[lang];
 
   const [search, setSearch] = useState(initialSearch);
-  const [branchFilter, setBranchFilter] = useState("");
+  const [contactFilter, setContactFilter] = useState<"" | "has" | "none">("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [editingBranchId, setEditingBranchId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<ContactDraft[]>([]);
@@ -170,30 +178,23 @@ export function ContactBookDialog({
   useEffect(() => {
     if (open) {
       setSearch(initialSearch);
-      setBranchFilter("");
+      setContactFilter("");
       setExpanded(new Set());
       setEditingBranchId(null);
       setDrafts([]);
     }
   }, [open, initialSearch]);
 
-  const branches = useMemo(() => {
-    const set = new Set<string>();
-    for (const c of customers) {
-      if (c.branch) set.add(c.branch);
-    }
-    return [...set].sort((a, b) => a.localeCompare(b, "th"));
-  }, [customers]);
-
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return customers.filter((c) => {
-      if (branchFilter && c.branch !== branchFilter) return false;
+      if (contactFilter === "has" && c.contacts.length === 0) return false;
+      if (contactFilter === "none" && c.contacts.length > 0) return false;
       if (!q) return true;
       const contactHay = c.contacts.map((ct) => `${ct.name} ${ct.position} ${ct.phone} ${ct.line}`).join(" ");
       return `${c.name} ${c.branch} ${c.code} ${c.contact} ${c.phone} ${contactHay}`.toLowerCase().includes(q);
     });
-  }, [customers, branchFilter, search]);
+  }, [customers, contactFilter, search]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, CustomerRow[]>();
@@ -257,15 +258,12 @@ export function ContactBookDialog({
             />
             <select
               className={`${FILTER_SELECT_CLASS} min-w-[170px]`}
-              value={branchFilter}
-              onChange={(e) => setBranchFilter(e.target.value)}
+              value={contactFilter}
+              onChange={(e) => setContactFilter(e.target.value as "" | "has" | "none")}
             >
               <option value="">{copy.allBranches}</option>
-              {branches.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
+              <option value="has">{copy.filterHas}</option>
+              <option value="none">{copy.filterNone}</option>
             </select>
             <button
               type="button"
