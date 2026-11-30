@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import type { AppLocale } from "@/constants/locales";
 import type { OrderType } from "@/constants/order-types";
+import type { WorkspaceId } from "@/constants/workspaces";
 import { EMPTY_JOB_FILTER, type JobListFilter } from "@/util/filter-jobs";
 
 const LOCALE_KEY = "hongta.locale";
@@ -28,6 +29,8 @@ interface UiState {
   resetBillingFilter: () => void;
   viewDept: string;
   setViewDept: (dept: string) => void;
+  lastWorkspaceId: WorkspaceId;
+  setLastWorkspaceId: (id: WorkspaceId) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -48,4 +51,6 @@ export const useUiStore = create<UiState>((set) => ({
   resetBillingFilter: () => set({ billingFilter: EMPTY_JOB_FILTER }),
   viewDept: "",
   setViewDept: (viewDept) => set({ viewDept }),
+  lastWorkspaceId: "billing",
+  setLastWorkspaceId: (lastWorkspaceId) => set({ lastWorkspaceId }),
 }));

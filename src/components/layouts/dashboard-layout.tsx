@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 
@@ -6,19 +7,31 @@ import { FabDock } from "@/components/common/fab-dock";
 import { SignNudge } from "@/components/common/sign-nudge";
 import { PageErrorBoundary } from "@/components/common/page-error-boundary";
 import { AppHeader } from "@/components/core/app-header";
-import { workspaceByPath } from "@/constants/workspaces";
+import { WORKSPACES, workspaceByPath } from "@/constants/workspaces";
 import { BillingChrome } from "@/features/billing/components/billing-chrome";
+import { DeptViewBar } from "@/features/billing/components/dept-view-bar";
 import { HeaderDialogs } from "@/features/ops/components/header-dialogs";
 import { JobModal } from "@/features/jobs/components/job-modal";
 import { pageKeyFromPath, pageOfTab, useDeptView } from "@/features/billing/lib/dept-view";
 import { useSession } from "@/shared/queries/auth.query";
+import { useUiStore } from "@/shared/stores/ui-store";
 
 export function DashboardLayout() {
   const location = useLocation();
   const { data: session, isLoading } = useSession();
   const workspace = workspaceByPath(location.pathname);
+  const lastWorkspaceId = useUiStore((state) => state.lastWorkspaceId);
+  const setLastWorkspaceId = useUiStore((state) => state.setLastWorkspaceId);
   const { canSeePage, impersonating } = useDeptView();
   const pageKey = pageKeyFromPath(location.pathname);
+
+  useEffect(() => {
+    if (workspace && workspace.id !== lastWorkspaceId) {
+      setLastWorkspaceId(workspace.id);
+    }
+  }, [workspace, lastWorkspaceId, setLastWorkspaceId]);
+
+  const headerWorkspace = workspace ?? WORKSPACES.find((w) => w.id === lastWorkspaceId) ?? WORKSPACES[0];
 
   if (isLoading) {
     return <div className="flex min-h-svh items-center justify-center bg-background" />;
@@ -42,8 +55,9 @@ export function DashboardLayout() {
 
   return (
     <div className="min-h-svh bg-background">
-      <AppHeader user={session} workspace={workspace} />
+      <AppHeader user={session} workspace={headerWorkspace} />
       <main className="p-5">
+        <DeptViewBar />
         {workspace?.id === "billing" ? <BillingChrome /> : null}
         <PageErrorBoundary>
           <Outlet />
