@@ -118,6 +118,7 @@ const ASSISTANT: AssistantCard[] = [
   { id: "kb", emoji: "📚", title: "kb", zh: "", desc: "kb", href: "/assistant/knowledge", meta: "kb" },
   { id: "price", emoji: "💰", title: "price", zh: "", desc: "price", href: "/assistant/prices", meta: "price" },
   { id: "ops", emoji: "🗣", title: "ops", zh: "", desc: "ops", href: "/ops-issues", meta: "ops" },
+  { id: "contacts", emoji: "📇", title: "contacts", zh: "", desc: "contacts", href: "/customers", meta: "contacts" },
 ];
 
 export async function addKnowledge(item: Omit<KnowledgeItem, "id">): Promise<KnowledgeItem> {

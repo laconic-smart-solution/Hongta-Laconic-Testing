@@ -15,7 +15,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { useChangePassword, useSession } from "@/shared/queries/auth.query";
+import { useChangePassword, useLogout, useSession } from "@/shared/queries/auth.query";
 import { AuthError } from "@/shared/services/auth.service";
 
 export function PasswordChangePage() {
@@ -23,6 +23,7 @@ export function PasswordChangePage() {
   const navigate = useNavigate();
   const { data: session, isLoading } = useSession();
   const changePassword = useChangePassword();
+  const logout = useLogout();
 
   const schema = z
     .object({
@@ -131,6 +132,16 @@ export function PasswordChangePage() {
           </Button>
         </form>
       </Form>
+      <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+        <button
+          type="button"
+          className="text-[12.5px] font-semibold text-primary underline"
+          onClick={() => logout.mutate(undefined, { onSettled: () => navigate("/login", { replace: true }) })}
+        >
+          {t("password_change.logout")}
+        </button>
+      </div>
+      <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{t("password_change.note")}</p>
     </AuthCard>
   );
 }

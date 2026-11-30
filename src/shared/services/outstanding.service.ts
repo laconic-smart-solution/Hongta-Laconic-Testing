@@ -49,7 +49,7 @@ function addAmount(bucket: OutstandingBucket, stage: string, amount: number) {
   else bucket.other += amount;
 }
 
-function toRow(key: string, label: string, sub: string | undefined, jobs: Job[]): OutstandingRow {
+export function toRow(key: string, label: string, sub: string | undefined, jobs: Job[]): OutstandingRow {
   const bucket = emptyBucket();
   jobs.forEach((job) => addAmount(bucket, job.currentStage, job.amount));
   return {

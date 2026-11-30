@@ -21,5 +21,7 @@
   "note": "Note",
   "yes": "Yes",
   "no": "No",
-  "home": "Home"
+  "home": "Home",
+  "retry": "Try again",
+  "error_reload": "This page hit an error. You can try again, or open another page from the menu."
 }

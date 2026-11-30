@@ -136,7 +136,13 @@ export function LoginPage() {
         <button
           type="button"
           className="text-[12.5px] font-semibold text-primary underline"
-          onClick={() => toast.message(t("login.note"))}
+          onClick={() => {
+            if (!form.getValues("email").trim()) {
+              toast.error(t("login.forgot_need_email"));
+              return;
+            }
+            toast.error(t("login.forgot_unavailable"));
+          }}
         >
           {t("login.forgot")}
         </button>

@@ -15,7 +15,7 @@ export function JobVariations() {
 
   return (
     <section id="sec-info" className="rounded-[12px] border border-success/40 bg-success/5 p-3">
-      <div className="mb-2 text-[13px] font-extrabold">🧩 {t("job.form.variations_title")}</div>
+      <div className="jd-card-h">🧩 {t("job.form.variations_title")}</div>
       <Button
         type="button"
         variant="outline"

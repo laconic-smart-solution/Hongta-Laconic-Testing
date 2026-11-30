@@ -1,4 +1,5 @@
-import { getAllPagesSafe, httpClient } from "@/app/api/http-client";
+import { httpClient } from "@/app/api/http-client";
+import { storeGet, storeList } from "@/shared/services/store.service";
 
 export type PettyStatus = "pending" | "approved" | "paid" | "cleared";
 
@@ -27,10 +28,14 @@ interface PettyDto {
 }
 
 function statusOf(code?: string): PettyStatus {
-  const value = (code || "").toUpperCase();
-  if (value.includes("CLEAR")) return "cleared";
-  if (value.includes("PAID")) return "paid";
-  if (value.includes("APPROV")) return "approved";
+  const value = (code || "").toLowerCase();
+  if (value === "cleared") return "cleared";
+  if (value === "clear" || value === "change" || value === "diff") return "paid";
+  if (value === "pay") return "approved";
+  const upper = (code || "").toUpperCase();
+  if (upper.includes("CLEAR") && upper.includes("ED")) return "cleared";
+  if (upper.includes("PAID") || upper.includes("CLEAR")) return "paid";
+  if (upper.includes("APPROV") || upper.includes("PAY")) return "approved";
   return "pending";
 }
 
@@ -46,9 +51,29 @@ function toRequest(row: PettyDto): PettyRequest {
   };
 }
 
+function toStoreRequest(row: Record<string, unknown>): PettyRequest {
+  const date = String(row.createdDate ?? row.createdIso ?? row.createdAt ?? "");
+  return {
+    id: String(row.id ?? ""),
+    no: String(row.no ?? row.reqNo ?? ""),
+    title: String(row.what ?? row.purpose ?? row.title ?? ""),
+    requester: String(row.who ?? row.requester ?? row.requesterEmail ?? row.name ?? ""),
+    amount: Number(row.amount) || 0,
+    status: statusOf(String(row.status ?? row.statusCode ?? "")),
+    date: date.slice(0, 10),
+  };
+}
+
 export async function getPetty(): Promise<PettyOverview> {
-  const rows = await getAllPagesSafe<PettyDto>("/api/v1/petty");
-  return { requests: rows.map(toRequest) };
+  const [rows] = await Promise.all([
+    storeList("pettyCash"),
+    storeGet("pettyConfig", "main").catch(() => ({})),
+  ]);
+  const requests = rows
+    .slice()
+    .sort((a, b) => String(b.createdIso ?? b.createdDate ?? "").localeCompare(String(a.createdIso ?? a.createdDate ?? "")))
+    .map(toStoreRequest);
+  return { requests };
 }
 
 export async function createPetty(input: { deptCode: string; amount: number; purpose: string }) {

@@ -13,7 +13,7 @@ export function JobQtApprove() {
 
   return (
     <section id="sec-qt-approve" className="rounded-[12px] border border-success/30 bg-success/5 p-3">
-      <div className="mb-2 text-[13px] font-extrabold">✅ {t("job.form.qt_approve_title")}</div>
+      <div className="jd-card-h">✅ {t("job.form.qt_approve_title")}</div>
       {approved ? (
         <p className="mb-2 text-[12.5px] text-success">
           {t("job.form.qt_approved")} {at}

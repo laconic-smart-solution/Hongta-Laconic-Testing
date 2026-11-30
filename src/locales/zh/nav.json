@@ -16,9 +16,9 @@
       "subtitle": "开票"
     },
     "warehouse": {
-      "title": "Warehouse",
+      "title": "库存部",
       "zh": "库存部",
-      "subtitle": "余额"
+      "subtitle": "入库 / 出库 / 余额"
     },
     "petty": {
       "title": "Petty cash",

@@ -49,8 +49,8 @@ export function JobFileCenter() {
   });
 
   return (
-    <section id="sec-files" className="rounded-[12px] border border-border bg-card p-3">
-      <div className="mb-2 text-[13px] font-extrabold">{t("job.files")}</div>
+    <section id="sec-files" className="jd-card">
+      <div className="jd-card-h">{t("job.files")}</div>
       <div className="grid gap-2 sm:grid-cols-2">
         <JobTextField name="otherDocUrl" label={t("job.file_ph")} />
       </div>

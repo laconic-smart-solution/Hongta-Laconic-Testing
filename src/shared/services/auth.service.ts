@@ -103,6 +103,7 @@ export async function saveProfile(input: {
   firstName: string;
   lastName: string;
   nickname: string;
+  department: string;
 }): Promise<SessionUser> {
   const session = await getSession();
   if (!session) throw new AuthError("unauthenticated");
@@ -110,7 +111,7 @@ export async function saveProfile(input: {
   const { data } = await httpClient.put<MeDto>(`/api/v1/users/${session.id}`, {
     email: session.email,
     displayName,
-    department: session.department,
+    department: input.department || session.department,
     roleCode: session.roleCode,
   });
   return toSession(data);

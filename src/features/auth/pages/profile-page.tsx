@@ -15,25 +15,40 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { useSaveProfile, useSession } from "@/shared/queries/auth.query";
+import { DEPARTMENTS, POSITIONS } from "@/constants/departments";
+import { useLogout, useSaveProfile, useSession } from "@/shared/queries/auth.query";
 
 const profileSchema = z.object({
   firstName: z.string().min(1),
   lastName: z.string().min(1),
   nickname: z.string().min(1),
+  phone: z.string(),
+  department: z.string().min(1),
+  position: z.string().min(1),
 });
 
 type ProfileFormValues = z.infer<typeof profileSchema>;
+
+const fieldClass =
+  "h-auto rounded-[9px] px-3 py-[11px] text-[15px] focus-visible:border-primary focus-visible:ring-primary/20";
 
 export function ProfilePage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
   const { data: session, isLoading } = useSession();
   const saveProfile = useSaveProfile();
+  const logout = useLogout();
 
   const form = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
-    defaultValues: { firstName: "", lastName: "", nickname: "" },
+    defaultValues: {
+      firstName: "",
+      lastName: "",
+      nickname: "",
+      phone: "",
+      department: "",
+      position: "",
+    },
   });
 
   if (isLoading) return null;
@@ -41,12 +56,14 @@ export function ProfilePage() {
   if (session.mustChangePassword) return <Navigate to="/change-password" replace />;
 
   async function onSubmit(values: ProfileFormValues) {
-    await saveProfile.mutateAsync(values);
+    await saveProfile.mutateAsync({
+      firstName: values.firstName,
+      lastName: values.lastName,
+      nickname: values.nickname,
+      department: values.department,
+    });
     navigate("/billing/dashboard", { replace: true });
   }
-
-  const fieldClass =
-    "h-auto rounded-[9px] px-3 py-[11px] text-[15px] focus-visible:border-primary focus-visible:ring-primary/20";
 
   return (
     <AuthCard
@@ -55,53 +72,120 @@ export function ProfilePage() {
       titleZh={t("profile.title_zh")}
       subtitle={t("profile.subtitle")}
     >
+      <div className="mb-2 rounded-md bg-muted px-2 py-2 text-left text-[12px] text-muted-foreground">
+        <b className="text-foreground">{t("profile.email")}:</b> {session.email}
+      </div>
       <Form {...form}>
         <form className="flex flex-col gap-1.5 text-left" onSubmit={form.handleSubmit(onSubmit)}>
-          <FormField
-            control={form.control}
-            name="firstName"
-            render={({ field }) => (
-              <FormItem className="gap-1">
-                <FormLabel className="mt-2 text-[12.5px] font-semibold text-muted-foreground">
-                  {t("profile.first_name")}
-                </FormLabel>
-                <FormControl>
-                  <Input className={fieldClass} {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name="lastName"
-            render={({ field }) => (
-              <FormItem className="gap-1">
-                <FormLabel className="mt-2 text-[12.5px] font-semibold text-muted-foreground">
-                  {t("profile.last_name")}
-                </FormLabel>
-                <FormControl>
-                  <Input className={fieldClass} {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          <div className="grid gap-2 sm:grid-cols-2">
+            <FormField
+              control={form.control}
+              name="firstName"
+              render={({ field }) => (
+                <FormItem className="gap-1">
+                  <FormLabel className="mt-2 text-[12.5px] font-semibold text-muted-foreground">
+                    {t("profile.first_name")} <span className="text-destructive">*</span>
+                  </FormLabel>
+                  <FormControl>
+                    <Input className={fieldClass} placeholder={t("profile.ph_first")} {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="lastName"
+              render={({ field }) => (
+                <FormItem className="gap-1">
+                  <FormLabel className="mt-2 text-[12.5px] font-semibold text-muted-foreground">
+                    {t("profile.last_name")} <span className="text-destructive">*</span>
+                  </FormLabel>
+                  <FormControl>
+                    <Input className={fieldClass} placeholder={t("profile.ph_last")} {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
           <FormField
             control={form.control}
             name="nickname"
             render={({ field }) => (
               <FormItem className="gap-1">
                 <FormLabel className="mt-2 text-[12.5px] font-semibold text-muted-foreground">
-                  {t("profile.nickname")}
+                  {t("profile.nickname")} <span className="text-destructive">*</span>
                 </FormLabel>
                 <FormControl>
-                  <Input className={fieldClass} {...field} />
+                  <Input className={fieldClass} placeholder={t("profile.ph_nick")} {...field} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
             )}
           />
+          <FormField
+            control={form.control}
+            name="phone"
+            render={({ field }) => (
+              <FormItem className="gap-1">
+                <FormLabel className="mt-2 text-[12.5px] font-semibold text-muted-foreground">
+                  📞 {t("profile.phone")}{" "}
+                  <span className="font-normal text-muted-foreground">({t("profile.phone_hint")})</span>
+                </FormLabel>
+                <FormControl>
+                  <Input className={fieldClass} placeholder={t("profile.ph_phone")} {...field} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <div className="grid gap-2 sm:grid-cols-2">
+            <FormField
+              control={form.control}
+              name="department"
+              render={({ field }) => (
+                <FormItem className="gap-1">
+                  <FormLabel className="mt-2 text-[12.5px] font-semibold text-muted-foreground">
+                    {t("profile.department")} <span className="text-destructive">*</span>
+                  </FormLabel>
+                  <FormControl>
+                    <select className={fieldClass + " w-full border border-input bg-card"} {...field}>
+                      <option value="">{t("profile.ph_dept")}</option>
+                      {DEPARTMENTS.map((value) => (
+                        <option key={value} value={value}>
+                          {value}
+                        </option>
+                      ))}
+                    </select>
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="position"
+              render={({ field }) => (
+                <FormItem className="gap-1">
+                  <FormLabel className="mt-2 text-[12.5px] font-semibold text-muted-foreground">
+                    {t("profile.position")} <span className="text-destructive">*</span>
+                  </FormLabel>
+                  <FormControl>
+                    <select className={fieldClass + " w-full border border-input bg-card"} {...field}>
+                      <option value="">{t("profile.ph_pos")}</option>
+                      {POSITIONS.map((value) => (
+                        <option key={value} value={value}>
+                          {t(`profile.pos_${value}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
           <Button
             type="submit"
             disabled={saveProfile.isPending}
@@ -111,6 +195,13 @@ export function ProfilePage() {
           </Button>
         </form>
       </Form>
+      <button
+        type="button"
+        className="mt-2 w-full text-[12.5px] font-semibold text-muted-foreground underline"
+        onClick={() => logout.mutate(undefined, { onSettled: () => navigate("/login", { replace: true }) })}
+      >
+        {t("profile.cancel")}
+      </button>
     </AuthCard>
   );
 }

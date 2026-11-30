@@ -1,7 +1,9 @@
-import { listJobs, type Job } from "@/shared/services/job.service";
+import { httpClient } from "@/app/api/http-client";
+import { computeLegacyHomeTodos, type LegacyTile } from "@/features/billing/legacy/home-todos.legacy";
 
 export type DeptTone = "mine" | "sales" | "purchasing" | "production" | "accounting" | "management";
 export type TileTone = "info" | "success" | "warning" | "destructive" | "primary" | "accent";
+export type TileKind = NonNullable<LegacyTile["kind"]>;
 
 export interface DashboardTile {
   key: string;
@@ -14,6 +16,17 @@ export interface DashboardTile {
   tone: TileTone;
   isTotal?: boolean;
   jobIds: string[];
+  /** Testing card colour (hex) — drives the tile tint exactly like Testing. */
+  color?: string;
+  /** Testing's dim rule (count 0 and not a total/meeting/approval/mail/rush card). */
+  dim?: boolean;
+  kind?: TileKind;
+  /** meeting: handed off today · rush: total jobs. */
+  sub?: number | null;
+  late?: number;
+  reqN?: number;
+  rowBreak?: boolean;
+  docFlowLink?: boolean;
 }
 
 export interface DashboardRow {
@@ -25,134 +38,182 @@ export interface DashboardRow {
   tiles: DashboardTile[];
 }
 
+/** Light copy of a Testing project document, for the tile drill-down list. */
+export interface DashboardDoc {
+  id: string;
+  qtNo: string;
+  soNo: string;
+  customer: string;
+  owner: string;
+  value: number;
+}
+
 export interface DashboardOverview {
   openCount: number;
   openAmount: number;
   closedCount: number;
+  canSeeAmount: boolean;
   rows: DashboardRow[];
+  docs: Record<string, DashboardDoc>;
 }
 
-function pick(jobs: Job[], match: (job: Job) => boolean): Job[] {
-  return jobs.filter(match);
+export interface DashboardFilter {
+  year?: string;
+  month?: string;
+  owner?: string;
 }
 
-function tile(
-  key: string,
-  emoji: string,
-  jobs: Job[],
-  tone: TileTone,
-  extra?: Partial<DashboardTile>,
-): DashboardTile {
+type StoreDoc = Record<string, unknown> & { id: string };
+
+interface StorePage {
+  items?: Record<string, unknown>[];
+}
+
+interface MeRaw {
+  userId: number;
+  email: string;
+  displayName?: string;
+  department?: string;
+  roleCode?: string;
+  paul?: boolean;
+  pages?: string[];
+  caps?: string[];
+}
+
+/** Same read as Testing's firestore-compat `load(name)`: one page of up to 5000 rows, id stringified. */
+export async function loadCollection(name: string): Promise<StoreDoc[]> {
+  const { data } = await httpClient.get<StorePage>(`/api/v1/store/${encodeURIComponent(name)}`, {
+    params: { page: 1, size: 5000 },
+  });
+  return (data?.items ?? []).map((row) => ({ ...row, id: String(row.id) }));
+}
+
+export async function loadCollectionSafe(name: string): Promise<StoreDoc[]> {
+  try {
+    return await loadCollection(name);
+  } catch {
+    return [];
+  }
+}
+
+function flagMap(keys: string[] | undefined) {
+  return Object.fromEntries((keys ?? []).map((key) => [key, true]));
+}
+
+/** Mirrors Testing's `currentUser` = { uid, email, name, profile: viewUser(account, userProfiles doc) }. */
+export async function loadCurrentUser() {
+  const { data: me } = await httpClient.get<MeRaw>("/api/v1/auth/me");
+  const uid = String(me.userId);
+  let stored: Record<string, unknown> | undefined;
+  try {
+    const { data } = await httpClient.get<Record<string, unknown>>(`/api/v1/store/userProfiles/${encodeURIComponent(uid)}`);
+    if (data && data.id != null && data.id !== "") stored = data;
+  } catch {
+    stored = undefined;
+  }
+  const profile: Record<string, unknown> = {
+    id: uid,
+    uid,
+    email: me.email,
+    role: me.roleCode,
+    department: me.department || "",
+    displayName: me.displayName,
+    name: me.displayName,
+    paul: Boolean(me.paul),
+    perms: { pages: flagMap(me.pages), caps: flagMap(me.caps) },
+  };
+  if (stored) {
+    const extra = { ...stored };
+    delete extra.id;
+    Object.assign(profile, extra, { id: uid, uid, email: me.email, _profile: true });
+  }
+  return { uid, email: me.email, name: me.displayName || me.email, profile };
+}
+
+const ROW_META: Record<string, { id: string; tone: DeptTone; icon: string }> = {
+  sales: { id: "sales", tone: "sales", icon: "①" },
+  purchasing: { id: "purchasing", tone: "purchasing", icon: "②" },
+  production: { id: "production", tone: "production", icon: "③" },
+  accounting: { id: "accounting", tone: "accounting", icon: "④" },
+  management: { id: "management", tone: "management", icon: "👑" },
+};
+
+function toTile(tile: LegacyTile): DashboardTile {
   return {
-    key,
-    emoji,
-    title: key,
-    count: jobs.length,
-    amount: jobs.reduce((sum, job) => sum + job.amount, 0),
-    tone,
-    jobIds: jobs.map((job) => job.id),
-    ...extra,
+    key: tile.key,
+    emoji: tile.emoji ?? "",
+    title: tile.key,
+    count: tile.count ?? 0,
+    amount: tile.amount ?? 0,
+    tone: "info",
+    isTotal: tile.all,
+    jobIds: tile.jobIds ?? [],
+    color: tile.color,
+    dim: tile.dim,
+    kind: tile.kind,
+    sub: tile.sub,
+    late: tile.late,
+    reqN: tile.reqN,
+    rowBreak: tile.rowBreak,
+    docFlowLink: tile.docFlowLink,
   };
 }
 
-export async function getDashboard(): Promise<DashboardOverview> {
-  const jobs = await listJobs();
-  const open = jobs.filter((job) => !job.closeStatus);
-  const closed = jobs.filter((job) => Boolean(job.closeStatus));
-  const stage = (key: Job["currentStage"]) => pick(open, (job) => job.currentStage === key);
+function str(value: unknown) {
+  return value == null ? "" : String(value);
+}
+
+function toDoc(project: StoreDoc): DashboardDoc {
+  const stages = (project.stages ?? {}) as Record<string, { docNumber?: unknown } | undefined>;
+  return {
+    id: project.id,
+    qtNo: str(stages.QT?.docNumber) || str(project.qtNumber) || project.id,
+    soNo: str(stages.SO?.docNumber),
+    customer: str(project.customer) || str(project.customerName),
+    owner: str(project.primaryOwner),
+    value: Number(project.value) || 0,
+  };
+}
+
+/**
+ * Home dashboard = Testing's `renderHomeTodos`, computed from the same documents Testing reads
+ * (store collections `projects`, `customers`, `groups`, `users`, `creditNoteWait`) with the
+ * verbatim legacy card engine. Read-only GETs; no backend change.
+ */
+export async function getDashboard(filter: DashboardFilter = {}, viewDept = ""): Promise<DashboardOverview> {
+  const [projects, customers, groups, creditNoteWait, currentUser] = await Promise.all([
+    loadCollection("projects"),
+    loadCollectionSafe("customers"),
+    loadCollectionSafe("groups"),
+    loadCollectionSafe("creditNoteWait"),
+    loadCurrentUser(),
+  ]);
+  const result = computeLegacyHomeTodos({ projects, customers, groups, creditNoteWait, currentUser, filters: filter, viewDept });
+
+  const mine: DashboardTile[] = [];
+  const rows: DashboardRow[] = [];
+  result.rows.forEach((row) => {
+    if (row.hidden) return;
+    if (row.dep === "meeting" || row.dep === "approval") {
+      mine.push(...row.tiles.map(toTile));
+      return;
+    }
+    const meta = ROW_META[row.dep];
+    if (!meta) return;
+    rows.push({ ...meta, title: meta.id, subtitle: "", tiles: row.tiles.map(toTile) });
+  });
+
+  const docs: Record<string, DashboardDoc> = {};
+  projects.forEach((project) => {
+    docs[project.id] = toDoc(project);
+  });
 
   return {
-    openCount: open.length,
-    openAmount: open.reduce((sum, job) => sum + job.amount, 0),
-    closedCount: closed.length,
-    rows: [
-      {
-        id: "mine",
-        tone: "mine",
-        icon: "🗓️",
-        title: "mine",
-        subtitle: "mine_sub",
-        tiles: [
-          tile("meeting-today", "🏃", open.slice(0, 20), "accent", { unit: "pending_handoff" }),
-          tile("approval-hub", "🖊️", pick(open, (job) => Boolean(job.issue) || job.currentStage === "QT"), "success"),
-        ],
-      },
-      {
-        id: "sales",
-        tone: "sales",
-        icon: "①",
-        title: "sales",
-        subtitle: "sales_sub",
-        tiles: [
-          tile("s-all", "📋", open, "info", { isTotal: true }),
-          tile("s-inhand", "🗂️", stage("SO"), "info"),
-          tile("s-atprod", "🏭", stage("STEP"), "info"),
-          tile("s-install", "🔧", stage("CM"), "info"),
-          tile("s-install-overdue", "⏰", pick(open, (job) => job.currentStage === "CM" && Boolean(job.installDate)), "destructive"),
-          tile("s-wiring-todo", "🔌", pick(open, (job) => Boolean(job.wiring)), "success"),
-          tile("s-billwait", "📤", stage("BI"), "success"),
-          tile("s-rushjob", "⚡", pick(open, (job) => Boolean(job.rush)), "destructive"),
-          tile("s-prodhandoff", "🏁", pick(open, (job) => job.currentStage === "STEP" || job.currentStage === "CM"), "success"),
-          tile("s-soedit", "✏", pick(open, (job) => Boolean(job.optEditso)), "destructive"),
-          tile("s-qt", "📝", stage("QT"), "accent"),
-          tile("s-stock", "📦", pick(open, (job) => job.orderType === "Stock"), "warning"),
-        ],
-      },
-      {
-        id: "purchasing",
-        tone: "purchasing",
-        icon: "②",
-        title: "purchasing",
-        subtitle: "purchasing_sub",
-        tiles: [
-          tile("pu-toassign", "🔧", pick(open, (job) => job.installMode === "install" && !job.installerName), "warning"),
-          tile("pu-datealert", "🔁", pick(open, (job) => Boolean(job.installDate)), "destructive"),
-          tile("pu-fill", "🧾", stage("CM"), "accent"),
-          tile("pu-assigned", "👷", pick(open, (job) => Boolean(job.installerName)), "success"),
-          tile("pu-settle", "💰", pick(closed, (job) => job.installMode === "install"), "warning"),
-          tile("pu-po", "🛒", stage("PO"), "accent"),
-        ],
-      },
-      {
-        id: "production",
-        tone: "production",
-        icon: "③",
-        title: "production",
-        subtitle: "production_sub",
-        tiles: [
-          tile("p-queue", "📥", stage("SO"), "success"),
-          tile("p-making", "🏭", stage("STEP"), "success"),
-          tile("p-qc", "🔍", pick(open, (job) => job.currentStage === "STEP" && !job.qcPassed), "warning"),
-          tile("p-done", "🏁", stage("CM"), "info"),
-          tile("p-wiring", "🔌", pick(open, (job) => Boolean(job.wiring)), "accent"),
-        ],
-      },
-      {
-        id: "accounting",
-        tone: "accounting",
-        icon: "④",
-        title: "accounting",
-        subtitle: "accounting_sub",
-        tiles: [
-          tile("a-ivwait", "⏳", pick(open, (job) => !job.ivNo && (job.currentStage === "IV" || job.currentStage === "CAPEX" || job.currentStage === "AI")), "accent"),
-          tile("a-ivdone", "🧾", pick(open, (job) => Boolean(job.ivNo)), "info"),
-          tile("a-bi", "📬", stage("BI"), "warning"),
-          tile("a-paid", "💵", [...stage("PAID"), ...closed], "success"),
-          tile("a-wht", "📑", pick(open, (job) => Boolean(job.ivNo) && !job.reNo), "destructive"),
-          tile("a-park", "⏳", pick(open, (job) => job.currentStage === "BI"), "warning"),
-        ],
-      },
-      {
-        id: "management",
-        tone: "management",
-        icon: "👑",
-        title: "management",
-        subtitle: "management_sub",
-        tiles: [
-          tile("a-legal", "⚖️", pick(open, (job) => Boolean(job.issue)), "warning"),
-          tile("a-fixlog", "🧠", [], "accent"),
-        ],
-      },
-    ],
+    openCount: result.sysTotal.count,
+    openAmount: result.sysTotal.amount,
+    closedCount: result.sysTotal.closed,
+    canSeeAmount: result.canSeeAmount,
+    rows: [{ id: "mine", tone: "mine", icon: "🗓️", title: "mine", subtitle: "", tiles: mine }, ...rows],
+    docs,
   };
 }

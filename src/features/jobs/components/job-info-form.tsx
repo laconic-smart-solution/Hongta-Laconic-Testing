@@ -57,14 +57,18 @@ export function JobInfoForm({ expanded }: JobInfoFormProps) {
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <section id="sec-qt" className="rounded-[12px] border border-border bg-card p-3">
-        <div className="mb-2 text-[13px] font-extrabold">📋 {t("job.form.main")}</div>
-        <div className="mb-2 rounded-lg border border-border bg-muted p-2.5">
-          <div className="mb-2 text-[12px] font-bold">📝 {t("job.form.open_qt")}</div>
-          <div className="grid gap-2 sm:grid-cols-2">
+    <div className="flex flex-col">
+      <section id="sec-qt" className="jd-card">
+        <div className="jd-card-h">
+          <span className="jd-ic">📋</span> {t("job.form.main")}
+        </div>
+        <div className="jd-subpanel">
+          <div className="jd-subpanel-h">📝 {t("job.form.open_qt")}</div>
+          <div className="mb-2 grid gap-3 sm:grid-cols-2">
             <JobTextField name="qtNo" label={t("job.form.qt_no")} placeholder={t("job.form.qt_no_ph")} />
             <JobTextField name="qtDate" label={`📅 ${t("job.form.qt_date")}`} type="date" />
+          </div>
+          <div className="mb-2">
             <JobSelectField
               name="owner"
               label={t("job.form.owner")}
@@ -73,29 +77,27 @@ export function JobInfoForm({ expanded }: JobInfoFormProps) {
             />
           </div>
 
-          <JobCheckField name="siteVisit" className="mt-2 border-info/40 bg-info/10 text-info">
+          <JobCheckField name="siteVisit" className="jd-chk border-[#c7d2fe] bg-[#eef2ff] text-[#3730a3]">
             🔍 {t("job.form.site_visit")}
-            <span className="ml-1 font-normal text-[11.5px]">{t("job.form.site_visit_hint")}</span>
+            <span className="ml-1 text-[11.5px] font-normal text-[#6366f1]">{t("job.form.site_visit_hint")}</span>
           </JobCheckField>
           {siteVisit ? (
-            <div className="mb-2 rounded-lg border border-info/40 bg-info/10 p-2.5">
+            <div className="mb-2.5 rounded-lg border border-[#c7d2fe] bg-[#eef2ff] px-3 py-[9px]">
               <JobTextField name="siteVisitDate" label={`📅 ${t("job.form.site_visit_date")}`} type="date" />
             </div>
           ) : null}
 
-          <JobCheckField name="wiring" className="border-success/40 bg-success/5 text-success">
+          <JobCheckField name="wiring" className="jd-chk border-[#99f6e4] bg-[#f0fdfa] text-[#0f766e]">
             🔌 {t("job.form.wiring")}
           </JobCheckField>
 
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="mb-2 grid gap-3 sm:grid-cols-2">
             <div className="grid gap-1">
-              <label htmlFor="customerName" className="text-[12px] font-medium">
-                {t("job.form.customer")}
-              </label>
+              <label htmlFor="customerName">{t("job.form.customer")}</label>
               <input
                 id="customerName"
                 list="job-customers"
-                className="h-8 rounded-md border border-input bg-card px-2 text-[12.5px]"
+                autoComplete="off"
                 {...register("customerName", {
                   onChange: (event) => applyCustomer(event.target.value),
                 })}
@@ -107,13 +109,15 @@ export function JobInfoForm({ expanded }: JobInfoFormProps) {
               </datalist>
             </div>
             <JobTextField name="customerCode" label={t("job.form.customer_code")} readOnly />
+          </div>
+          <div className="mb-2 grid gap-3 sm:grid-cols-2">
             <JobTextField name="group" label={t("job.form.group")} readOnly />
             <JobTextField name="brand" label={`🏷 ${t("job.form.brand")}`} />
           </div>
 
-          <div className="mt-2 rounded-lg border border-success/40 bg-success/5 p-2.5">
-            <div className="mb-2 text-[12px] font-bold">💰 {t("job.form.quote_amount")}</div>
-            <JobCheckField name="noVat" className="border-warning/50 bg-warning/10 text-warning">
+          <div className="mb-2 rounded-lg border border-[#bbf7d0] bg-[#f7fef9] px-3 py-2.5">
+            <div className="mb-1.5 text-[12px] font-semibold">💰 {t("job.form.quote_amount")}</div>
+            <JobCheckField name="noVat" className="jd-chk-sm border-[#fdba74] bg-[#fff7ed] text-[#9a3412]">
               🧾 {t("job.form.no_vat")}
             </JobCheckField>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -139,7 +143,7 @@ export function JobInfoForm({ expanded }: JobInfoFormProps) {
       </section>
 
       <section id="sec-install" className="rounded-[12px] border border-info/30 bg-info/5 p-3">
-        <div className="mb-2 text-[13px] font-extrabold">🔧 {t("job.form.install_sec")}</div>
+        <div className="jd-card-h">🔧 {t("job.form.install_sec")}</div>
         <div className="flex flex-wrap gap-4 text-[12.5px]">
           {[
             { value: "install", label: `🔧 ${t("job.form.install_mode_install")}` },
@@ -171,8 +175,8 @@ export function JobInfoForm({ expanded }: JobInfoFormProps) {
         ) : null}
       </section>
 
-      <section id="sec-so" className="rounded-[12px] border border-border bg-card p-3">
-        <div className="mb-2 text-[13px] font-extrabold">🧾 {t("job.form.so_sec")}</div>
+      <section id="sec-so" className="jd-card">
+        <div className="jd-card-h">🧾 {t("job.form.so_sec")}</div>
         <div className="grid gap-2 sm:grid-cols-2">
           <JobSelectField
             name="orderType"

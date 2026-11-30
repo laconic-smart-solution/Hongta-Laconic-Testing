@@ -1,42 +1,49 @@
-import { Link } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { PageHead } from "@/components/common/page-head";
+import { TutorialsDialog } from "@/features/ops/components/tutorials-dialog";
+import { useHeaderModals } from "@/features/ops/lib/header-modals";
 import { useOps } from "@/shared/queries/ops.query";
+import { useStoreDocs } from "@/shared/queries/store.query";
 
 export function AssistantPage() {
   const { t } = useTranslation("ops");
-  const { t: tCommon } = useTranslation("common");
-  const { data, isLoading, isError } = useOps();
+  const navigate = useNavigate();
+  const openOps = useHeaderModals((s) => s.openOps);
+  const [tutorOpen, setTutorOpen] = useState(false);
+  const kb = useStoreDocs("productKB");
+  const prices = useStoreDocs("priceItems");
+  const rest = useOps();
+  const kbCount = kb.data?.length || rest.data?.knowledge?.length || 0;
+  const priceCount = prices.data?.length || rest.data?.prices?.length || 0;
 
-  if (isLoading) return <p className="text-sm text-muted-foreground">{tCommon("loading")}</p>;
-  if (isError || !data) return <p className="text-sm text-destructive">{tCommon("error")}</p>;
+  const cards = useMemo(
+    () => [
+      { key: "tutor", color: "#9333ea", emoji: "📖", title: t("as_cards.tutor_title"), desc: t("as_cards.tutor_desc"), meta: t("as_cards.tutor_meta"), onClick: () => setTutorOpen(true) },
+      { key: "kb", color: "#2563eb", emoji: "📚", title: t("as_cards.kb_title"), desc: t("as_cards.kb_desc"), meta: t("as_cards.unit", { count: kbCount }), onClick: () => navigate("/assistant/knowledge") },
+      { key: "price", color: "#16a34a", emoji: "💰", title: t("as_cards.price_title"), desc: t("as_cards.price_desc"), meta: t("as_cards.unit", { count: priceCount }), onClick: () => navigate("/assistant/prices") },
+      { key: "ops", color: "#1d4ed8", emoji: "🗣", title: t("as_cards.ops_title"), desc: t("as_cards.ops_desc"), meta: t("as_cards.ops_meta"), onClick: () => openOps() },
+      { key: "contacts", color: "#6366f1", emoji: "📇", title: t("as_cards.contacts_title"), desc: t("as_cards.contacts_desc"), meta: t("as_cards.contacts_meta"), onClick: () => navigate("/customers") },
+    ],
+    [kbCount, navigate, openOps, priceCount, t],
+  );
 
   return (
     <div>
       <PageHead crumb={t("as.crumb")} title={t("as.title")} subtitle={t("as.sub")} />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {data.assistant.map((card) => {
-          const meta =
-            card.id === "kb"
-              ? t("as_cards.meta_kb", { count: card.meta || "0" })
-              : card.id === "price"
-                ? t("as_cards.meta_price", { count: card.meta || "0" })
-                : t(`as_cards.${card.id}_meta`);
-          return (
-            <Link
-              key={card.id}
-              to={card.href}
-              className="flex flex-col gap-1 rounded-[14px] border-[1.5px] border-info/40 bg-card p-[18px] shadow-sm"
-            >
-              <div className="text-[30px] leading-none">{card.emoji}</div>
-              <div className="text-[16px] font-extrabold text-info">{t(`as_cards.${card.id}_title`)}</div>
-              <div className="text-[12px] text-muted-foreground">{t(`as_cards.${card.id}_desc`)}</div>
-              <div className="mt-1 text-[12px] text-muted-foreground">{meta} →</div>
-            </Link>
-          );
-        })}
+      <div className="assistant-cards">
+        {cards.map((card) => (
+          <button key={card.key} type="button" className="as-card" style={{ borderColor: `${card.color}55` }} onClick={card.onClick}>
+            <div className="text-[30px] leading-none">{card.emoji}</div>
+            <div className="text-[16px] font-extrabold" style={{ color: card.color }}>{card.title}</div>
+            <div className="text-[12px] text-slate-500">{card.desc}</div>
+            <div className="mt-0.5 text-[12px] text-slate-400">{card.meta} →</div>
+          </button>
+        ))}
       </div>
+      <TutorialsDialog open={tutorOpen} onOpenChange={setTutorOpen} />
     </div>
   );
 }

@@ -19,7 +19,7 @@ export function JobPriceBreakdown() {
 
   return (
     <section id="price-breakdown-wrap" className="rounded-[12px] border border-border bg-muted p-3">
-      <div className="mb-2 text-[13px] font-extrabold">🧾 {t("job.form.price_title")}</div>
+      <div className="jd-card-h">🧾 {t("job.form.price_title")}</div>
       <div className="grid gap-2 sm:grid-cols-2">
         <JobTextField name="priceGross" label={t("job.form.price_gross")} type="number" />
         <JobTextField name="priceDiscount" label={t("job.form.price_discount")} type="number" />

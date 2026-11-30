@@ -1,4 +1,6 @@
-import { getAllPagesSafe, httpClient } from "@/app/api/http-client";
+import { httpClient } from "@/app/api/http-client";
+import { collectProdBoardUnits } from "@/features/rr/legacy/prodboard.legacy";
+import { storeList } from "@/shared/services/store.service";
 
 export type ProdStatus = "todo" | "doing" | "done";
 
@@ -52,97 +54,73 @@ export interface RrCatalog {
   products: CatalogProduct[];
 }
 
-interface ProdTaskDto {
-  taskId: number;
-  projectId?: number;
-  stepLabel?: string;
-  deptName?: string;
-  statusCode?: string;
-  assigneeName?: string;
-}
 
-interface InstallerDto {
-  installerId: number;
-  installerName?: string;
-  phone?: string;
-  lineId?: string;
-  zoneName?: string;
-  notes?: string;
-}
 
-interface SubDto {
-  subId: number;
-  subName?: string;
-  phone?: string;
-  zoneName?: string;
-  notes?: string;
-  sourceText?: string;
-}
 
-interface ProductDto {
-  productId: number;
-  productCode?: string;
-  productName?: string;
-  categoryName?: string;
-  unitName?: string;
-  price?: number;
-  notes?: string;
-  steps?: Array<{ stepLabel?: string }>;
-}
 
-function prodStatus(code?: string): ProdStatus {
-  const value = (code || "").toUpperCase();
-  if (value.includes("DONE") || value.includes("FIN")) return "done";
-  if (value.includes("DO") || value.includes("START") || value.includes("WIP")) return "doing";
-  return "todo";
+
+function flowLabel(row: Record<string, unknown>) {
+  const flow = row.flow;
+  if (Array.isArray(flow)) {
+    return flow
+      .map((step) => {
+        if (typeof step === "string") return step;
+        const rec = step as { label?: string; key?: string };
+        return rec.label || rec.key || "";
+      })
+      .filter(Boolean)
+      .join(" → ");
+  }
+  return String(flow ?? "");
 }
 
 export async function getRrCatalog(): Promise<RrCatalog> {
-  const [units, installers, subcontractors, products] = await Promise.all([
-    httpClient.get<ProdTaskDto[]>("/api/v1/prodboard").then((res) => res.data ?? []).catch(() => [] as ProdTaskDto[]),
-    getAllPagesSafe<InstallerDto>("/api/v1/installers"),
-    getAllPagesSafe<SubDto>("/api/v1/subcontractors"),
-    getAllPagesSafe<ProductDto>("/api/v1/products"),
+  const [installers, subcontractors, products, projects] = await Promise.all([
+    storeList("installers"),
+    storeList("subcontractors"),
+    storeList("products"),
+    storeList("projects"),
   ]);
+  const units = collectProdBoardUnits(projects, products) as Array<Record<string, unknown>>;
   return {
     units: units.map((unit) => ({
-      id: String(unit.taskId),
-      jobId: unit.projectId ? String(unit.projectId) : "",
-      doc: unit.projectId ? String(unit.projectId) : "",
-      customer: "",
-      desc: unit.stepLabel || "",
-      step: unit.stepLabel || "",
-      dept: unit.deptName || "",
-      status: prodStatus(unit.statusCode),
-      who: unit.assigneeName || "",
+      id: `${unit.pid}-${unit.idx}-${unit.sid}`,
+      jobId: String(unit.pid ?? ""),
+      doc: String(unit.doc ?? ""),
+      customer: String(unit.customer ?? ""),
+      desc: String(unit.desc ?? ""),
+      step: String(unit.stepZh ?? ""),
+      dept: String(unit.deptFull ?? unit.dept ?? ""),
+      status: unit.status === "done" || unit.status === "doing" ? (unit.status as ProdStatus) : "todo",
+      who: String(unit.claimedBy || unit.doneBy || ""),
     })),
     installers: installers.map((row) => ({
-      id: String(row.installerId),
-      name: row.installerName || "",
-      phone: row.phone || "",
-      idCard: "",
-      team: "",
-      zone: row.zoneName || "",
-      time: "",
-      line: row.lineId || "",
-      note: row.notes || "",
+      id: String(row.id ?? ""),
+      name: String(row.name ?? row.installerName ?? ""),
+      phone: String(row.phone ?? ""),
+      idCard: String(row.idCard ?? ""),
+      team: String(row.team ?? ""),
+      zone: String(row.zone ?? row.zoneName ?? ""),
+      time: String(row.time ?? ""),
+      line: String(row.line ?? row.lineId ?? ""),
+      note: String(row.note ?? row.notes ?? ""),
     })),
     subcontractors: subcontractors.map((row) => ({
-      id: String(row.subId),
-      name: row.subName || "",
-      phone: row.phone || "",
-      type: row.sourceText || row.zoneName || "",
-      note: row.notes || "",
+      id: String(row.id ?? ""),
+      name: String(row.name ?? row.subName ?? ""),
+      phone: String(row.phone ?? ""),
+      type: String(row.type ?? row.sourceText ?? row.zoneName ?? ""),
+      note: String(row.note ?? row.notes ?? ""),
     })),
     products: products.map((row) => ({
-      id: String(row.productId),
-      sku: row.productCode || "",
-      name: row.productName || "",
-      category: row.categoryName || "",
-      flow: (row.steps ?? []).map((step) => step.stepLabel).filter(Boolean).join(" → "),
+      id: String(row.id ?? ""),
+      sku: String(row.sku ?? row.code ?? row.productCode ?? ""),
+      name: String(row.name ?? row.productName ?? ""),
+      category: String(row.category ?? row.categoryName ?? ""),
+      flow: flowLabel(row),
       price: Number(row.price) || 0,
-      unit: row.unitName || "",
-      note: row.notes || "",
+      unit: String(row.unit ?? row.unitName ?? ""),
+      note: String(row.note ?? row.notes ?? ""),
     })),
   };
 }

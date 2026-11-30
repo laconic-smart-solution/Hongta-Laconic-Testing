@@ -26,6 +26,8 @@ interface UiState {
   billingFilter: JobListFilter;
   setBillingFilter: (patch: Partial<JobListFilter>) => void;
   resetBillingFilter: () => void;
+  viewDept: string;
+  setViewDept: (dept: string) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -44,4 +46,6 @@ export const useUiStore = create<UiState>((set) => ({
   billingFilter: EMPTY_JOB_FILTER,
   setBillingFilter: (patch) => set((state) => ({ billingFilter: { ...state.billingFilter, ...patch } })),
   resetBillingFilter: () => set({ billingFilter: EMPTY_JOB_FILTER }),
+  viewDept: "",
+  setViewDept: (viewDept) => set({ viewDept }),
 }));

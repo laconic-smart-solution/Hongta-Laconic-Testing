@@ -71,58 +71,54 @@ export function JobModal() {
   return (
     <Dialog open={Boolean(openJobId)} onOpenChange={(open) => !open && closeJob()}>
       <DialogContent
-        showCloseButton
+        showCloseButton={false}
         className={cn(
-          "flex flex-col gap-0 overflow-hidden p-0 sm:max-w-none",
+          "flex flex-col gap-0 overflow-hidden border-0 p-0 sm:max-w-none",
           expandedJob
             ? "h-[100dvh] w-[100vw] max-h-[100dvh] max-w-none rounded-none"
-            : "max-h-[92vh] w-[min(1080px,calc(100%-1.5rem))] max-w-none",
+            : "top-[30px] max-h-[calc(100dvh-60px)] w-[min(720px,calc(100%-2rem))] max-w-none translate-y-0 rounded-[10px]",
         )}
       >
-        <DialogHeader className="border-b border-border px-4 py-3 text-left">
-          <div className="flex items-center justify-between gap-2 pr-8">
-            <div>
-              <DialogTitle className="text-[16px] font-extrabold">
-                {isNew ? t("job.new_title") : t("job.title")}
-              </DialogTitle>
-              <DialogDescription className="text-[12px]">
-                {isNew
-                  ? t("job.new_sub")
-                  : source
-                    ? `${source.qtNo || source.soNo || source.code} · ${source.customerName || "—"}`
-                    : t("job.subtitle")}
-              </DialogDescription>
-            </div>
-            <div className="flex items-center gap-1">
-              {!isNew && source?.id ? (
-                <button
-                  type="button"
-                  className="rounded-md border border-border px-2 py-1 text-[12px]"
-                  disabled={pin.isPending}
-                  onClick={() =>
-                    pin
-                      .mutateAsync({ id: source.id, pinFlag: "Y", pinNote: "pinned" })
-                      .then(() => toast.success(t("job.pinned")))
-                      .catch(() => toast.error(tCommon("error")))
-                  }
-                >
-                  {t("job.pin")}
-                </button>
-              ) : null}
+        <DialogHeader className="flex-row items-center justify-between gap-2 border-b border-border px-5 py-4 text-left">
+          <DialogTitle className="text-[18px] font-bold">{isNew ? t("job.new_title") : t("job.title")}</DialogTitle>
+          <DialogDescription className="sr-only">
+            {isNew
+              ? t("job.new_sub")
+              : source
+                ? `${source.qtNo || source.soNo || source.code} · ${source.customerName || "—"}`
+                : t("job.subtitle")}
+          </DialogDescription>
+          <div className="flex items-center gap-1.5">
+            {!isNew && source?.id ? (
               <button
                 type="button"
-                className="rounded-md border border-border px-2 py-1 text-[12px]"
-                onClick={toggleExpandedJob}
+                className="modal-expand"
+                disabled={pin.isPending}
+                onClick={() =>
+                  pin
+                    .mutateAsync({ id: source.id, pinFlag: "Y", pinNote: "pinned" })
+                    .then(() => toast.success(t("job.pinned")))
+                    .catch(() => toast.error(tCommon("error")))
+                }
               >
-                {expandedJob ? t("job.collapse") : t("job.expand")}
+                {t("job.pin")}
               </button>
-            </div>
+            ) : null}
+            <button type="button" className="modal-expand" onClick={toggleExpandedJob}>
+              ⛶ {expandedJob ? t("job.collapse") : t("job.expand")}
+            </button>
+            <button type="button" className="modal-close-x" aria-label={t("job.close")} onClick={closeJob}>
+              &times;
+            </button>
           </div>
         </DialogHeader>
 
-        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
-          <JobJumpBar />
+        <div className="jd-bar">
+          <div className="jd-jumpbar">
+            <JobJumpBar />
+          </div>
           <JobModalFooter
+            isNew={isNew}
             saving={saveJob.isPending}
             deleting={deleteJob.isPending}
             onCancel={closeJob}
@@ -157,7 +153,7 @@ export function JobModal() {
           />
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className="jd-body min-h-0 flex-1 overflow-y-auto px-5 py-[18px]">
           {isLoading && !isNew ? (
             <p className="py-8 text-center text-sm text-muted-foreground">{tCommon("loading")}</p>
           ) : !source && !isNew ? (
@@ -169,12 +165,18 @@ export function JobModal() {
                   job={{
                     ...(source ?? emptyJob()),
                     customerName: watched.customerName,
+                    customerCode: watched.customerCode,
                     branch: watched.branch,
                     group: watched.group,
                     qtNo: watched.qtNo,
                     soNo: watched.soNo,
                     owner: watched.owner,
                     amount: Number(watched.amount) || 0,
+                    closeStatus: watched.closeStatus,
+                    optCapex: watched.optCapex,
+                    aiAmount: Number(watched.aiAmount) || 0,
+                    aiPaid: Number(watched.aiPaid) || 0,
+                    rePaid: Number(watched.rePaid) || 0,
                   }}
                 />
                 <JobFoldBar open={sectionsOpen} onToggle={() => setSectionsOpen((value) => !value)} />
@@ -188,6 +190,7 @@ export function JobModal() {
             </FormProvider>
           )}
         </div>
+
       </DialogContent>
     </Dialog>
   );

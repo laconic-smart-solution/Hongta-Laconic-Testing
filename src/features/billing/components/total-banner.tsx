@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next";
 
-import { formatBaht } from "@/util/money";
 
 interface TotalBannerProps {
   openCount: number;
@@ -12,10 +11,10 @@ export function TotalBanner({ openCount, openAmount, closedCount }: TotalBannerP
   const { t } = useTranslation("billing");
 
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-4 rounded-[14px] border-2 border-info bg-linear-to-br from-info/10 to-accent/10 px-5 py-3.5">
+    <div className="sys-total-banner mb-4 flex flex-wrap items-center gap-4 rounded-[14px] px-5 py-[13px]">
       <span className="text-[30px] leading-none">🏢</span>
       <div className="min-w-[180px] flex-1">
-        <div className="text-[13.5px] font-extrabold text-info">{t("dashboard.sys_title")}</div>
+        <div className="sys-title text-[13.5px] font-extrabold">{t("dashboard.sys_title")}</div>
         <div className="text-[11px] text-muted-foreground">{t("dashboard.sys_sub")}</div>
       </div>
       <div className="text-right">
@@ -23,11 +22,11 @@ export function TotalBanner({ openCount, openAmount, closedCount }: TotalBannerP
           {openCount.toLocaleString()}
           <span className="text-sm font-semibold text-muted-foreground"> {t("dashboard.sys_unit")}</span>
         </div>
-        <div className="text-[13px] font-semibold text-muted-foreground">{formatBaht(openAmount)}</div>
+        <div className="sys-amt text-[13px] font-semibold">฿{openAmount.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>
       </div>
-      <div className="border-l border-border pl-4 text-right">
-        <div className="text-[11px] text-muted-foreground">{t("dashboard.sys_closed")}</div>
-        <div className="text-lg font-bold text-muted-foreground">{closedCount.toLocaleString()}</div>
+      <div className="sys-rule pl-4 text-right">
+        <div className="sys-closed text-[11px]">{t("dashboard.sys_closed")}</div>
+        <div className="sys-closed-val text-lg font-bold">{closedCount.toLocaleString()}</div>
       </div>
     </div>
   );

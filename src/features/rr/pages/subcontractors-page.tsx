@@ -61,24 +61,31 @@ export function SubcontractorsPage() {
         </form>
       ) : null}
       <div className="overflow-x-auto rounded-[10px] border border-border bg-card">
-        <table className="w-full text-[12.5px]">
+        <table className="app-table">
           <thead>
             <tr className="text-left text-[11px] text-muted-foreground">
-              <th className="px-2.5 py-2">#</th>
-              <th className="px-2.5 py-2">{t("rr.col_name")}</th>
-              <th className="px-2.5 py-2">{t("rr.col_phone")}</th>
-              <th className="px-2.5 py-2">{t("rr.col_type")}</th>
-              <th className="px-2.5 py-2">{t("rr.col_note")}</th>
+              <th>#</th>
+              <th>{t("rr.col_name")}</th>
+              <th>{t("rr.col_phone")}</th>
+              <th>{t("rr.col_type")}</th>
+              <th>{t("rr.col_note")}</th>
             </tr>
           </thead>
           <tbody>
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="px-2.5 py-6 text-center text-muted-foreground">
+                  {t("rr.empty")}
+                </td>
+              </tr>
+            ) : null}
             {rows.map((row, index) => (
               <tr key={row.id} className="border-t border-border">
-                <td className="px-2.5 py-2">{index + 1}</td>
-                <td className="px-2.5 py-2 font-semibold">{row.name}</td>
-                <td className="px-2.5 py-2">{row.phone}</td>
-                <td className="px-2.5 py-2">{row.type}</td>
-                <td className="px-2.5 py-2">{row.note || "—"}</td>
+                <td>{index + 1}</td>
+                <td className="font-semibold">{row.name}</td>
+                <td>{row.phone}</td>
+                <td>{row.type}</td>
+                <td>{row.note || "—"}</td>
               </tr>
             ))}
           </tbody>

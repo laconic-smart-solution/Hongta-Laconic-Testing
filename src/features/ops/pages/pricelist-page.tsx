@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { PageHead } from "@/components/common/page-head";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FILTER_SELECT_CLASS } from "@/constants/filter";
 import { useAddPrice, useOps } from "@/shared/queries/ops.query";
 import { formatBaht } from "@/util/money";
 
@@ -15,6 +16,7 @@ export function PricelistPage() {
   const { data, isLoading, isError } = useOps();
   const add = useAddPrice();
   const [query, setQuery] = useState("");
+  const [brandFilter, setBrandFilter] = useState("");
   const [open, setOpen] = useState(false);
   const [item, setItem] = useState("");
   const [size, setSize] = useState("");
@@ -22,12 +24,18 @@ export function PricelistPage() {
   const [price, setPrice] = useState("");
   const [unit, setUnit] = useState("");
 
+  const brandOptions = useMemo(
+    () => [...new Set((data?.prices ?? []).map((row) => row.brand).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [data],
+  );
+
   const rows = useMemo(() => {
-    const list = data?.prices ?? [];
+    let list = data?.prices ?? [];
+    if (brandFilter) list = list.filter((row) => row.brand === brandFilter);
     const q = query.trim().toLowerCase();
     if (!q) return list;
     return list.filter((row) => `${row.item} ${row.size} ${row.brand}`.toLowerCase().includes(q));
-  }, [data, query]);
+  }, [brandFilter, data, query]);
 
   if (isLoading) return <p className="text-sm text-muted-foreground">{tCommon("loading")}</p>;
   if (isError || !data) return <p className="text-sm text-destructive">{tCommon("error")}</p>;
@@ -38,8 +46,16 @@ export function PricelistPage() {
         ← {t("as.back")}
       </Link>
       <PageHead crumb={t("pl.crumb")} title={t("pl.title")} subtitle={t("pl.sub")} />
-      <div className="mb-3 flex flex-wrap gap-2">
+      <div className="filter-bar">
         <Button type="button" onClick={() => setOpen((value) => !value)}>+ {t("pl.add")}</Button>
+        <select className={FILTER_SELECT_CLASS} value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}>
+          <option value="">{t("pl.all_brand")}</option>
+          {brandOptions.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
         <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("pl.search")} className="h-8 max-w-xs" />
       </div>
       {open ? (
@@ -71,24 +87,27 @@ export function PricelistPage() {
         </div>
       ) : (
         <div className="overflow-x-auto rounded-[10px] border border-border bg-card">
-          <table className="w-full text-[12.5px]">
+          <table className="app-table">
             <thead>
               <tr className="text-left text-[11px] text-muted-foreground">
-                <th className="px-2.5 py-2">{t("pl.col_item")}</th>
-                <th className="px-2.5 py-2">{t("pl.col_size")}</th>
-                <th className="px-2.5 py-2">{t("pl.col_brand")}</th>
-                <th className="px-2.5 py-2">{t("pl.col_price")}</th>
-                <th className="px-2.5 py-2">{t("pl.col_unit")}</th>
+                <th>{t("pl.col_brand")}</th>
+                <th className="num">#</th>
+                <th>{t("pl.col_item")}</th>
+                <th>{t("pl.col_unit")}</th>
+                <th className="num">{t("pl.col_sign")}</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {rows.map((row, index) => (
                 <tr key={row.id} className="border-t border-border">
-                  <td className="px-2.5 py-2 font-semibold">{row.item}</td>
-                  <td className="px-2.5 py-2">{row.size}</td>
-                  <td className="px-2.5 py-2">{row.brand}</td>
-                  <td className="px-2.5 py-2">{formatBaht(row.price)}</td>
-                  <td className="px-2.5 py-2">{row.unit}</td>
+                  <td>{row.brand}</td>
+                  <td className="num text-muted-foreground">{index + 1}</td>
+                  <td>
+                    <div className="font-semibold">{row.item}</div>
+                    {row.size ? <div className="text-[11px] text-muted-foreground">{row.size}</div> : null}
+                  </td>
+                  <td>{row.unit}</td>
+                  <td className="num font-semibold">{formatBaht(row.price)}</td>
                 </tr>
               ))}
             </tbody>

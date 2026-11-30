@@ -3,23 +3,25 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/util/cn";
 import { UTILITY_LINKS } from "@/constants/workspaces";
+import { useDeptView } from "@/features/billing/lib/dept-view";
 
 export function UtilityNav() {
   const { t, i18n } = useTranslation();
   const showZh = i18n.language === "th";
+  const { canSeePage } = useDeptView();
 
   return (
-    <nav className="flex shrink-0 flex-nowrap items-center gap-1.5">
-      {UTILITY_LINKS.map((link) => (
+    <nav className="util-tabs flex shrink-0 flex-nowrap items-center gap-1.5">
+      {UTILITY_LINKS.filter((link) => canSeePage(link.id)).map((link) => (
         <NavLink
           key={link.id}
           to={link.path}
           className={({ isActive }) =>
             cn(
-              "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-medium whitespace-nowrap transition-all",
+              "util-btn inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-medium whitespace-nowrap transition-all",
               isActive
-                ? "bg-primary text-primary-foreground shadow-brand"
-                : "bg-background text-foreground hover:-translate-y-px hover:bg-card hover:shadow-sm",
+                ? "active bg-primary text-primary-foreground shadow-brand"
+                : "bg-background text-foreground hover:-translate-y-px hover:bg-card hover:shadow-util",
             )
           }
         >

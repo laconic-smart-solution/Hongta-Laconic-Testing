@@ -55,7 +55,7 @@ export function JobProdPack() {
       </section>
 
       <section id="qc-wrap" className="rounded-[12px] border border-warning/50 bg-warning/10 p-3">
-        <div className="mb-2 text-[13px] font-extrabold">🔍 {t("job.form.qc_title")}</div>
+        <div className="jd-card-h">🔍 {t("job.form.qc_title")}</div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
@@ -72,7 +72,7 @@ export function JobProdPack() {
       </section>
 
       <section className="rounded-[12px] border border-success/40 bg-success/5 p-3">
-        <div className="mb-2 text-[13px] font-extrabold">🖼 {t("job.form.prod_images_title")}</div>
+        <div className="jd-card-h">🖼 {t("job.form.prod_images_title")}</div>
         <textarea
           rows={2}
           className="w-full rounded-md border border-input bg-card px-2 py-1.5 text-[12.5px]"

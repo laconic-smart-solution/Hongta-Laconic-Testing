@@ -57,7 +57,7 @@ export function JobJumpBar() {
         </button>
       ))}
       <select
-        className="jd-jump max-w-[200px] rounded-[7px] border px-2.5 py-1 text-[12px] font-bold"
+        className="jd-jump max-w-[200px] rounded-[7px] border-[1.5px] border-[#94a3b8] bg-[#f8fafc] px-2.5 py-1 text-[12px] font-bold text-[#334155]"
         defaultValue=""
         onChange={(event) => {
           const value = event.target.value;

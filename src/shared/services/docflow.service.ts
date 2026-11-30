@@ -1,5 +1,5 @@
-import { httpClient } from "@/app/api/http-client";
-import { listJobs } from "@/shared/services/job.service";
+import { qrAvg, qrCalc } from "@/features/docflow/legacy/qr.legacy";
+import { storeList } from "@/shared/services/store.service";
 
 export type DocflowStatus = "wait-install" | "wait-qt" | "wait-iv" | "done" | "credit";
 
@@ -38,19 +38,12 @@ export interface RankItem {
 
 export interface DocflowOverview {
   kpis: DocflowKpi[];
-  avgDays: Array<{ key: string; label: string; days: number }>;
+  avgDays: Array<{ key: string; label: string; days: number; max: number }>;
   statuses: Array<{ key: DocflowStatus; label: string; count: number }>;
   brands: RankItem[];
   stuck: RankItem[];
-  monthly: Array<{ month: string; count: number }>;
+  monthly: Array<{ key: string; count: number; tone?: "success" | "warn" | "danger" }>;
   jobs: DocflowJob[];
-}
-
-interface RrCountsDto {
-  total: number;
-  withInstall: number;
-  withQuotation: number;
-  withInvoice: number;
 }
 
 const STATUS_LABEL: Record<DocflowStatus, string> = {
@@ -61,75 +54,116 @@ const STATUS_LABEL: Record<DocflowStatus, string> = {
   credit: "credit",
 };
 
-function statusOf(job: { installDate?: string; qtNo: string; ivNo: string; closeStatus: string; creditNote?: string }): DocflowStatus {
-  if (job.creditNote) return "credit";
-  if (job.closeStatus) return "done";
-  if (job.ivNo) return "wait-iv";
-  if (!job.installDate) return "wait-install";
-  return "wait-qt";
+function str(value: unknown) {
+  return value == null ? "" : String(value);
 }
 
 export async function getDocflow(): Promise<DocflowOverview> {
-  const [jobs, rr] = await Promise.all([
-    listJobs(),
-    httpClient.get<RrCountsDto>("/api/v1/projects/rr-qt-iv").then((res) => res.data).catch(() => null),
-  ]);
-  const mapped: DocflowJob[] = jobs.map((job) => ({
-    id: job.id,
-    jobId: job.id,
-    yearWeek: `${job.year}`,
-    so: job.soNo,
-    qt: job.qtNo,
-    rr: "",
-    brand: job.brand || job.group || job.customerName,
-    installDate: job.installDate || "",
-    qtSign: job.qtApprovedAt || "",
-    iv: job.ivNo,
-    amount: job.amount,
-    discount: job.qtDiscount || 0,
-    net: job.amount,
-    daysO: job.ageDays,
-    daysP: 0,
-    daysQ: job.ageDays,
-    po: job.poNo,
-    sr: job.creditNote || "",
-    status: statusOf(job),
-  }));
+  const jobs = await storeList("qrJobs");
+  const calculated = jobs.map((job) => {
+    const calc = qrCalc(job);
+    const install = str(job.installDate);
+    return {
+      raw: job,
+      calc,
+      mapped: {
+        id: str(job.id),
+        jobId: str(job.jobId ?? job.projectId ?? job.id),
+        yearWeek: str(job.yearWeek ?? job.year ?? ""),
+        so: str(job.soNumber ?? job.soNo ?? job.so ?? ""),
+        qt: str(job.qtNumber ?? job.qtNo ?? job.qt ?? ""),
+        rr: str(job.rrNumber ?? job.rr ?? ""),
+        brand: str(job.brand ?? ""),
+        installDate: install,
+        qtSign: str(job.qtSign1Date ?? ""),
+        iv: str(job.ivNumber ?? job.ivNo ?? job.iv ?? ""),
+        amount: Number(job.amount) || 0,
+        discount: Number(job.discount) || 0,
+        net: Number(calc.net) || 0,
+        daysO: calc.o ?? 0,
+        daysP: calc.p ?? 0,
+        daysQ: calc.q ?? calc.waitDays ?? 0,
+        po: str(job.poNumber ?? job.poNo ?? job.po ?? ""),
+        sr: str(job.creditNote ?? ""),
+        status: calc.status as DocflowStatus,
+      } satisfies DocflowJob,
+    };
+  });
+  const mapped = calculated.map((row) => row.mapped);
   const statuses = (Object.keys(STATUS_LABEL) as DocflowStatus[]).map((key) => ({
     key,
     label: STATUS_LABEL[key],
     count: mapped.filter((job) => job.status === key).length,
   }));
+  const waitQt = calculated.filter((row) => row.calc.status === "wait-qt").length;
+  const waitIv = calculated.filter((row) => row.calc.status === "wait-iv").length;
+  const overdue = calculated.filter((row) => row.calc.overdue).length;
+  const oVals = calculated.map((row) => row.calc.o).filter((x): x is number => x !== null && x !== undefined);
+  const pVals = calculated.map((row) => row.calc.p).filter((x): x is number => x !== null && x !== undefined);
+  const qVals = calculated.map((row) => row.calc.q).filter((x): x is number => x !== null && x !== undefined);
   const brandMap = new Map<string, number>();
-  mapped.forEach((job) => brandMap.set(job.brand, (brandMap.get(job.brand) ?? 0) + 1));
-  const monthMap = new Map<string, number>();
-  jobs.forEach((job) => {
-    const month = (job.date || "").slice(0, 7);
-    if (month) monthMap.set(month, (monthMap.get(month) ?? 0) + 1);
+  mapped.forEach((job) => {
+    if (job.brand) brandMap.set(job.brand, (brandMap.get(job.brand) ?? 0) + 1);
   });
+  const monthly = {
+    totalRR: 0,
+    totalQTSign: 0,
+    waitQT: 0,
+    ivSign: 0,
+    waitIVsign: 0,
+    rrOver20: 0,
+    qtOver20: 0,
+  };
+  calculated.forEach((row) => {
+    const job = row.raw;
+    const c = row.calc;
+    if (job.installDate || job.installByHongta) monthly.totalRR += 1;
+    if (job.qtSign1Date) monthly.totalQTSign += 1;
+    if (c.status === "wait-qt") monthly.waitQT += 1;
+    if (job.ivSign1Date) monthly.ivSign += 1;
+    if (c.status === "wait-iv") monthly.waitIVsign += 1;
+    if (c.status === "wait-qt" && (c.waitDays || 0) > 20) monthly.rrOver20 += 1;
+    if (c.status === "wait-iv" && (c.waitDays || 0) > 20) monthly.qtOver20 += 1;
+  });
+  const done = calculated.filter((row) => row.calc.status === "done").length;
+  const totalNet = calculated.reduce((sum, row) => sum + (Number(row.calc.net) || 0), 0);
+  const stuck = calculated
+    .filter((row) => row.calc.status === "wait-qt" || row.calc.status === "wait-iv")
+    .sort((a, b) => (b.calc.waitDays || 0) - (a.calc.waitDays || 0))
+    .slice(0, 5)
+    .map((row) => ({
+      label: `${row.mapped.qt || row.mapped.so || "-"} ${row.mapped.brand}`.trim(),
+      value: String(row.calc.waitDays || 0),
+    }));
   return {
     kpis: [
-      { key: "all", label: "all", value: String(rr?.total ?? mapped.length) },
-      { key: "wait-qt", label: "wait_qt", value: String(rr?.withQuotation ?? statuses.find((item) => item.key === "wait-qt")?.count ?? 0) },
-      { key: "wait-iv", label: "wait_iv", value: String(rr?.withInvoice ?? statuses.find((item) => item.key === "wait-iv")?.count ?? 0) },
-      { key: "overdue", label: "overdue", value: String(mapped.filter((job) => job.daysQ > 20).length) },
-      { key: "nopo", label: "nopo", value: String(mapped.filter((job) => !job.po).length) },
-      { key: "credit", label: "credit", value: String(mapped.filter((job) => job.sr).length) },
+      { key: "all", label: "all", value: String(mapped.length) },
+      { key: "wait-qt", label: "wait_qt", value: String(waitQt) },
+      { key: "wait-iv", label: "wait_iv", value: String(waitIv) },
+      { key: "done", label: "done", value: String(done) },
+      { key: "overdue", label: "overdue", value: String(overdue) },
+      { key: "net", label: "net", value: `฿${totalNet.toLocaleString()}` },
     ],
     avgDays: [
-      { key: "o", label: "o", days: 0 },
-      { key: "p", label: "p", days: 0 },
-      { key: "q", label: "q", days: 0 },
-      { key: "install", label: "install", days: 0 },
+      { key: "o", label: "o", days: qrAvg(oVals), max: oVals.length ? Math.max(...oVals) : 0 },
+      { key: "p", label: "p", days: qrAvg(pVals), max: pVals.length ? Math.max(...pVals) : 0 },
+      { key: "q", label: "q", days: qrAvg(qVals), max: qVals.length ? Math.max(...qVals) : 0 },
     ],
     statuses,
-    brands: [...brandMap.entries()].slice(0, 8).map(([label, value]) => ({ label, value: String(value) })),
-    stuck: mapped
-      .slice()
-      .sort((a, b) => b.daysQ - a.daysQ)
+    brands: [...brandMap.entries()]
+      .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
-      .map((job) => ({ label: `${job.so || job.qt} ${job.brand}`, value: String(job.daysQ) })),
-    monthly: [...monthMap.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, count]) => ({ month, count })),
+      .map(([label, value]) => ({ label, value: String(value) })),
+    stuck,
+    monthly: [
+      { key: "rr", count: monthly.totalRR },
+      { key: "qt_signed", count: monthly.totalQTSign, tone: "success" },
+      { key: "wait_qt", count: monthly.waitQT, tone: "warn" },
+      { key: "iv", count: monthly.ivSign, tone: "success" },
+      { key: "wait_iv", count: monthly.waitIVsign, tone: "warn" },
+      { key: "qt_over", count: monthly.rrOver20, tone: "danger" },
+      { key: "iv_over", count: monthly.qtOver20, tone: "danger" },
+    ],
     jobs: mapped,
   };
 }

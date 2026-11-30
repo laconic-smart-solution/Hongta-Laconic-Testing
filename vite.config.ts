@@ -16,6 +16,10 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      "/tutorials": {
+        target: "http://localhost:8088",
+        changeOrigin: true,
+      },
       "/api": {
         target: "http://localhost:8088",
         changeOrigin: true,

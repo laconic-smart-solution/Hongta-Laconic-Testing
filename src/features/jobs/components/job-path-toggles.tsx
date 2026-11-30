@@ -20,8 +20,8 @@ export function JobPathToggles() {
   const { t } = useTranslation("billing");
 
   return (
-    <section className="rounded-[12px] border border-border bg-card p-3">
-      <div className="mb-2 text-[13px] font-extrabold">🛤️ {t("job.form.path_title")}</div>
+    <section className="jd-card">
+      <div className="jd-card-h">🛤️ {t("job.form.path_title")}</div>
       <p className="mb-2 text-[11.5px] text-muted-foreground">{t("job.form.path_hint")}</p>
       <div className="grid gap-1 sm:grid-cols-2">
         {TOGGLES.map((item) => (

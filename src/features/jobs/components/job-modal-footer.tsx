@@ -1,8 +1,7 @@
 import { useTranslation } from "react-i18next";
 
-import { Button } from "@/components/ui/button";
-
 interface JobModalFooterProps {
+  isNew: boolean;
   saving: boolean;
   deleting?: boolean;
   onCancel: () => void;
@@ -11,26 +10,31 @@ interface JobModalFooterProps {
   onDelete: () => void;
 }
 
-export function JobModalFooter({ saving, deleting, onCancel, onPrint, onReturn, onDelete }: JobModalFooterProps) {
+/** Testing `.modal-footer` row: [Delete (existing jobs only)] … [.footer-right icon buttons]. */
+export function JobModalFooter({ isNew, saving, deleting, onCancel, onPrint, onReturn, onDelete }: JobModalFooterProps) {
   const { t } = useTranslation("billing");
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <Button type="button" variant="outline" size="icon" title={t("job.print")} onClick={onPrint}>
-        🖨
-      </Button>
-      <Button type="button" variant="outline" size="icon" className="text-destructive" title={t("job.return")} onClick={onReturn}>
-        ↩️
-      </Button>
-      <Button type="button" variant="outline" size="icon" className="text-destructive" title={t("job.delete")} disabled={deleting} onClick={onDelete}>
-        🗑
-      </Button>
-      <Button type="button" variant="outline" size="icon" title={t("job.close")} onClick={onCancel}>
-        ✕
-      </Button>
-      <Button type="submit" size="icon" form="job-form" disabled={saving} title={t("job.save")} className="bg-primary">
-        💾
-      </Button>
-    </div>
+    <>
+      {!isNew ? (
+        <button type="button" className="jd-btn-danger" disabled={deleting} onClick={onDelete}>
+          {t("job.delete")}
+        </button>
+      ) : null}
+      <div className="footer-right">
+        <button type="button" className="btn-ico text-[#1d4ed8] border-[#93c5fd]!" title={t("job.print")} aria-label={t("job.print")} onClick={onPrint}>
+          🖨
+        </button>
+        <button type="button" className="btn-ico text-[#b91c1c] border-[#fca5a5]!" title={t("job.return")} aria-label={t("job.return")} onClick={onReturn}>
+          ↩️
+        </button>
+        <button type="button" className="btn-ico" title={t("job.close")} aria-label={t("job.close")} onClick={onCancel}>
+          ✕
+        </button>
+        <button type="submit" form="job-form" className="btn-ico btn-ico-save" disabled={saving} title={t("job.save")} aria-label={t("job.save")}>
+          💾
+        </button>
+      </div>
+    </>
   );
 }

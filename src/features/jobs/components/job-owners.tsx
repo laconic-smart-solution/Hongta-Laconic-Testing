@@ -33,7 +33,7 @@ export function JobOwners({ orderId, stageCode }: { orderId?: string; stageCode:
 
   return (
     <section className="mb-3 rounded-[12px] border border-border bg-card p-3">
-      <div className="mb-2 text-[13px] font-extrabold">{t("job.owners")}</div>
+      <div className="jd-card-h">{t("job.owners")}</div>
       <form
         className="mb-2 flex flex-wrap gap-2"
         onSubmit={(event) => {

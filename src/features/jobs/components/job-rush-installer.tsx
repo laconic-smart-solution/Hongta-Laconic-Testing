@@ -15,7 +15,7 @@ export function JobRushInstaller() {
   return (
     <>
       <section id="sec-rush" className="rounded-[12px] border border-warning/40 bg-warning/5 p-3">
-        <div className="mb-2 text-[13px] font-extrabold">⚡ {t("job.form.rush_title")}</div>
+        <div className="jd-card-h">⚡ {t("job.form.rush_title")}</div>
         <JobCheckField name="rush" className="border-warning/50 bg-warning/10 text-warning">
           {t("job.form.rush_check")}
         </JobCheckField>
@@ -27,8 +27,8 @@ export function JobRushInstaller() {
         ) : null}
       </section>
 
-      <section id="sec-installer" className="rounded-[12px] border border-border bg-card p-3">
-        <div className="mb-2 text-[13px] font-extrabold">🔧 {t("job.form.installer_title")}</div>
+      <section id="sec-installer" className="jd-card">
+        <div className="jd-card-h">🔧 {t("job.form.installer_title")}</div>
         <div className="grid gap-2 sm:grid-cols-2">
           <div className="grid gap-1">
             <label htmlFor="installerName" className="text-[12px] font-medium">

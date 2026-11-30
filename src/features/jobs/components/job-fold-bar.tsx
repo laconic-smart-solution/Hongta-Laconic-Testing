@@ -9,12 +9,8 @@ export function JobFoldBar({ open, onToggle }: JobFoldBarProps) {
   const { t } = useTranslation("billing");
 
   return (
-    <div className="mb-2 flex justify-end gap-1.5">
-      <button
-        type="button"
-        className="rounded-md border border-border bg-card px-3 py-1.5 text-[12px] text-muted-foreground"
-        onClick={onToggle}
-      >
+    <div className="jd-fold-wrap">
+      <button type="button" className="jd-fold-btn" onClick={onToggle}>
         🗂 {open ? t("job.form.fold_collapse") : t("job.form.fold_expand")}
       </button>
     </div>

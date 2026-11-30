@@ -13,13 +13,13 @@ export function PageHead({ crumb, title, subtitle, action, root }: PageHeadProps
   const { t } = useTranslation("common");
   const rootLabel = root ?? t("home");
   return (
-    <div className="mb-3.5 flex flex-wrap items-start gap-3">
+    <div className="page-head mb-[18px] flex flex-wrap items-start gap-3.5">
       <div className="min-w-0 flex-1">
-        <div className="text-[11px] text-muted-foreground">
-          {rootLabel} › <b className="text-foreground">{crumb}</b>
+        <div className="breadcrumb mb-1 text-[12px] text-muted-foreground">
+          {rootLabel} › <b className="font-semibold text-foreground">{crumb}</b>
         </div>
-        <h2 className="mt-1 text-[20px] leading-tight font-extrabold text-foreground">{title}</h2>
-        <p className="mt-0.5 text-[12px] text-muted-foreground">{subtitle}</p>
+        <h2 className="page-h m-0 text-[22px] leading-tight font-bold text-foreground">{title}</h2>
+        {subtitle ? <p className="page-h-sub mt-0.5 text-[13px] text-muted-foreground">{subtitle}</p> : null}
       </div>
       {action}
     </div>

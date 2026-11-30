@@ -10,6 +10,20 @@ interface JobTimelineProps {
   jobId: string | null;
 }
 
+/** Testing JOB_TIMELINE_STEPS node icons (client/app.js) for the stages Web tracks. */
+const STAGE_ICON: Record<string, string> = {
+  QT: "📝",
+  PO: "🛍",
+  SO: "📋",
+  AI: "💰",
+  STEP: "🔧",
+  CM: "📄",
+  CAPEX: "🛒",
+  IV: "🧾",
+  BI: "💳",
+  PAID: "✅",
+};
+
 export function JobTimeline({ current, jobId }: JobTimelineProps) {
   const { t } = useTranslation("billing");
   const { t: tCommon } = useTranslation("common");
@@ -17,30 +31,27 @@ export function JobTimeline({ current, jobId }: JobTimelineProps) {
   const currentIndex = STAGES.findIndex((stage) => stage.key === current);
 
   return (
-    <section className="mb-3 rounded-[12px] border border-border bg-card p-3">
-      <div className="mb-2 text-[13px] font-extrabold">{t("job.timeline")}</div>
-      <div className="flex flex-wrap items-center gap-1">
+    <section className="jd-card">
+      <div className="jd-card-h">
+        <span className="jd-ic">🧭</span> {t("job.timeline")}
+      </div>
+      <div className="jd-timeline">
         {STAGES.map((stage, index) => {
-          const state = index < currentIndex ? "done" : index === currentIndex ? "current" : "todo";
+          const state = index < currentIndex ? "done" : index === currentIndex ? "current" : "pending";
           return (
-            <div key={stage.key} className="flex items-center gap-1">
-              {index > 0 ? <span className="text-[11px] text-muted-foreground">→</span> : null}
-              <button
-                type="button"
-                disabled={!jobId || setStage.isPending}
-                data-state={state}
-                className={cn(
-                  "jd-stage rounded-full border px-2 py-0.5 text-[11px] font-bold",
-                  "border-[color:var(--jd-stage)] text-[color:var(--jd-stage)]",
-                )}
-                onClick={() => {
-                  if (!jobId) return;
-                  void setStage.mutateAsync({ id: jobId, stage: stage.key }).catch(() => toast.error(tCommon("error")));
-                }}
-              >
-                {stage.short}
-              </button>
-            </div>
+            <button
+              key={stage.key}
+              type="button"
+              disabled={!jobId || setStage.isPending}
+              className={cn("jd-tl-step", state)}
+              onClick={() => {
+                if (!jobId) return;
+                void setStage.mutateAsync({ id: jobId, stage: stage.key }).catch(() => toast.error(tCommon("error")));
+              }}
+            >
+              <div className="jd-tl-dot">{state === "done" ? "✓" : STAGE_ICON[stage.key] ?? "•"}</div>
+              <div className="jd-tl-label">{stage.short}</div>
+            </button>
           );
         })}
       </div>

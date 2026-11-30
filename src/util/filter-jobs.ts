@@ -1,4 +1,3 @@
-import type { DashboardOverview } from "@/shared/services/dashboard.service";
 import type { Job } from "@/shared/services/job.service";
 
 export interface JobListFilter {
@@ -6,6 +5,11 @@ export interface JobListFilter {
   month: string;
   owner: string;
   doctype: string;
+  stage?: string;
+  group?: string;
+  status?: string;
+  close?: string;
+  dept?: string;
 }
 
 export const EMPTY_JOB_FILTER: JobListFilter = {
@@ -13,6 +17,11 @@ export const EMPTY_JOB_FILTER: JobListFilter = {
   month: "",
   owner: "",
   doctype: "",
+  stage: "",
+  group: "",
+  status: "",
+  close: "",
+  dept: "",
 };
 
 function jobMonth(job: Job) {
@@ -36,26 +45,4 @@ export function matchesJobFilter(job: Job, filter: JobListFilter) {
 
 export function filterJobs(jobs: Job[] | undefined, filter: JobListFilter) {
   return (jobs ?? []).filter((job) => matchesJobFilter(job, filter));
-}
-
-export function applyFilterToDashboard(overview: DashboardOverview, jobs: Job[]): DashboardOverview {
-  const byId = new Map(jobs.map((job) => [job.id, job]));
-  const open = jobs.filter((job) => !job.closeStatus);
-  return {
-    openCount: open.length,
-    openAmount: open.reduce((sum, job) => sum + job.amount, 0),
-    closedCount: jobs.filter((job) => Boolean(job.closeStatus)).length,
-    rows: overview.rows.map((row) => ({
-      ...row,
-      tiles: row.tiles.map((tile) => {
-        const jobIds = tile.jobIds.filter((id) => byId.has(id));
-        return {
-          ...tile,
-          jobIds,
-          count: jobIds.length,
-          amount: jobIds.reduce((sum, id) => sum + (byId.get(id)?.amount ?? 0), 0),
-        };
-      }),
-    })),
-  };
 }

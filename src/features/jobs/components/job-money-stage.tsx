@@ -16,8 +16,8 @@ export function JobMoneyStage({ id, title, noName, dateName, amountName, paidNam
   const { t } = useTranslation("billing");
 
   return (
-    <section id={id} className="rounded-[12px] border border-border bg-card p-3">
-      <div className="mb-2 text-[13px] font-extrabold">{title}</div>
+    <section id={id} className="jd-card">
+      <div className="jd-card-h">{title}</div>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <JobTextField name={noName} label={t("job.form.doc_no")} />
         <JobTextField name={dateName} label={t("job.form.date")} type="date" />

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { PageHead } from "@/components/common/page-head";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FILTER_SELECT_CLASS } from "@/constants/filter";
 import { useAddKnowledge, useAnswerKnowledgeAsk, useAskKnowledge, useKnowledgeAsks, useOps } from "@/shared/queries/ops.query";
 
 export function KnowledgePage() {
@@ -17,18 +18,25 @@ export function KnowledgePage() {
   const ask = useAskKnowledge();
   const answerAsk = useAnswerKnowledgeAsk();
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
   const [body, setBody] = useState("");
   const [question, setQuestion] = useState("");
 
+  const categories = useMemo(
+    () => [...new Set((data?.knowledge ?? []).map((item) => item.tags).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [data],
+  );
+
   const items = useMemo(() => {
-    const list = data?.knowledge ?? [];
+    let list = data?.knowledge ?? [];
+    if (category) list = list.filter((item) => item.tags === category);
     const q = query.trim().toLowerCase();
     if (!q) return list;
     return list.filter((item) => `${item.title} ${item.tags} ${item.body}`.toLowerCase().includes(q));
-  }, [data, query]);
+  }, [category, data, query]);
 
   if (isLoading) return <p className="text-sm text-muted-foreground">{tCommon("loading")}</p>;
   if (isError || !data) return <p className="text-sm text-destructive">{tCommon("error")}</p>;
@@ -80,7 +88,17 @@ export function KnowledgePage() {
           ))}
         </div>
       ) : null}
-      <Button type="button" className="mb-3" onClick={() => setOpen((value) => !value)}>+ {t("kb.add")}</Button>
+      <div className="filter-bar">
+        <Button type="button" onClick={() => setOpen((value) => !value)}>+ {t("kb.add")}</Button>
+        <select className={FILTER_SELECT_CLASS} value={category} onChange={(event) => setCategory(event.target.value)}>
+          <option value="">{t("kb.all_cat")}</option>
+          {categories.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
+      </div>
       {open ? (
         <form
           className="mb-3 grid gap-2 rounded-[10px] border border-border bg-card p-3 sm:grid-cols-2"
