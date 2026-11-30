@@ -1,7 +1,7 @@
 /* Users screen, copied from the old client (styles/base.css, components.css, layout.css).
    Every rule is scoped to .users-screen so no other page is affected. */
 .users-screen { font-size: 14px; line-height: 1.5; }
-.users-screen button { font-family: inherit; cursor: pointer; }
+.users-screen button { font-family: inherit; line-height: normal; cursor: pointer; }
 .users-screen button:disabled { cursor: not-allowed; opacity: .6; }
 .users-screen .zh { font-size: .85em; color: var(--text-muted, var(--muted-foreground)); font-weight: 500; margin-left: 4px; }
 .users-screen .zh-inline { display: inline-block; font-size: .78em; opacity: .7; font-weight: 400; margin-left: 4px; }
@@ -67,12 +67,13 @@
 .users-screen .sd-table tr.is-resigned { opacity: .55; }
 .users-screen .sd-table tr.is-resigned td { background: #fef2f2; }
 .users-screen .sd-table tr.um-plain td,
-.users-screen .sd-table tr.um-plain:hover td { background: #fff; border: none; padding: 6px 4px 12px; width: auto; }
+.users-screen .sd-table tr.um-plain:hover td { background: #fff; border: none; padding: 6px 4px 12px; }
 .users-screen .sd-table tr.um-plain.is-gates td { padding-top: 2px; }
 
-/* The old screen keeps the switches side by side on one line; the rest are reached by scrolling sideways. */
+/* The old screen keeps the switches side by side on one line. `flex-wrap` matters even though nothing wraps:
+   it keeps the switches from widening the table, which sets the column widths. */
 .users-screen .um-gate {
-  display: inline-flex; align-items: center; gap: 12px; margin: 8px 0 0 4px;
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 8px 0 0 4px;
   border: 1.5px solid; border-radius: 10px; padding: 9px 15px;
 }
 .users-screen .um-gate:first-child { margin: 0; }
@@ -81,8 +82,7 @@
   padding: 5px 14px; font-size: 12.5px; font-weight: 800; margin-right: 8px;
 }
 
-/* One line per row, as in the old screen; the table scrolls sideways when it is too wide. */
-.users-screen .um-actions { display: flex; flex-wrap: nowrap; gap: 5px; }
+.users-screen .um-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .users-screen .um-action {
   font-size: 12px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px;
   background: #fff; color: var(--foreground); font-weight: 500;
@@ -105,6 +105,15 @@
 .users-screen .um-dup {
   margin-top: 5px; background: #fef2f2; border: 1px solid #fca5a5; color: #b91c1c; font-size: 10.5px;
   font-weight: 700; padding: 3px 8px; border-radius: 6px; line-height: 1.4; white-space: normal;
+}
+
+/* Old client: the row under the pointer lights up in every table. */
+.users-screen tbody tr:hover > td {
+  background: #fff2cc !important;
+  box-shadow: inset 0 1px 0 #f59e0b, inset 0 -1px 0 #f59e0b;
+}
+.users-screen tbody tr:hover > td:first-child {
+  box-shadow: inset 0 1px 0 #f59e0b, inset 0 -1px 0 #f59e0b, inset 4px 0 0 #f59e0b;
 }
 
 /* ---- dialogs ---- */
