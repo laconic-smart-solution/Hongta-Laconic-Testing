@@ -1,8 +1,21 @@
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import { DEPT_VIEW_KEYS, deptViewLandingPath, useCanSwitchDeptView, useDeptView } from "@/features/billing/lib/dept-view";
 import { useUiStore } from "@/shared/stores/ui-store";
+
+/** Old client `_DEPT_VIEW_OPTS`: the Users screen shows Thai and Chinese together in every language. */
+const BILINGUAL_LABELS: Record<string, string> = {
+  dv_label: "👁 ดูมุมมองฝ่าย·部门视角:",
+  dv_all: "ทั้งหมด·全部(ตัวเอง)",
+  dv_sales: "ฝ่ายขาย·业务",
+  dv_purchasing: "ฝ่ายจัดซื้อ·采购",
+  dv_production: "ฝ่ายผลิต·生产",
+  dv_design: "ฝ่ายออกแบบ·设计",
+  dv_accounting: "ฝ่ายบัญชี·会计",
+  dv_it: "ฝ่ายไอที·IT",
+  dv_floor: "🏭 คนหน้างาน·现场工人",
+};
 
 export function DeptViewBar() {
   const { t } = useTranslation("billing");
@@ -11,6 +24,8 @@ export function DeptViewBar() {
   const setViewDept = useUiStore((state) => state.setViewDept);
   const { impersonating, impFloor } = useDeptView();
   const navigate = useNavigate();
+  const onUsers = useLocation().pathname === "/users";
+  const label = (key: string) => (onUsers ? BILINGUAL_LABELS[key] : t(`dashboard.${key}`));
 
   if (!canSwitch) return null;
 
@@ -20,8 +35,8 @@ export function DeptViewBar() {
   }
 
   return (
-    <div className="dept-view-bar">
-      <span className="dv-label">{t("dashboard.dv_label")}</span>
+    <div className={onUsers ? "dept-view-bar is-users" : "dept-view-bar"}>
+      <span className="dv-label">{label("dv_label")}</span>
       {DEPT_VIEW_KEYS.map((key) => (
         <button
           key={key || "all"}
@@ -29,7 +44,7 @@ export function DeptViewBar() {
           data-active={viewDept === key ? "true" : undefined}
           onClick={() => onPick(key)}
         >
-          {t(`dashboard.dv_${key || "all"}`)}
+          {label(`dv_${key || "all"}`)}
         </button>
       ))}
       {impersonating ? (
