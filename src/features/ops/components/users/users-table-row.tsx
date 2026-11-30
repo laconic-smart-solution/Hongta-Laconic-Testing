@@ -132,7 +132,7 @@ export function UsersTableRow({ user, users, index, actor, onPerms, onAliases, o
         {locked ? (
           <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>🔒 ผู้ดูแลถาวร · 永久管理员</span>
         ) : actor.canManage ? (
-          <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+          <div className="um-actions">
             <button type="button" className="um-action" onClick={openPerms}>
               ⚙️ ตั้งสิทธิ์ · 设置
             </button>
