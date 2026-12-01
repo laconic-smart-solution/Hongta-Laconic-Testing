@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 interface PageHeadProps {
   crumb: string;
-  title: string;
+  title: ReactNode;
   subtitle: string;
   action?: ReactNode;
   root?: string;

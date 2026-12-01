@@ -21,6 +21,16 @@ const STATUS_COLOR: Record<string, string> = {
   credit: "#ec4899",
 };
 
+function CardHeading({ text }: { text: string }) {
+  const sep = text.indexOf(" · ");
+  if (sep < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, sep)} <span className="zh">{text.slice(sep + 3)}</span>
+    </>
+  );
+}
+
 export function QtrrivDashboardPage() {
   const { t } = useTranslation("ops");
   const { t: tCommon } = useTranslation("common");
@@ -48,7 +58,7 @@ export function QtrrivDashboardPage() {
 
       <section className="dash-card qrd-card-compact">
         <div className="dash-card-header qrd-header-compact">
-          <h3>{t("qrd.avg")}</h3>
+          <h3><CardHeading text={t("qrd.avg")} /></h3>
         </div>
         <div className="qr-calc-box">
           {data.avgDays.map((item) => (
@@ -72,7 +82,7 @@ export function QtrrivDashboardPage() {
       <div className="dash-grid-3 qrd-grid-compact">
         <section className="dash-card qrd-card-compact">
           <div className="dash-card-header qrd-header-compact">
-            <h3>{t("qrd.status")}</h3>
+            <h3><CardHeading text={t("qrd.status")} /></h3>
           </div>
           <div className="dist-bars qrd-bars-compact">
             {data.statuses.map((item) => {
@@ -95,7 +105,7 @@ export function QtrrivDashboardPage() {
         </section>
         <section className="dash-card qrd-card-compact">
           <div className="dash-card-header qrd-header-compact">
-            <h3>{t("qrd.brand")}</h3>
+            <h3><CardHeading text={t("qrd.brand")} /></h3>
             <span className="dash-card-sub">{t("qrd.top5")}</span>
           </div>
           <div className="qrd-list-compact">
@@ -116,7 +126,7 @@ export function QtrrivDashboardPage() {
         </section>
         <section className="dash-card qrd-card-compact">
           <div className="dash-card-header qrd-header-compact">
-            <h3>{t("qrd.stuck")}</h3>
+            <h3><CardHeading text={t("qrd.stuck")} /></h3>
             <span className="dash-card-sub">{t("qrd.top5")}</span>
           </div>
           <div className="qrd-list-compact">
@@ -136,7 +146,7 @@ export function QtrrivDashboardPage() {
 
       <section className="dash-card qrd-card-compact">
         <div className="dash-card-header qrd-header-compact">
-          <h3>{t("qrd.monthly")}</h3>
+          <h3><CardHeading text={t("qrd.monthly")} /></h3>
           <span className="dash-card-sub">{t("qrd.monthly_sub")}</span>
         </div>
         <div className="qr-monthly-grid qrd-monthly-compact">

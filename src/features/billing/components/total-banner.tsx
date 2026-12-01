@@ -11,7 +11,7 @@ export function TotalBanner({ openCount, openAmount, closedCount }: TotalBannerP
   const { t } = useTranslation("billing");
 
   return (
-    <div className="sys-total-banner mb-4 flex flex-wrap items-center gap-4 rounded-[14px] px-5 py-[13px]">
+    <div className="sys-total-banner mt-8 mb-4 flex flex-wrap items-center gap-4 rounded-[14px] px-5 py-[13px]">
       <span className="text-[30px] leading-none">🏢</span>
       <div className="min-w-[180px] flex-1">
         <div className="sys-title text-[13.5px] font-extrabold">{t("dashboard.sys_title")}</div>

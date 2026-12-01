@@ -12,7 +12,7 @@ import { BillingChrome } from "@/features/billing/components/billing-chrome";
 import { DeptViewBar } from "@/features/billing/components/dept-view-bar";
 import { HeaderDialogs } from "@/features/ops/components/header-dialogs";
 import { JobModal } from "@/features/jobs/components/job-modal";
-import { pageKeyFromPath, pageOfTab, useDeptView } from "@/features/billing/lib/dept-view";
+import { deptViewLandingPath, pageKeyFromPath, pageOfTab, useDeptView } from "@/features/billing/lib/dept-view";
 import { useSession } from "@/shared/queries/auth.query";
 import { useUiStore } from "@/shared/stores/ui-store";
 
@@ -50,7 +50,7 @@ export function DashboardLayout() {
   }
 
   if (impersonating && pageKey && !canSeePage(pageOfTab(pageKey))) {
-    return <Navigate to={canSeePage("dashboard") ? "/billing/dashboard" : "/petty"} replace />;
+    return <Navigate to={deptViewLandingPath(canSeePage)} replace />;
   }
 
   return (

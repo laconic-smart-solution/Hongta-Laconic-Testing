@@ -40,7 +40,7 @@ const KIND_TAG: Record<Exclude<WpKind, "view">, { cls: string; key: string }> = 
 };
 
 export function WorkpathPage() {
-  const { t } = useTranslation("billing");
+  const { t, i18n } = useTranslation("billing");
   const { t: tCommon } = useTranslation("common");
   const { data, isLoading, isError } = useWorkpathLegacy();
   const openJob = useUiStore((state) => state.openJob);
@@ -86,7 +86,12 @@ export function WorkpathPage() {
   if (isLoading) return <p className="text-sm text-muted-foreground">{tCommon("loading")}</p>;
   if (isError || !data) return <p className="text-sm text-destructive">{tCommon("error")}</p>;
 
-  const nodeTitle = (n: WpNode) => t(`dash.tile.${n.key}`, { defaultValue: t(`workpath.node_${n.key}`) });
+  // Testing paints short `_WP_NODES[].t` / `.z` on flow + summary cards — never the long dash.tile titles.
+  const nodeTitle = (n: WpNode) => {
+    if (i18n.language.startsWith("zh")) return n.z;
+    if (i18n.language === "th" || i18n.language === "en") return n.t;
+    return `${n.t} · ${n.z}`;
+  };
   const deptLabel = (k: string) => t(`workpath.dept_${k}`);
   const node = WP_NODES.find((n) => n.key === open);
   const dep = node ? depOf(node.dep) : undefined;
@@ -458,7 +463,7 @@ export function WorkpathPage() {
         <div className="wp-sum" style={{ flex: 2, minWidth: 180 }}>
           <span>{t("workpath.sum_best")}</span>
           <b className="mt-[3px] text-[15px]" style={{ color: "#dc2626" }}>{bestNode ? nodeTitle(bestNode) : "—"}</b>
-          <span className="text-[#94a3b8]">{bestN > 0 ? t("workpath.sum_best_n", { count: bestN }) : "—"}</span>
+          <span className="text-[#94a3b8]">{bestN > 0 ? `${bestN} งาน·单` : "—"}</span>
         </div>
         <div className="wp-sum" style={{ flex: 1, minWidth: 250 }}>
           <span>{t("workpath.sum_dept")}</span>

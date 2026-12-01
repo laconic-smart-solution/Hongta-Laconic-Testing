@@ -1,14 +1,15 @@
 /**
  * Department "View as" impersonation — port of Testing `_impDept` / `_setViewDept` /
- * `applyPermissions` / `permCanSeePage`. While a chip is active the signed-in admin is
- * previewed as a default staff member of that department (presets + page-limit + special
- * cases). Admin / Paul / viewAllPages / permHasPerms shortcuts are ignored during the
- * preview so it matches a real staff account (and the screenshots), rather than leaking
- * the admin's pages. GET / client-side only.
+ * `applyPermissions` / `permCanSeePage`.
+ *
+ * Testing only rewrites `profile.department` (+ floor flag). Page visibility still uses
+ * the signed-in account's pages/caps, then dept page-limits + special cases — it does
+ * NOT swap in a staff preset allow-list. `_setViewDept` always `switchTab("dashboard")`,
+ * then `applyPermissions` bounces to the first allowed tab if needed.
  */
 import { useMemo } from "react";
 
-import { isPaulApprover } from "@/constants/approvers";
+import { isPaulApprover, PAUL_APPROVER_EMAILS } from "@/constants/approvers";
 import { useSession } from "@/shared/queries/auth.query";
 import type { SessionUser } from "@/shared/services/auth.service";
 import { useUiStore } from "@/shared/stores/ui-store";
@@ -25,43 +26,8 @@ export const DEPT_VIEW_MAP: Record<string, string> = {
   it: "ฝ่ายไอที",
 };
 
-/**
- * Where the View-as chip should open. Testing `_setViewDept` always calls
- * `switchTab("dashboard")` first (then applyPermissions may bounce off a
- * forbidden tab). The 11:15 screenshots — and the pages those depts actually
- * work on — land sales/accounting on workpath and IT on RR subcontractors.
- */
-export const DEPT_VIEW_LANDING: Record<string, string> = {
-  "": "/billing/dashboard",
-  sales: "/billing/workpath",
-  purchasing: "/billing/dashboard",
-  production: "/billing/dashboard",
-  design: "/billing/dashboard",
-  accounting: "/billing/workpath",
-  it: "/rr/subcontractors",
-  floor: "/billing/dashboard",
-};
-
-export function deptViewLandingPath(viewKey: string): string {
-  return DEPT_VIEW_LANDING[viewKey] || "/billing/dashboard";
-}
-
-/** Testing `_ROWS` — only these depts cut dashboard dept-card rows. Work-center is not a dept-card. */
-const ROW_CUT: Record<string, string[]> = {
-  "ฝ่ายผลิต/หน้างาน": ["production"],
-  "ฝ่ายจัดซื้อ": ["purchasing"],
-  "ฝ่ายขาย": ["sales", "production", "accounting"],
-};
-
-const NO_AMOUNT_DEPTS = ["ฝ่ายผลิต/หน้างาน", "ฝ่ายออกแบบ", "ฝ่ายจัดซื้อ", "ฝ่ายไอที"];
-
-const PAGE_LIMIT_DEPTS: Record<string, string[]> = {
-  "ฝ่ายผลิต/หน้างาน": ["dashboard", "issues", "products", "prodboard"],
-  "ฝ่ายออกแบบ": ["dashboard", "issues", "products", "prodboard"],
-  "ฝ่ายจัดซื้อ": ["dashboard", "issues", "products", "prodboard", "installers"],
-};
-
-const PERM_PAGES = [
+/** Testing `PERM_PAGES` order — used for applyPermissions first-OK bounce. */
+const PERM_PAGE_ORDER = [
   "dashboard",
   "outstanding",
   "workpath",
@@ -84,7 +50,68 @@ const PERM_PAGES = [
   "pricelist",
   "opsissues",
   "warehouse",
+  "petty",
 ] as const;
+
+const PAGE_PATHS: Record<string, string> = {
+  dashboard: "/billing/dashboard",
+  outstanding: "/billing/outstanding",
+  workpath: "/billing/workpath",
+  board: "/billing/board",
+  list: "/billing/list",
+  workflow: "/billing/workflow",
+  issues: "/billing/issues",
+  commission: "/billing/commission",
+  prodboard: "/rr/prodboard",
+  installers: "/rr/installers",
+  subcontractors: "/rr/subcontractors",
+  products: "/rr/products",
+  qtrriv: "/docflow/qtrriv",
+  "qtrriv-list": "/docflow/qtrriv-list",
+  "qtrriv-urgent": "/docflow/qtrriv-urgent",
+  warehouse: "/warehouse",
+  petty: "/petty",
+  followups: "/followups",
+  assistant: "/assistant",
+  activity: "/activity",
+  customers: "/customers",
+  groups: "/groups",
+};
+
+export function pathForPage(key: string): string | undefined {
+  return PAGE_PATHS[pageOfTab(key)];
+}
+
+export function firstAllowedPath(canSee: (key: string) => boolean): string {
+  for (const key of PERM_PAGE_ORDER) {
+    if (canSee(key) && PAGE_PATHS[key]) return PAGE_PATHS[key];
+  }
+  return "/petty";
+}
+
+/**
+ * Testing `_setViewDept` → `switchTab("dashboard")`, then applyPermissions may bounce.
+ * Prefer dashboard when allowed; otherwise first allowed page.
+ */
+export function deptViewLandingPath(canSee: (key: string) => boolean): string {
+  if (canSee("dashboard")) return "/billing/dashboard";
+  return firstAllowedPath(canSee);
+}
+
+/** Testing `_ROWS` — only these depts cut dashboard dept-card rows. Work-center is not a dept-card. */
+const ROW_CUT: Record<string, string[]> = {
+  "ฝ่ายผลิต/หน้างาน": ["production"],
+  "ฝ่ายจัดซื้อ": ["purchasing"],
+  "ฝ่ายขาย": ["sales", "production", "accounting"],
+};
+
+const NO_AMOUNT_DEPTS = ["ฝ่ายผลิต/หน้างาน", "ฝ่ายออกแบบ", "ฝ่ายจัดซื้อ", "ฝ่ายไอที"];
+
+const PAGE_LIMIT_DEPTS: Record<string, string[]> = {
+  "ฝ่ายผลิต/หน้างาน": ["dashboard", "issues", "products", "prodboard"],
+  "ฝ่ายออกแบบ": ["dashboard", "issues", "products", "prodboard"],
+  "ฝ่ายจัดซื้อ": ["dashboard", "issues", "products", "prodboard", "installers"],
+};
 
 const DEPT_TO_PRESET: Record<string, string> = {
   "ฝ่ายขาย": "sales",
@@ -95,15 +122,6 @@ const DEPT_TO_PRESET: Record<string, string> = {
   "ฝ่ายผลิต/หน้างาน": "production_staff",
   "ฝ่ายไอที": "it_design",
   "ผู้บริหาร": "exec",
-};
-
-const PRESET_PAGES: Record<string, string[]> = {
-  sales: ["dashboard", "outstanding", "board", "list", "issues", "warehouse"],
-  purchasing: ["dashboard", "issues", "installers"],
-  production_staff: ["dashboard", "board", "list", "issues", "warehouse"],
-  prod_floor: ["dashboard"],
-  accounting: ["dashboard", "outstanding", "board", "list", "issues", "qtrriv", "warehouse"],
-  it_design: PERM_PAGES.filter((p) => p !== "customers" && p !== "groups"),
 };
 
 const PRESET_CAPS: Record<string, Record<string, boolean>> = {
@@ -176,6 +194,7 @@ export interface DeptViewState {
   canSeeUsers: boolean;
   canManageCustomerFull: boolean;
   canEditCustContacts: boolean;
+  canManageSubcontractors: boolean;
   findPlaceholderKey: "find_placeholder" | "find_placeholder_production" | "find_placeholder_purchasing";
   /** `null` = do not cut dept-card rows (Testing: accounting / design / IT / exec). Always include `mine` when cutting. */
   visibleDashRows: string[] | null;
@@ -193,30 +212,53 @@ export function computeDeptView(session: SessionUser | null | undefined, viewKey
   const impFloor = vk === "floor";
   const impDept = viewDeptThai(vk);
   const impersonating = Boolean(impDept);
-  const myDepts = impDept ? [impDept] : [];
-  const presetKey = impFloor ? "prod_floor" : DEPT_TO_PRESET[impDept] || "";
-  const presetPages = new Set(PRESET_PAGES[presetKey] ?? []);
+  /** Effective dept for caps/UI — view-as when set, else the signed-in user's department. */
+  const sessionDept = String(session?.department || "");
+  const effectiveDept = impersonating ? impDept : sessionDept;
+  const myDepts = effectiveDept ? [effectiveDept] : [];
+  const isAdminSelf = canSwitch && !impersonating;
+  const presetKey = impFloor ? "prod_floor" : DEPT_TO_PRESET[effectiveDept] || "";
   const caps = PRESET_CAPS[presetKey] ?? {};
 
-  const permCan = (cap: string) => Boolean(caps[cap]);
+  /** Dept-default cap hints (import/support). Toolbar create still uses signed-in caps. */
+  const deptCan = (cap: string) => Boolean(caps[cap]);
+
+  /**
+   * Testing `permCan` while view-as: `permIsAdmin()` is false, then check the signed-in
+   * user's caps. Admins who can open dept-view usually have no `create` cap, so sales /
+   * accounting preview shows Import + Template only.
+   */
+  const hasExplicitPerms = Boolean(session?.caps?.length || session?.pages?.length);
+  const sessionCan = (cap: string) => {
+    if (isAdminSelf) return true;
+    if (impersonating) return (session?.caps ?? []).includes(cap);
+    if (!hasExplicitPerms) return true;
+    return (session?.caps ?? []).includes(cap);
+  };
 
   const pageLimit = (() => {
     if (!myDepts.length || !myDepts.every((d) => PAGE_LIMIT_DEPTS[d])) return null;
     return new Set(myDepts.flatMap((d) => PAGE_LIMIT_DEPTS[d]));
   })();
 
+  /** Mirror Testing `permCanSeePage` order while `_impDept` is set. */
   const canSeePage = (rawKey: string): boolean => {
     if (!impersonating) return true;
     const key = pageOfTab(rawKey);
     if (impFloor) return key === "dashboard";
     if (key === "petty") return true;
-    if (key === "support") return permCan("techSupport");
+    // Testing: viewAllPages short-circuit (before page limits) via permCan.
+    if (sessionCan("viewAllPages")) return true;
+    if (key === "support") return sessionCan("techSupport") || deptCan("techSupport");
     if (key === "products" || key === "prodboard" || key === "subcontractors") return true;
     if (key === "warehouse") {
       return inAnyDept(myDepts, ["ฝ่ายผลิต/หน้างาน", "ฝ่ายขาย", "ฝ่ายจัดซื้อ"]);
     }
     if (key === "workpath") {
-      return inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน", "ผู้บริหาร"]);
+      const isPaulEmail = PAUL_APPROVER_EMAILS.some(
+        (email) => email.toLowerCase() === (session?.email ?? "").toLowerCase(),
+      );
+      return isPaulEmail || inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน", "ผู้บริหาร"]);
     }
     if (pageLimit) return pageLimit.has(key);
     if (key === "installers") {
@@ -238,17 +280,33 @@ export function computeDeptView(session: SessionUser | null | undefined, viewKey
     }
     if (key === "commission") return inAnyDept(myDepts, ["ฝ่ายขาย", "ผู้บริหาร"]);
     if (key === "users" || key === "integrations") return false;
-    return presetPages.has(key);
+    // Testing fallthrough: signed-in account pages (not a dept preset allow-list).
+    // Testing's firestore-compat always sets profile.perms = { pages: {}, caps: {} },
+    // so permHasPerms() is always true and an empty pages list denies unlisted pages.
+    return (session?.pages ?? []).includes(key);
   };
 
-  const hideStaffActions = impersonating && myDepts.length > 0 && myDepts.every((d) => d === "ฝ่ายผลิต/หน้างาน" || d === "ฝ่ายจัดซื้อ");
-  const canCreate = impersonating ? permCan("create") && !hideStaffActions : true;
-  const canExport = impersonating ? permCan("export") && !hideStaffActions : true;
-  const canImport = impersonating ? inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน"]) : true;
-  const canSyncSo = !impersonating;
-  const canTemplate = impersonating ? (canImport || permCan("export")) && !hideStaffActions : true;
-  const canManageCustomerFull = impersonating ? permCan("manageCustomers") : true;
+  // Testing: hide create/export/template when every dept is production or purchasing.
+  const hideStaffActions = myDepts.length > 0 && myDepts.every((d) => d === "ฝ่ายผลิต/หน้างาน" || d === "ฝ่ายจัดซื้อ");
+  /**
+   * Toolbar create (QT/SX/SD/SS/SF/Stock): Testing `permCan("create")` uses the signed-in
+   * account's caps while view-as only flips department. Admins who can open dept-view usually
+   * have no `create` on that account, so Testing shows only Import + Template for sales/accounting
+   * view-as. Use session caps (not dept preset) so Web matches that two-button toolbar.
+   */
+  const canCreate = sessionCan("create") && !hideStaffActions;
+  const canExport = sessionCan("export") && !hideStaffActions;
+  // Testing `_canBulkImport`: real admin, or effective dept in sales/accounting/finance.
+  const canImport = isAdminSelf || inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน"]);
+  // Testing `btn-sync-so-status` → permIsAdmin() only (false during view-as).
+  const canSyncSo = isAdminSelf;
+  const canTemplate = (canImport || sessionCan("export")) && !hideStaffActions;
+  // Testing: manageCustomers from signed-in caps only; sales may still edit contacts via dept.
+  const canManageCustomerFull = sessionCan("manageCustomers");
   const canEditCustContacts = canManageCustomerFull || inAnyDept(myDepts, ["ฝ่ายขาย"]);
+  // Testing `canManageSubcontractors`: admin, manageInstallers cap, purchasing, or design.
+  const canManageSubcontractors =
+    isAdminSelf || sessionCan("manageInstallers") || inAnyDept(myDepts, ["ฝ่ายจัดซื้อ", "ฝ่ายออกแบบ"]);
 
   let visibleDashRows: string[] | null = null;
   if (impersonating && myDepts.length && myDepts.every((d) => ROW_CUT[d])) {
@@ -261,7 +319,9 @@ export function computeDeptView(session: SessionUser | null | undefined, viewKey
     else if (myDepts.every((d) => d === "ฝ่ายจัดซื้อ")) findPlaceholderKey = "find_placeholder_purchasing";
   }
 
-  const canSeeAmount = impersonating ? !NO_AMOUNT_DEPTS.includes(impDept) : true;
+  const canSeeAmount = impersonating
+    ? !NO_AMOUNT_DEPTS.includes(impDept)
+    : isAdminSelf || !NO_AMOUNT_DEPTS.includes(sessionDept);
 
   return {
     viewKey: vk,
@@ -280,6 +340,7 @@ export function computeDeptView(session: SessionUser | null | undefined, viewKey
     canSeeUsers: !impersonating,
     canManageCustomerFull,
     canEditCustContacts,
+    canManageSubcontractors,
     findPlaceholderKey,
     visibleDashRows,
     canSeePage,

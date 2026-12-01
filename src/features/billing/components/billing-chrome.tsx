@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { JOB_OWNERS } from "@/constants/order-types";
 import { DEPARTMENTS } from "@/constants/departments";
-import { STAGE_PAGES } from "@/features/billing/legacy/pipeline.legacy";
 import { STAGE_DEPT, getAllSalespeople, workYear } from "@/features/billing/legacy/views.legacy";
 import { useViewData } from "@/shared/queries/view-data.query";
 import { BackupReminder } from "@/features/billing/components/backup-reminder";
@@ -21,7 +20,7 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { downloadCsv, JOB_CSV_TEMPLATE, jobsToCsvRows, parseCsv } from "@/util/csv";
 
 const SELECT_CLASS =
-  "h-auto min-w-[130px] rounded-sm border border-border bg-card px-3 py-2 text-[14px] text-foreground outline-none focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-primary/10";
+  "filter-select h-auto min-w-[140px] rounded-sm border border-border bg-card px-3 py-2 text-[14px] text-foreground outline-none focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-primary/10";
 
 export function BillingChrome() {
   const { t, i18n } = useTranslation("billing");
@@ -60,14 +59,6 @@ export function BillingChrome() {
     "ยกเลิก": "close_cancel",
     "หนี้เสีย": "close_baddebt",
   };
-
-  const groupOptions = useMemo(() => {
-    const groups = new Set<string>();
-    (viewData?.projects ?? []).forEach((project: any) => {
-      groups.add(project.group || "(ไม่ระบุกลุ่ม)");
-    });
-    return [...groups].sort();
-  }, [viewData]);
 
   const deptOptions = useMemo(() => {
     const depts = new Set<string>(DEPARTMENTS);
@@ -202,18 +193,6 @@ export function BillingChrome() {
                 <option key={i + 1} value={String(i + 1)}>{i + 1}. {monthLabels[i]}</option>
               ))}
             </select>
-            <select className={SELECT_CLASS} value={filter.stage || ""} aria-label={t("chrome.filter_stage")} onChange={(event) => setBillingFilter({ stage: event.target.value })}>
-              <option value="">{t("chrome.filter_stage")}</option>
-              {STAGE_PAGES.map((sp) => (
-                <option key={sp.key} value={sp.key}>{t(`board.stage_${sp.key}`)}</option>
-              ))}
-            </select>
-            <select className={SELECT_CLASS} value={filter.group || ""} aria-label={t("chrome.filter_group")} onChange={(event) => setBillingFilter({ group: event.target.value })}>
-              <option value="">{t("chrome.filter_group")}</option>
-              {groupOptions.map((group) => (
-                <option key={group} value={group}>{group}</option>
-              ))}
-            </select>
             <select className={SELECT_CLASS} value={filter.status || ""} aria-label={t("chrome.filter_status")} onChange={(event) => setBillingFilter({ status: event.target.value })}>
               <option value="">{t("chrome.filter_status")}</option>
               <option value="active">{t("chrome.status_active")}</option>
@@ -285,10 +264,10 @@ export function BillingChrome() {
           ))}
         </select>
         {deptView.canExport ? <>
-        <Button type="button" variant="outline" size="sm" onClick={() => exportJobs(false)}>
+        <Button type="button" variant="outline" size="sm" className="whitespace-nowrap" onClick={() => exportJobs(false)}>
           📤 {t("chrome.export_all")}
         </Button>
-        <Button type="button" variant="outline" size="sm" className="border-warning text-warning" onClick={() => exportJobs(true)}>
+        <Button type="button" variant="outline" size="sm" className="whitespace-nowrap border-warning text-warning" onClick={() => exportJobs(true)}>
           📤 {t("chrome.export_open")}
         </Button>
         </> : null}

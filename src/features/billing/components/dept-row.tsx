@@ -25,7 +25,7 @@ export function DeptRow({ row, activeKey, onSelectTile, jobs = [], showAmount = 
       data-tone={row.tone}
       className="dept-row flex flex-nowrap items-start gap-3.5 rounded-[14px] border-[1.5px] border-[var(--dept-border)] bg-[var(--dept-row)] px-3.5 py-3"
     >
-      <div className="flex w-[150px] shrink-0 items-center gap-2 rounded-xl border-[1.5px] border-[var(--dept-border)] bg-[var(--dept-label)] p-2.5">
+      <div className="flex w-[140px] h-[85px] shrink-0 items-center gap-2 rounded-xl border-[1.5px] border-[var(--dept-border)] bg-[var(--dept-label)] p-2.5">
         <span className="text-[22px] leading-none">{row.icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-[13.5px] leading-tight font-extrabold text-[var(--dept-title)]">{t(`dash.row.${row.id}`)}</span>

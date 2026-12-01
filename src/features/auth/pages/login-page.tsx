@@ -3,7 +3,6 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Navigate, useNavigate } from "react-router-dom";
-import { toast } from "sonner";
 import { z } from "zod";
 
 import { AuthCard } from "@/components/common/auth-card";
@@ -38,6 +37,7 @@ export function LoginPage() {
   const { data: session, isLoading } = useSession();
   const [showPassword, setShowPassword] = useState(false);
   const [mode, setMode] = useState<"login" | "signup">("login");
+  const [loginError, setLoginError] = useState<string | null>(null);
   const pending = login.isPending || register.isPending;
 
   const form = useForm<LoginFormValues>({
@@ -51,6 +51,7 @@ export function LoginPage() {
   if (session) return <Navigate to="/billing/dashboard" replace />;
 
   async function onSubmit(values: LoginFormValues) {
+    setLoginError(null);
     try {
       const next = mode === "signup" ? await register.mutateAsync(values) : await login.mutateAsync(values);
       if (next.mustChangePassword) {
@@ -63,18 +64,20 @@ export function LoginPage() {
       }
       navigate("/billing/dashboard", { replace: true });
     } catch (error) {
+      const message = t("login.invalid");
+      setLoginError(message);
       if (error instanceof AuthError) {
-        form.setError("password", { message: t("login.invalid") });
+        form.setError("password", { message });
         return;
       }
-      form.setError("password", { message: t("login.invalid") });
+      form.setError("password", { message });
     }
   }
 
   return (
     <AuthCard title={t("login.title")} titleZh={t("login.title_zh")} subtitle={t("login.subtitle")}>
       <Form {...form}>
-        <form className="flex flex-col gap-1.5 text-left" onSubmit={form.handleSubmit(onSubmit)}>
+        <form className="flex flex-col gap-2 text-left" onSubmit={form.handleSubmit(onSubmit)}>
           <FormField
             control={form.control}
             name="email"
@@ -86,8 +89,12 @@ export function LoginPage() {
                     type="email"
                     autoComplete="username"
                     placeholder={t("login.email_placeholder")}
-                    className={fieldInputClass}
+                    className={`${fieldInputClass} mt-2`}
                     {...field}
+                    onChange={(event) => {
+                      setLoginError(null);
+                      field.onChange(event);
+                    }}
                   />
                 </FormControl>
                 <FormMessage />
@@ -106,8 +113,12 @@ export function LoginPage() {
                       type={showPassword ? "text" : "password"}
                       autoComplete="current-password"
                       placeholder={t("login.password_placeholder")}
-                      className={`${fieldInputClass} pr-11`}
+                      className={`${fieldInputClass} pr-11 mt-2`}
                       {...field}
+                      onChange={(event) => {
+                        setLoginError(null);
+                        field.onChange(event);
+                      }}
                     />
                     <button
                       type="button"
@@ -138,10 +149,10 @@ export function LoginPage() {
           className="text-[12.5px] font-semibold text-primary underline"
           onClick={() => {
             if (!form.getValues("email").trim()) {
-              toast.error(t("login.forgot_need_email"));
+              setLoginError(t("login.forgot_need_email"));
               return;
             }
-            toast.error(t("login.forgot_unavailable"));
+            setLoginError(t("login.forgot_unavailable"));
           }}
         >
           {t("login.forgot")}
@@ -150,7 +161,10 @@ export function LoginPage() {
         <button
           type="button"
           className="text-[12.5px] font-semibold text-primary underline"
-          onClick={() => setMode((value) => (value === "login" ? "signup" : "login"))}
+          onClick={() => {
+            setLoginError(null);
+            setMode((value) => (value === "login" ? "signup" : "login"));
+          }}
         >
           {mode === "login" ? t("login.signup") : t("login.submit")}
         </button>
@@ -160,6 +174,15 @@ export function LoginPage() {
         <br />
         <span className="text-[0.85em] font-medium">{t("login.note_zh")}</span>
       </p>
+      {loginError ? (
+        <div
+          id="login-err-box"
+          role="alert"
+          className="mt-3 rounded-[10px] border-[1.5px] border-[#fca5a5] bg-[#fef2f2] px-3 py-2.5 text-left text-[12.5px] leading-[1.6] break-words whitespace-pre-wrap text-[#b91c1c]"
+        >
+          ❌ {loginError}
+        </div>
+      ) : null}
     </AuthCard>
   );
 }
