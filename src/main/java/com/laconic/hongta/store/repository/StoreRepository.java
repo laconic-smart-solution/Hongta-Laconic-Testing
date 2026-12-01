@@ -11,6 +11,9 @@ public interface StoreRepository {
 
     long count(String collection);
 
+    /** Changes whenever a document in any of these collections is added, saved or deleted. */
+    String version(List<String> collections);
+
     Optional<StoredDoc> find(String collection, String docKey);
 
     void save(String collection, String docKey, String body, String actor);

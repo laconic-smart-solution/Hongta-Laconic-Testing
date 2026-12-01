@@ -74,6 +74,8 @@ public class SecurityConfig {
         configuration.setAllowedOrigins(List.of(
                 "https://hongta-laconic-testing.laconic.co.th",
                 "http://hongta-laconic-testing.laconic.co.th",
+                "https://hongta-laconic-web.laconic.co.th",
+                "http://hongta-laconic-web.laconic.co.th",
                 "http://localhost:5173",
                 "http://127.0.0.1:5173",
                 "http://localhost:8088",

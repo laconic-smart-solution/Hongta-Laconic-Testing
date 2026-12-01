@@ -90,6 +90,17 @@ public class StoreRepositoryWrapper implements StoreRepository {
     }
 
     @Override
+    public String version(List<String> collections) {
+        String sql = """
+                SELECT COLLECTION_NAME, COUNT(*) CNT, MAX(ORA_ROWSCN) SCN
+                  FROM HT_JSON_DOC WHERE COLLECTION_NAME IN (:collections)
+                 GROUP BY COLLECTION_NAME ORDER BY COLLECTION_NAME
+                """;
+        return String.join("|", jdbc.query(sql, new MapSqlParameterSource("collections", collections),
+                (rs, n) -> rs.getString("COLLECTION_NAME") + ":" + rs.getLong("CNT") + ":" + rs.getString("SCN")));
+    }
+
+    @Override
     public Optional<StoredDoc> find(String collection, String docKey) {
         List<StoredDoc> rows = jdbc.query(
                 "SELECT DOC_KEY, BODY FROM HT_JSON_DOC WHERE COLLECTION_NAME = :collection AND DOC_KEY = :docKey",

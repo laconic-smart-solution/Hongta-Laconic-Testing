@@ -2,6 +2,9 @@
 setlocal
 cd /d "%~dp0"
 
+REM ==========================================
+REM Validate project
+REM ==========================================
 if not exist "pom.xml" (
   echo [ERROR] pom.xml not found. Please run this script from Hongta-Laconic-Testing root.
   exit /b 1
@@ -13,6 +16,27 @@ if not exist ".env" (
   exit /b 1
 )
 
+REM ==========================================
+REM Kill existing process on application port
+REM ==========================================
+set "APP_PORT=8088"
+
+echo.
+echo [INFO] Checking port %APP_PORT%...
+
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr /R /C:":%APP_PORT% .*LISTENING"') do (
+  echo [INFO] Port %APP_PORT% is occupied by PID %%a.
+  echo [INFO] Killing process %%a...
+  taskkill /F /PID %%a >nul 2>&1
+)
+
+timeout /t 2 /nobreak >nul
+
+echo [INFO] Port check completed.
+
+REM ==========================================
+REM Configure Java
+REM ==========================================
 if not defined JAVA_HOME (
   if exist "C:\Program Files\Java\jdk-21" (
     set "JAVA_HOME=C:\Program Files\Java\jdk-21"
@@ -27,6 +51,9 @@ if defined JAVA_HOME (
   set "PATH=%JAVA_HOME%\bin;%PATH%"
 )
 
+REM ==========================================
+REM Start Spring Boot
+REM ==========================================
 if exist "mvnw.cmd" (
   echo [INFO] Starting Hongta Laconic Testing...
   call mvnw.cmd spring-boot:run %*

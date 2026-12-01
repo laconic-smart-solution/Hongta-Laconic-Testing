@@ -19,6 +19,7 @@
 
   <properties>
     <java.version>21</java.version>
+    <graalvm.version>24.2.2</graalvm.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <jjwt.version>0.12.6</jjwt.version>
   </properties>
@@ -61,6 +62,18 @@
       <artifactId>jjwt-jackson</artifactId>
       <version>${jjwt.version}</version>
       <scope>runtime</scope>
+    </dependency>
+    <!-- Runs the dashboard card rules (JavaScript) inside the API. -->
+    <dependency>
+      <groupId>org.graalvm.polyglot</groupId>
+      <artifactId>polyglot</artifactId>
+      <version>${graalvm.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.graalvm.polyglot</groupId>
+      <artifactId>js-community</artifactId>
+      <version>${graalvm.version}</version>
+      <type>pom</type>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
