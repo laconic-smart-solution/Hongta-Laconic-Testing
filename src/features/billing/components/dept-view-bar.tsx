@@ -1,7 +1,15 @@
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { DEPT_VIEW_KEYS, deptViewLandingPath, useCanSwitchDeptView, useDeptView } from "@/features/billing/lib/dept-view";
+import {
+  DEPT_VIEW_KEYS,
+  computeDeptView,
+  deptViewLandingPath,
+  useCanSwitchDeptView,
+  useDeptView,
+} from "@/features/billing/lib/dept-view";
+import { useSession } from "@/shared/queries/auth.query";
+import { useStoreDoc } from "@/shared/queries/store.query";
 import { useUiStore } from "@/shared/stores/ui-store";
 
 /** Old client `_DEPT_VIEW_OPTS`: Thai and Chinese together. */
@@ -28,6 +36,8 @@ export function DeptViewBar() {
   const viewDept = useUiStore((state) => state.viewDept);
   const setViewDept = useUiStore((state) => state.setViewDept);
   const { impersonating, impFloor } = useDeptView();
+  const { data: session } = useSession();
+  const { data: profile } = useStoreDoc("userProfiles", session?.id ?? "", canSwitch);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const asOld = i18n.language === "original" || OLD_SCREENS.includes(pathname);
@@ -37,7 +47,7 @@ export function DeptViewBar() {
 
   function onPick(key: string) {
     setViewDept(key);
-    navigate(deptViewLandingPath(key));
+    navigate(deptViewLandingPath(computeDeptView(session, key, profile)));
   }
 
   return (
