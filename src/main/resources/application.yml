@@ -29,6 +29,9 @@ server:
 
 hongta:
   super-admins: ${HONGTA_SUPER_ADMINS:}
+  dashboard:
+    # "Today" in the card rules is this time zone's date.
+    time-zone: ${HONGTA_DASHBOARD_TIME_ZONE:Asia/Bangkok}
   jwt:
     secret: ${HONGTA_JWT_SECRET}
     ttl-minutes: ${HONGTA_JWT_TTL_MINUTES:720}
