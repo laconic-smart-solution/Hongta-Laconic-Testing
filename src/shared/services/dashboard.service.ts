@@ -1,5 +1,5 @@
-import { httpClient } from "@/app/api/http-client";
-import { computeLegacyHomeTodos, type LegacyTile } from "@/features/billing/legacy/home-todos.legacy";
+import { httpClient, type PageResult } from "@/app/api/http-client";
+import type { LegacyTile } from "@/features/billing/legacy/home-todos.legacy";
 
 export type DeptTone = "mine" | "sales" | "purchasing" | "production" | "accounting" | "management";
 export type TileTone = "info" | "success" | "warning" | "destructive" | "primary" | "accent";
@@ -15,13 +15,11 @@ export interface DashboardTile {
   note?: string;
   tone: TileTone;
   isTotal?: boolean;
+  /** Kept empty on the summary API; card detail loads projects by key. */
   jobIds: string[];
-  /** Testing card colour (hex) — drives the tile tint exactly like Testing. */
   color?: string;
-  /** Testing's dim rule (count 0 and not a total/meeting/approval/mail/rush card). */
   dim?: boolean;
   kind?: TileKind;
-  /** meeting: handed off today · rush: total jobs. */
   sub?: number | null;
   late?: number;
   reqN?: number;
@@ -38,29 +36,49 @@ export interface DashboardRow {
   tiles: DashboardTile[];
 }
 
-/** Light copy of a Testing project document, for the tile drill-down list. */
-export interface DashboardDoc {
-  id: string;
-  qtNo: string;
-  soNo: string;
-  customer: string;
-  owner: string;
-  value: number;
-}
-
 export interface DashboardOverview {
   openCount: number;
   openAmount: number;
   closedCount: number;
   canSeeAmount: boolean;
   rows: DashboardRow[];
-  docs: Record<string, DashboardDoc>;
+  years: string[];
+  owners: string[];
 }
 
 export interface DashboardFilter {
   year?: string;
   month?: string;
   owner?: string;
+}
+
+/** One row from `/api/v1/dashboard/cards/{key}/projects`. */
+export interface DashboardCardProject {
+  id: string;
+  year: string;
+  month: string;
+  docNo: string;
+  soNo: string;
+  qtNo: string;
+  ivNo: string;
+  biNo: string;
+  customer: string;
+  owner: string;
+  group: string;
+  branch: string;
+  amount: number;
+  status: string;
+  notes: string;
+  where: string;
+  stuckDays: number;
+  overDays: number;
+  installDate: string;
+  installDone: boolean;
+  installLate: boolean;
+}
+
+export interface DashboardSearchHit extends DashboardCardProject {
+  cards: string[];
 }
 
 type StoreDoc = Record<string, unknown> & { id: string };
@@ -78,6 +96,79 @@ interface MeRaw {
   paul?: boolean;
   pages?: string[];
   caps?: string[];
+}
+
+interface ApiTile {
+  key: string;
+  emoji?: string;
+  title?: string;
+  color?: string;
+  all?: boolean;
+  dim?: boolean;
+  kind?: TileKind;
+  count?: number;
+  amount?: number;
+  sub?: number | null;
+  late?: number;
+  reqN?: number;
+  tileNote?: string;
+  rowBreak?: boolean;
+  docFlowLink?: boolean;
+}
+
+interface ApiRow {
+  dep: string;
+  hidden?: boolean;
+  tiles?: ApiTile[];
+}
+
+interface ApiSummary {
+  openCount?: number;
+  openAmount?: number;
+  closedCount?: number;
+  canSeeAmount?: boolean;
+  rows?: ApiRow[];
+  years?: string[];
+  owners?: string[];
+}
+
+const ROW_META: Record<string, { id: string; tone: DeptTone; icon: string }> = {
+  sales: { id: "sales", tone: "sales", icon: "①" },
+  purchasing: { id: "purchasing", tone: "purchasing", icon: "②" },
+  production: { id: "production", tone: "production", icon: "③" },
+  accounting: { id: "accounting", tone: "accounting", icon: "④" },
+  management: { id: "management", tone: "management", icon: "👑" },
+};
+
+function filterParams(filter: DashboardFilter = {}, viewDept = "") {
+  return {
+    year: filter.year || undefined,
+    month: filter.month || undefined,
+    owner: filter.owner || undefined,
+    viewDept: viewDept || undefined,
+  };
+}
+
+function toTile(tile: ApiTile): DashboardTile {
+  return {
+    key: tile.key,
+    emoji: tile.emoji ?? "",
+    title: tile.title || tile.key,
+    count: tile.count ?? 0,
+    amount: tile.amount ?? 0,
+    tone: "info",
+    isTotal: tile.all,
+    jobIds: [],
+    color: tile.color,
+    dim: tile.dim,
+    kind: tile.kind,
+    sub: tile.sub,
+    late: tile.late,
+    reqN: tile.reqN,
+    rowBreak: tile.rowBreak,
+    docFlowLink: tile.docFlowLink,
+    note: tile.tileNote,
+  };
 }
 
 /** Same read as Testing's firestore-compat `load(name)`: one page of up to 5000 rows, id stringified. */
@@ -130,90 +221,80 @@ export async function loadCurrentUser() {
   return { uid, email: me.email, name: me.displayName || me.email, profile };
 }
 
-const ROW_META: Record<string, { id: string; tone: DeptTone; icon: string }> = {
-  sales: { id: "sales", tone: "sales", icon: "①" },
-  purchasing: { id: "purchasing", tone: "purchasing", icon: "②" },
-  production: { id: "production", tone: "production", icon: "③" },
-  accounting: { id: "accounting", tone: "accounting", icon: "④" },
-  management: { id: "management", tone: "management", icon: "👑" },
-};
-
-function toTile(tile: LegacyTile): DashboardTile {
-  return {
-    key: tile.key,
-    emoji: tile.emoji ?? "",
-    title: tile.key,
-    count: tile.count ?? 0,
-    amount: tile.amount ?? 0,
-    tone: "info",
-    isTotal: tile.all,
-    jobIds: tile.jobIds ?? [],
-    color: tile.color,
-    dim: tile.dim,
-    kind: tile.kind,
-    sub: tile.sub,
-    late: tile.late,
-    reqN: tile.reqN,
-    rowBreak: tile.rowBreak,
-    docFlowLink: tile.docFlowLink,
-  };
-}
-
-function str(value: unknown) {
-  return value == null ? "" : String(value);
-}
-
-function toDoc(project: StoreDoc): DashboardDoc {
-  const stages = (project.stages ?? {}) as Record<string, { docNumber?: unknown } | undefined>;
-  return {
-    id: project.id,
-    qtNo: str(stages.QT?.docNumber) || str(project.qtNumber) || project.id,
-    soNo: str(stages.SO?.docNumber),
-    customer: str(project.customer) || str(project.customerName),
-    owner: str(project.primaryOwner),
-    value: Number(project.value) || 0,
-  };
-}
-
 /**
- * Home dashboard = Testing's `renderHomeTodos`, computed from the same documents Testing reads
- * (store collections `projects`, `customers`, `groups`, `users`, `creditNoteWait`) with the
- * verbatim legacy card engine. Read-only GETs; no backend change.
+ * Home dashboard counts from Testing's card engine (`GET /api/v1/dashboard/summary`).
+ * No project documents are downloaded for the card grid.
  */
 export async function getDashboard(filter: DashboardFilter = {}, viewDept = ""): Promise<DashboardOverview> {
-  const [projects, customers, groups, creditNoteWait, currentUser] = await Promise.all([
-    loadCollection("projects"),
-    loadCollectionSafe("customers"),
-    loadCollectionSafe("groups"),
-    loadCollectionSafe("creditNoteWait"),
-    loadCurrentUser(),
-  ]);
-  const result = computeLegacyHomeTodos({ projects, customers, groups, creditNoteWait, currentUser, filters: filter, viewDept });
+  const { data } = await httpClient.get<ApiSummary>("/api/v1/dashboard/summary", {
+    params: filterParams(filter, viewDept),
+    timeout: 120_000,
+  });
 
   const mine: DashboardTile[] = [];
   const rows: DashboardRow[] = [];
-  result.rows.forEach((row) => {
+  (data?.rows ?? []).forEach((row) => {
     if (row.hidden) return;
+    const tiles = (row.tiles ?? []).map(toTile);
     if (row.dep === "meeting" || row.dep === "approval") {
-      mine.push(...row.tiles.map(toTile));
+      mine.push(...tiles);
       return;
     }
     const meta = ROW_META[row.dep];
     if (!meta) return;
-    rows.push({ ...meta, title: meta.id, subtitle: "", tiles: row.tiles.map(toTile) });
-  });
-
-  const docs: Record<string, DashboardDoc> = {};
-  projects.forEach((project) => {
-    docs[project.id] = toDoc(project);
+    rows.push({ ...meta, title: meta.id, subtitle: "", tiles });
   });
 
   return {
-    openCount: result.sysTotal.count,
-    openAmount: result.sysTotal.amount,
-    closedCount: result.sysTotal.closed,
-    canSeeAmount: result.canSeeAmount,
+    openCount: data?.openCount ?? 0,
+    openAmount: data?.openAmount ?? 0,
+    closedCount: data?.closedCount ?? 0,
+    canSeeAmount: Boolean(data?.canSeeAmount),
     rows: [{ id: "mine", tone: "mine", icon: "🗓️", title: "mine", subtitle: "", tiles: mine }, ...rows],
-    docs,
+    years: (data?.years ?? []).map(String),
+    owners: (data?.owners ?? []).map(String),
   };
+}
+
+export async function getDashboardCardPage(
+  key: string,
+  filter: DashboardFilter = {},
+  viewDept = "",
+  page = 1,
+  size = 50,
+  q = "",
+): Promise<PageResult<DashboardCardProject>> {
+  const { data } = await httpClient.get<PageResult<DashboardCardProject>>(
+    `/api/v1/dashboard/cards/${encodeURIComponent(key)}/projects`,
+    {
+      params: { ...filterParams(filter, viewDept), page, size, q: q || undefined },
+      timeout: 120_000,
+    },
+  );
+  return {
+    items: data?.items ?? [],
+    total: data?.total ?? 0,
+    page: data?.page ?? page,
+    size: data?.size ?? size,
+  };
+}
+
+export async function searchDashboard(
+  filter: DashboardFilter = {},
+  viewDept = "",
+  q: string,
+  opts: { row?: string; card?: string; limit?: number } = {},
+): Promise<DashboardSearchHit[]> {
+  if (!q.trim()) return [];
+  const { data } = await httpClient.get<DashboardSearchHit[]>("/api/v1/dashboard/search", {
+    params: {
+      ...filterParams(filter, viewDept),
+      q,
+      row: opts.row || undefined,
+      card: opts.card || undefined,
+      limit: opts.limit ?? 25,
+    },
+    timeout: 120_000,
+  });
+  return data ?? [];
 }
