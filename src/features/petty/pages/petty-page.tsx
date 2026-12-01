@@ -2,7 +2,7 @@ import { useEffect } from "react";
 
 import { useDeptView } from "@/features/billing/lib/dept-view";
 import { renderPetty, stopPetty } from "@/features/petty/legacy/petty-cash.legacy";
-import { loadGoogleIdentity } from "@/features/petty/legacy/petty-drive.legacy";
+import { bindDriveButton, loadGoogleIdentity } from "@/features/petty/legacy/petty-drive.legacy";
 import { _viewImg, setPettyContext } from "@/features/petty/legacy/petty-runtime.legacy";
 import { useSession } from "@/shared/queries/auth.query";
 import { useStaffUsers } from "@/shared/queries/staff-user.query";
@@ -13,6 +13,7 @@ import "@/styles/petty-legacy.css";
  * Like the old screen it shows Thai and Chinese together in every language.
  */
 export function PettyPage() {
+  useEffect(() => bindDriveButton(), []);
   const { data: session } = useSession();
   const usersQ = useStaffUsers();
   const { impDept, impersonating } = useDeptView();
