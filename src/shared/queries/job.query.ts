@@ -20,15 +20,16 @@ export const jobKeys = {
   detail: (id: string) => [...jobKeys.all, "detail", id] as const,
 };
 
-export function useJobs() {
+export function useJobs(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: jobKeys.list(),
     queryFn: listJobs,
+    enabled: options?.enabled ?? true,
   });
 }
 
-export function useFilteredJobs() {
-  const query = useJobs();
+export function useFilteredJobs(options?: { enabled?: boolean }) {
+  const query = useJobs(options);
   const filter = useUiStore((state) => state.billingFilter);
   const data = useMemo(() => filterJobs(query.data, filter), [filter, query.data]);
   return { ...query, data, all: query.data };

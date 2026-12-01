@@ -709,4 +709,31 @@ function daysInCurrentStage(p) {
 
 function setViewData(d) { if (d.projects) projects = d.projects; if (d.users) allUsers = d.users; if (d.currentUser) currentUser = d.currentUser; if (d.customers) customers = d.customers; if (d.groups) groups = d.groups; }
 
-export { COMM_META, COMM_WARN_DAYS, WF_META, STAGES, STAGE_DEPT, EVENT_LABEL, _commMonthlyData, _commPeriodDefault, _isParkedTracking, _myDepts, _ownerGroups, _ownerIsMe, _ownerMatch, calcWFProgress, canSeeAmount, canSeeCommission, canSeeCommissionSummary, commissionStatus, daysInCurrentStage, displayDate, displayYear, docLabel, findCustomerByCode, getAllSalespeople, getOwnerName, isOutstandingTracking, monthOf, passYearMonth, permIsAdmin, projectNeedsCapex, projectNeedsGR, projectNeedsMail, wfHasBI, wfIsDone, wfPhasesOf, wfSearchHaystack, workYear, setViewData };
+/** Sync Testing `_setViewDept` into this module's `_impDept` / profile.department. */
+const _DEPT_VIEW_MAP = { sales: "ฝ่ายขาย", purchasing: "ฝ่ายจัดซื้อ", production: "ฝ่ายผลิต/หน้างาน", accounting: "ฝ่ายบัญชี", design: "ฝ่ายออกแบบ", it: "ฝ่ายไอที" };
+function setViewDeptImpersonation(viewKey) {
+  if (!currentUser) currentUser = { profile: {} };
+  if (!currentUser.profile) currentUser.profile = {};
+  if (_realDept === null) _realDept = currentUser.profile.department || "";
+  if (viewKey === "floor") {
+    currentUser.profile.department = "ฝ่ายผลิต/หน้างาน";
+    _impDept = "ฝ่ายผลิต/หน้างาน";
+    _impFloor = true;
+    _viewKey = "floor";
+    return;
+  }
+  _impFloor = false;
+  const th = _DEPT_VIEW_MAP[viewKey] || "";
+  if (th) {
+    currentUser.profile.department = th;
+    _impDept = th;
+    _viewKey = viewKey;
+  } else {
+    currentUser.profile.department = _realDept;
+    _impDept = "";
+    _realDept = null;
+    _viewKey = "";
+  }
+}
+
+export { COMM_META, COMM_WARN_DAYS, WF_META, STAGES, STAGE_DEPT, EVENT_LABEL, _commMonthlyData, _commPeriodDefault, _isParkedTracking, _myDepts, _ownerGroups, _ownerIsMe, _ownerMatch, calcWFProgress, canSeeAmount, canSeeCommission, canSeeCommissionSummary, commissionStatus, daysInCurrentStage, displayDate, displayYear, docLabel, findCustomerByCode, getAllSalespeople, getOwnerName, isOutstandingTracking, monthOf, passYearMonth, permIsAdmin, projectNeedsCapex, projectNeedsGR, projectNeedsMail, wfHasBI, wfIsDone, wfPhasesOf, wfSearchHaystack, workYear, setViewData, setViewDeptImpersonation };

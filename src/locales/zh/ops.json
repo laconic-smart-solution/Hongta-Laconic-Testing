@@ -40,9 +40,16 @@
   "subs": {
     "crumb": "分包商/供应商",
     "title": "📦 分包商/供应商名单",
-    "sub": "外协加工 — 与安装师傅分开管理",
+    "sub": "外包(喷绘/印刷/腐蚀/吸塑等)分包商 — 跟安装师傅分开管理",
     "add": "添加分包商",
-    "search": "🔍 搜索 姓名 / 电话 / 类型"
+    "search": "🔍 搜索 名字/电话/类型",
+    "col_name": "名字/公司",
+    "col_phone": "电话",
+    "col_type": "做什么/类型",
+    "col_note": "备注",
+    "col_actions": "操作",
+    "edit_btn": "✏️ 编辑",
+    "empty": "暂无分包商 — 按\"添加分包商\"开始"
   },
   "products": {
     "crumb": "产品库",
@@ -71,10 +78,10 @@
     "avg_q": "全路径",
     "avg_install": "等待安装",
     "status_wait_install": "未安装",
-    "status_wait_qt": "等签 QT",
+    "status_wait_qt": "等老板签 QT",
     "status_wait_iv": "等开 IV",
     "status_done": "已完成",
-    "status_credit": "有贷项通知",
+    "status_credit": "信用单",
     "days": "{{count}} 天",
     "top5": "前5名",
     "kpi_done": "✅ 已完成",

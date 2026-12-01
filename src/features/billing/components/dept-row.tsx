@@ -4,7 +4,6 @@ import { useNavigate } from "react-router-dom";
 import { DeptSearch } from "@/features/billing/components/dept-search";
 import { TodoTile } from "@/features/billing/components/todo-tile";
 import type { DashboardRow } from "@/shared/services/dashboard.service";
-import type { Job } from "@/shared/services/job.service";
 
 const SEARCH_ROWS = ["sales", "purchasing", "production", "accounting"];
 
@@ -12,11 +11,10 @@ interface DeptRowProps {
   row: DashboardRow;
   activeKey?: string;
   onSelectTile: (key: string) => void;
-  jobs?: Job[];
   showAmount?: boolean;
 }
 
-export function DeptRow({ row, activeKey, onSelectTile, jobs = [], showAmount = true }: DeptRowProps) {
+export function DeptRow({ row, activeKey, onSelectTile, showAmount = true }: DeptRowProps) {
   const { t, i18n } = useTranslation("billing");
   const navigate = useNavigate();
   const showSub = i18n.language === "th";
@@ -25,7 +23,7 @@ export function DeptRow({ row, activeKey, onSelectTile, jobs = [], showAmount = 
       data-tone={row.tone}
       className="dept-row flex flex-nowrap items-start gap-3.5 rounded-[14px] border-[1.5px] border-[var(--dept-border)] bg-[var(--dept-row)] px-3.5 py-3"
     >
-      <div className="flex w-[150px] shrink-0 items-center gap-2 rounded-xl border-[1.5px] border-[var(--dept-border)] bg-[var(--dept-label)] p-2.5">
+      <div className="flex w-[140px] h-[85px] shrink-0 items-center gap-2 rounded-xl border-[1.5px] border-[var(--dept-border)] bg-[var(--dept-label)] p-2.5">
         <span className="text-[22px] leading-none">{row.icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-[13.5px] leading-tight font-extrabold text-[var(--dept-title)]">{t(`dash.row.${row.id}`)}</span>
@@ -39,7 +37,7 @@ export function DeptRow({ row, activeKey, onSelectTile, jobs = [], showAmount = 
             : "grid min-w-0 flex-1 grid-cols-[repeat(9,minmax(0,1fr))] items-stretch gap-3.5"
         }
       >
-        {SEARCH_ROWS.includes(row.id) ? <DeptSearch row={row} jobs={jobs} onSelectTile={onSelectTile} /> : null}
+        {SEARCH_ROWS.includes(row.id) ? <DeptSearch row={row} onSelectTile={onSelectTile} /> : null}
         {row.tiles.length === 0 && row.id !== "mine" ? (
           <span className="text-[13px] text-slate-300">{t("dash.row_empty")}</span>
         ) : null}

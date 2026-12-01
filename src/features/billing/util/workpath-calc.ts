@@ -24,6 +24,10 @@ export interface WpNode {
   ic: string;
   kind: WpKind;
   src?: string;
+  /** Testing `_WP_NODES[].t` — short Thai title for flow/summary cards. */
+  t: string;
+  /** Testing `_WP_NODES[].z` — short Chinese title. */
+  z: string;
 }
 
 /** Testing `_WP_DEPTS` (colours verbatim). */
@@ -34,48 +38,48 @@ export const WP_DEPTS: WpDept[] = [
   { k: "accounting", c: "#7c3aed", tint: "#faf5ff", soft: "#ddd6fe" },
 ];
 
-/** Testing `_WP_NODES` (order, icon, kind, src verbatim; titles come from i18n by key). */
+/** Testing `_WP_NODES` (order, icon, kind, src, short t/z titles verbatim). */
 export const WP_NODES: WpNode[] = [
-  { dep: "sales", key: "s-qtfollow", ic: "📞", kind: "view" },
-  { dep: "sales", key: "s-prodhandoff", ic: "📦", kind: "recv" },
-  { dep: "sales", key: "s-install", ic: "🗓", kind: "view" },
-  { dep: "sales", key: "s-condreturn", ic: "📋", kind: "view" },
-  { dep: "sales", key: "s-ret", ic: "↩", kind: "view" },
-  { dep: "sales", key: "s-soedit", ic: "✏", kind: "approve" },
-  { dep: "sales", key: "s-aftersales", ic: "🔧", kind: "view" },
-  { dep: "sales", key: "s-cancelpending", ic: "⏳", kind: "view" },
-  { dep: "sales", key: "s-rest", src: "s-all", ic: "📋", kind: "view" },
-  { dep: "production", key: "p-recv", ic: "📥", kind: "recv" },
-  { dep: "production", key: "p-torun", ic: "⏱", kind: "recv" },
-  { dep: "production", key: "p-making", ic: "🏭", kind: "recv" },
-  { dep: "production", key: "p-done", ic: "🏁", kind: "view" },
-  { dep: "production", key: "p-condret", ic: "↩", kind: "view" },
-  { dep: "production", key: "p-rework", ic: "🔧", kind: "view" },
-  { dep: "production", key: "p-ret", ic: "🔙", kind: "view" },
-  { dep: "production", key: "p-stock", ic: "📦", kind: "view" },
-  { dep: "production", key: "p-design", ic: "📐", kind: "view" },
-  { dep: "purchasing", key: "pu-toassign", ic: "🧰", kind: "view" },
-  { dep: "purchasing", key: "pu-datealert", ic: "🔁", kind: "view" },
-  { dep: "purchasing", key: "pu-fill", ic: "💵", kind: "view" },
-  { dep: "purchasing", key: "pu-assigned", ic: "🚚", kind: "view" },
-  { dep: "purchasing", key: "pu-settle", ic: "🧮", kind: "view" },
-  { dep: "purchasing", key: "pu-settled", ic: "💸", kind: "view" },
-  { dep: "purchasing", key: "pu-taxdocs", ic: "🧾", kind: "view" },
-  { dep: "accounting", key: "a-accept", ic: "📥", kind: "approve" },
-  { dep: "accounting", key: "a-ivwait", ic: "🧾", kind: "entry" },
-  { dep: "accounting", key: "a-ivdone", ic: "📤", kind: "view" },
-  { dep: "accounting", key: "a-capex", ic: "💰", kind: "view" },
-  { dep: "accounting", key: "a-bi", ic: "💳", kind: "entry" },
-  { dep: "accounting", key: "a-bi-bad", ic: "🚧", kind: "view" },
-  { dep: "accounting", key: "a-re", ic: "🏦", kind: "entry" },
-  { dep: "accounting", key: "a-aging", ic: "📊", kind: "view" },
-  { dep: "accounting", key: "a-blacklist", ic: "🚫", kind: "view" },
-  { dep: "accounting", key: "a-debt-month", ic: "📅", kind: "view" },
-  { dep: "accounting", key: "a-debt-notdue", ic: "⏳", kind: "view" },
-  { dep: "accounting", key: "a-debt", ic: "📌", kind: "view" },
-  { dep: "accounting", key: "a-park", ic: "⏳", kind: "view" },
-  { dep: "accounting", key: "a-cancelpending", ic: "⚠", kind: "view" },
-  { dep: "accounting", key: "a-ret", ic: "🔙", kind: "view" },
+  { dep: "sales", key: "s-qtfollow", t: "QT รอลูกค้ายืนยัน", z: "待客户确认", ic: "📞", kind: "view" },
+  { dep: "sales", key: "s-prodhandoff", t: "ผลิตเสร็จ รอรับงาน", z: "生产完成待接收", ic: "📦", kind: "recv" },
+  { dep: "sales", key: "s-install", t: "รอนัดติดตั้ง", z: "待协调安装", ic: "🗓", kind: "view" },
+  { dep: "sales", key: "s-condreturn", t: "รอยืนยันเงื่อนไข(ตีกลับ)", z: "待确认条件", ic: "📋", kind: "view" },
+  { dep: "sales", key: "s-ret", t: "ถูกตีกลับมาขาย", z: "退回业务", ic: "↩", kind: "view" },
+  { dep: "sales", key: "s-soedit", t: "ขอแก้ไข SO", z: "修改SO申请", ic: "✏", kind: "approve" },
+  { dep: "sales", key: "s-aftersales", t: "งานซ่อมหลังติดตั้ง", z: "售后整改", ic: "🔧", kind: "view" },
+  { dep: "sales", key: "s-cancelpending", t: "รอยกเลิก", z: "待取消", ic: "⏳", kind: "view" },
+  { dep: "sales", key: "s-rest", src: "s-all", t: "SO เปิดแล้ว กำลังดำเนินการ", z: "销售处理中", ic: "📋", kind: "view" },
+  { dep: "production", key: "p-recv", t: "รอรับงาน", z: "待接收", ic: "📥", kind: "recv" },
+  { dep: "production", key: "p-torun", t: "รับแล้ว รอผลิต", z: "已接收待生产", ic: "⏱", kind: "recv" },
+  { dep: "production", key: "p-making", t: "กำลังผลิต", z: "生产中", ic: "🏭", kind: "recv" },
+  { dep: "production", key: "p-done", t: "ผลิตเสร็จ ส่งต่อ", z: "生产完成移交", ic: "🏁", kind: "view" },
+  { dep: "production", key: "p-condret", t: "ตีกลับมีเงื่อนไข", z: "条件退回", ic: "↩", kind: "view" },
+  { dep: "production", key: "p-rework", t: "แก้ไข/ทำใหม่ รอจัดคิว", z: "整改待派工", ic: "🔧", kind: "view" },
+  { dep: "production", key: "p-ret", t: "ถูกตีกลับมาผลิต", z: "退回生产", ic: "🔙", kind: "view" },
+  { dep: "production", key: "p-stock", t: "สต๊อก สินค้าเหลือ/คืน", z: "库存", ic: "📦", kind: "view" },
+  { dep: "production", key: "p-design", t: "แฟ้มแบบงาน", z: "设计文件档案", ic: "📐", kind: "view" },
+  { dep: "purchasing", key: "pu-toassign", t: "รอจัดช่าง", z: "待排师傅", ic: "🧰", kind: "view" },
+  { dep: "purchasing", key: "pu-datealert", t: "เปลี่ยนวัน รอจัดช่างใหม่", z: "改期待重排", ic: "🔁", kind: "view" },
+  { dep: "purchasing", key: "pu-fill", t: "กรอกค่าติดตั้ง", z: "填安装费", ic: "💵", kind: "view" },
+  { dep: "purchasing", key: "pu-assigned", t: "จัดช่างแล้ว รอติดตั้ง", z: "已排师傅待安装", ic: "🚚", kind: "view" },
+  { dep: "purchasing", key: "pu-settle", t: "สรุปจ่ายค่าติดตั้ง", z: "安装费结算", ic: "🧮", kind: "view" },
+  { dep: "purchasing", key: "pu-settled", t: "ส่งบัญชีแล้ว รอจ่าย", z: "已交会计待付款", ic: "💸", kind: "view" },
+  { dep: "purchasing", key: "pu-taxdocs", t: "ตามใบกำกับภาษี+ใบเสร็จ", z: "追税票+收据", ic: "🧾", kind: "view" },
+  { dep: "accounting", key: "a-accept", t: "รอรับงานเข้าบัญชี", z: "待接受放单", ic: "📥", kind: "approve" },
+  { dep: "accounting", key: "a-ivwait", t: "รอออก IV", z: "待开IV", ic: "🧾", kind: "entry" },
+  { dep: "accounting", key: "a-ivdone", t: "ออก IV รอวางบิล", z: "已开IV待放单", ic: "📤", kind: "view" },
+  { dep: "accounting", key: "a-capex", t: "Capex ตามจนออกใบเสร็จ RE", z: "Capex跟到开RE为止", ic: "💰", kind: "view" },
+  { dep: "accounting", key: "a-bi", t: "วางบิล รอรับเงิน", z: "已开BI待收款", ic: "💳", kind: "entry" },
+  { dep: "accounting", key: "a-bi-bad", t: "วางบิลแล้ว ข้อมูลไม่ครบ", z: "已放单·资料不全", ic: "🚧", kind: "view" },
+  { dep: "accounting", key: "a-re", t: "ออก RE รอปิดงาน", z: "已开RE待结案", ic: "🏦", kind: "entry" },
+  { dep: "accounting", key: "a-aging", t: "ตารางอายุหนี้", z: "账龄表", ic: "📊", kind: "view" },
+  { dep: "accounting", key: "a-blacklist", t: "ลูกค้าแบล็คลิสต์ (ไม่จ่ายเงิน)", z: "黑名单客户", ic: "🚫", kind: "view" },
+  { dep: "accounting", key: "a-debt-month", t: "หนี้รายเดือน (69+)", z: "按月应收", ic: "📅", kind: "view" },
+  { dep: "accounting", key: "a-debt-notdue", t: "หนี้รายเดือน (69+) ยังไม่ถึงกำหนด", z: "按月应收·未到期", ic: "⏳", kind: "view" },
+  { dep: "accounting", key: "a-debt", t: "ตามหนี้เก่า (ก่อน 69)", z: "追旧账", ic: "📌", kind: "view" },
+  { dep: "accounting", key: "a-park", t: "รอเก็บเงิน (หนี้เก่า)", z: "等待收款", ic: "⏳", kind: "view" },
+  { dep: "accounting", key: "a-cancelpending", t: "รอยกเลิก—ออก CN", z: "待取消·开CN", ic: "⚠", kind: "view" },
+  { dep: "accounting", key: "a-ret", t: "ถูกตีกลับบัญชี", z: "退回会计", ic: "🔙", kind: "view" },
 ];
 
 export const WP_NEAR = 7;

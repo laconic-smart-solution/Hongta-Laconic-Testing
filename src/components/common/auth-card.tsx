@@ -20,11 +20,13 @@ export function AuthCard({ title, titleZh, subtitle, className, children }: Auth
         <img
           src="/logo.jpg"
           alt={t("login.title")}
-          className="mx-auto mb-3 size-20 rounded-[14px] object-cover shadow-brand"
+          className="mx-auto mb-3 size-24 rounded-[14px] object-cover shadow-brand"
         />
         <h1 className="mt-2.5 mb-1 text-[22px] font-semibold text-foreground">
-          {title}{" "}
-          {titleZh ? <span className="text-[0.85em] font-medium text-muted-foreground">{titleZh}</span> : null}
+          {title}
+          {titleZh && titleZh !== title ? (
+            <span className="zh ml-1 text-[0.85em] font-medium text-muted-foreground">{titleZh}</span>
+          ) : null}
         </h1>
         <p className="m-0 text-[13px] text-muted-foreground">{subtitle}</p>
       </div>

@@ -87,6 +87,11 @@
   --doc-ss: #0891b2;
   --doc-sf: #16a34a;
   --doc-stock: #854d0e;
+  --bg: var(--background);
+  --text: var(--foreground);
+  --text-muted: var(--muted-foreground);
+  --danger: var(--destructive);
+  --shadow: var(--shadow-app);
 }
 
 .dark {
@@ -265,6 +270,9 @@
   .todo-tile[data-key="a-park"] { --tile: #d97706; }
   .todo-tile[data-key="a-legal"] { --tile: #b45309; }
   .todo-tile[data-key="a-fixlog"] { --tile: #7c3aed; }
+
+/* Old client placement: the bar spans the full width directly under the menus. */
+.dept-view-bar.is-old { margin: -1.25rem -1.25rem 30px; }
 
 /* Dept view bar — Testing #dept-view-bar. */
   .dept-view-bar {
@@ -1676,7 +1684,9 @@
 .breadcrumb{ font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
 .breadcrumb b{ color: var(--text); font-weight: 600; }
 .page-h{ margin: 0; font-size: 22px; font-weight: 700; color: var(--text); }
+.page-h .zh{ font-size: 0.78em; font-weight: 500; color: var(--text-muted); margin-left: 4px; }
 .page-h-sub{ font-size: 13px; color: var(--text-muted); margin-top: 2px; }
+.app-table th .zh-inline{ font-size: 10px; font-weight: 400; color: var(--text-muted); opacity: 0.85; }
 
 .stage-overview-grid{
   display: grid;
@@ -1995,6 +2005,11 @@
   --doc-ss: #0891b2;
   --doc-sf: #16a34a;
   --doc-stock: #854d0e;
+  --bg: var(--background);
+  --text: var(--foreground);
+  --text-muted: var(--muted-foreground);
+  --danger: var(--destructive);
+  --shadow: var(--shadow-app);
 }
 
 .dark {
@@ -3618,7 +3633,13 @@
   top: 64px;
   z-index: 40;
   box-shadow: 0 1px 3px rgba(0,0,0,.04);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
+.sub-tabs::-webkit-scrollbar { height: 3px; }
+.sub-tabs::-webkit-scrollbar-track { background: transparent; }
+.sub-tabs::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+.sub-tabs::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 .sub-tabs .tab-btn {
   background: transparent;
   padding: 7px 14px;
@@ -3646,13 +3667,14 @@
 }
 .dash-card-header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .dash-card-header h3 { margin: 0; font-size: 14px; font-weight: 800; }
+.dash-card-header h3 .zh { font-size: 0.85em; font-weight: 500; color: var(--text-muted); margin-left: 4px; }
 .dash-card-sub { font-size: 11px; color: var(--text-muted); }
 .dash-grid-3 { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 14px; margin-bottom: 14px; }
 @media (max-width: 1100px) { .dash-grid-3 { grid-template-columns: 1fr; } }
-.dist-bars { display: flex; flex-direction: column; gap: 8px; }
-.dist-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
-.dist-bar { height: 8px; background: var(--bg); border-radius: 99px; overflow: hidden; margin-top: 4px; }
-.dist-fill { height: 100%; border-radius: 99px; }
+.dist-bars { display: flex; flex-direction: column; gap: 12px; }
+.dist-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
+.dist-bar { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+.dist-fill { height: 100%; border-radius: 4px; }
 .qr-days-pill { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: #fee2e2; color: #b91c1c; white-space: nowrap; }
 .qr-calc-box {
   background: linear-gradient(135deg, #f0fdf4, #ecfdf5);
@@ -3689,6 +3711,9 @@
 .qrd-grid-compact { gap: 10px !important; display: grid; grid-template-columns: 1fr 1fr 1fr; }
 @media (max-width: 1100px) { .qrd-grid-compact { grid-template-columns: 1fr; } }
 .qrd-list-compact { font-size: 12.5px; }
+.qrd-bars-compact > div { margin-bottom: 6px !important; }
+.qrd-bars-compact .dist-meta { font-size: 11px !important; }
+.qrd-bars-compact .dist-bar { height: 6px !important; }
 .qrd-head-compact { margin-bottom: 8px !important; }
 .qrd-head-compact .breadcrumb { display: none; }
 .qrd-compact { display: flex; flex-direction: column; gap: 10px; }
@@ -3732,28 +3757,6 @@
   color: #166534; border-radius: 7px; cursor: pointer; font-weight: 700; font-family: inherit;
 }
 
-.pc-bal{display:grid;gap:8px;background:#fff;border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:10px}
-.pc-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-@media (max-width:900px){.pc-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.pc-tile{border:1px solid var(--border);border-radius:10px;padding:8px 10px;display:grid;gap:1px;min-width:0;background:#fff}
-.pc-tile .k{font-size:11px;color:#6b7280;line-height:1.35}
-.pc-tile .v{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
-.pc-tile .s{font-size:11px;color:#9a3412}
-.pc-tile.main{border-color:#16a34a;background:#dcfce7}
-.pc-tile.main .v{color:#166534}
-.pc-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:0}
-.pc-dot.free{background:#16a34a}.pc-dot.wh{background:#93c5fd}.pc-dot.wp{background:#60a5fa}.pc-dot.paid{background:#d4a24a}
-.pc-ok{font-size:12px;color:#166534}
-.pc-warn,.pc-low{font-size:12.5px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;border-radius:8px;padding:6px 10px}
-.pc-sub{font-size:12px;color:var(--text-muted)}
-.pc-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
-.pc-toolbar .search-input{flex:1 1 220px;min-width:220px;max-width:360px}
-.pc-rules{background:#fffbeb;border:1px solid #fde68a;color:#78350f;border-radius:8px;padding:7px 10px;font-size:12px;display:grid;gap:2px;margin-bottom:8px}
-.pc-pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
-.pc-pill{font-family:inherit;font-size:12.5px;padding:5px 12px;border-radius:999px;border:1.5px solid #ddd6fe;background:#fff;color:#5b21b6;cursor:pointer}
-.pc-pill b{margin-left:4px}
-.pc-pill[aria-pressed="true"]{background:#6d28d9;border-color:#6d28d9;color:#fff;box-shadow:0 2px 6px rgba(109,40,217,.3)}
-.pc-empty{padding:18px;text-align:center;color:#94a3b8;font-size:13px;background:#fff;border:1px dashed #d0d5dd;border-radius:10px}
 
 .btn-primary {
   background: var(--primary);

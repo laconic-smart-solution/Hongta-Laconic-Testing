@@ -12,7 +12,7 @@ import { BillingChrome } from "@/features/billing/components/billing-chrome";
 import { DeptViewBar } from "@/features/billing/components/dept-view-bar";
 import { HeaderDialogs } from "@/features/ops/components/header-dialogs";
 import { JobModal } from "@/features/jobs/components/job-modal";
-import { pageKeyFromPath, pageOfTab, useDeptView } from "@/features/billing/lib/dept-view";
+import { deptViewLandingPath, pageKeyFromPath, pageOfTab, useDeptView } from "@/features/billing/lib/dept-view";
 import { useSession } from "@/shared/queries/auth.query";
 import { useUiStore } from "@/shared/stores/ui-store";
 
@@ -22,7 +22,8 @@ export function DashboardLayout() {
   const workspace = workspaceByPath(location.pathname);
   const lastWorkspaceId = useUiStore((state) => state.lastWorkspaceId);
   const setLastWorkspaceId = useUiStore((state) => state.setLastWorkspaceId);
-  const { canSeePage, impersonating } = useDeptView();
+  const deptView = useDeptView();
+  const { canSeePage, impersonating, ready } = deptView;
   const pageKey = pageKeyFromPath(location.pathname);
 
   useEffect(() => {
@@ -49,8 +50,8 @@ export function DashboardLayout() {
     return <Navigate to="/profile" replace />;
   }
 
-  if (impersonating && pageKey && !canSeePage(pageOfTab(pageKey))) {
-    return <Navigate to={canSeePage("dashboard") ? "/billing/dashboard" : "/petty"} replace />;
+  if (ready && impersonating && pageKey && !canSeePage(pageOfTab(pageKey))) {
+    return <Navigate to={deptViewLandingPath(deptView)} replace />;
   }
 
   return (

@@ -40,9 +40,16 @@
   "subs": {
     "crumb": "Subcontractors / suppliers",
     "title": "📦 Subcontractors / suppliers",
-    "sub": "Outsourced work — separate from installers",
+    "sub": "Outsourced work (paint/print/etch/vacuum form, etc.) — separate from installers",
     "add": "Add subcontractor",
-    "search": "🔍 Search name / phone / type"
+    "search": "🔍 Search name / phone / type",
+    "col_name": "Name / Company",
+    "col_phone": "Phone",
+    "col_type": "Work type",
+    "col_note": "Notes",
+    "col_actions": "Actions",
+    "edit_btn": "✏️ Edit",
+    "empty": "No subcontractors yet — click \"+ Add subcontractor\" to start"
   },
   "products": {
     "crumb": "Products",

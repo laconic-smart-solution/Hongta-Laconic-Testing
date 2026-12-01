@@ -7,13 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { JOB_OWNERS } from "@/constants/order-types";
 import { DEPARTMENTS } from "@/constants/departments";
-import { STAGE_PAGES } from "@/features/billing/legacy/pipeline.legacy";
 import { STAGE_DEPT, getAllSalespeople, workYear } from "@/features/billing/legacy/views.legacy";
 import { useViewData } from "@/shared/queries/view-data.query";
 import { BackupReminder } from "@/features/billing/components/backup-reminder";
 import { ReconcileBar } from "@/features/billing/components/reconcile-bar";
 import { JobDocLink } from "@/features/jobs/components/job-doc-link";
-import { useDashboard } from "@/shared/queries/dashboard.query";
+import { useDashboard, useDashboardSearch } from "@/shared/queries/dashboard.query";
 import { useFilteredJobs, useSaveJob } from "@/shared/queries/job.query";
 import { emptyJob } from "@/shared/services/job.service";
 import { useDeptView } from "@/features/billing/lib/dept-view";
@@ -21,15 +20,17 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { downloadCsv, JOB_CSV_TEMPLATE, jobsToCsvRows, parseCsv } from "@/util/csv";
 
 const SELECT_CLASS =
-  "h-auto min-w-[130px] rounded-sm border border-border bg-card px-3 py-2 text-[14px] text-foreground outline-none focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-primary/10";
+  "filter-select h-auto min-w-[140px] rounded-sm border border-border bg-card px-3 py-2 text-[14px] text-foreground outline-none focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-primary/10";
 
 export function BillingChrome() {
   const { t, i18n } = useTranslation("billing");
   const { t: tNav } = useTranslation("nav");
-  const { data: jobs, all } = useFilteredJobs();
   const location = useLocation();
+  const isDashboard = location.pathname.includes("/billing/dashboard");
   const showToolbarFilters = location.pathname.includes("/billing/board") || location.pathname.includes("/billing/list");
-  const { data: viewData } = useViewData();
+  // Dashboard uses /api/v1/dashboard/*; skip the bulk /api/v1/projects download there.
+  const { data: jobs, all } = useFilteredJobs({ enabled: !isDashboard });
+  const { data: viewData } = useViewData({ enabled: !isDashboard });
   const openNewJob = useUiStore((state) => state.openNewJob);
   const filter = useUiStore((state) => state.billingFilter);
   const setBillingFilter = useUiStore((state) => state.setBillingFilter);
@@ -39,10 +40,11 @@ export function BillingChrome() {
   const [card, setCard] = useState("");
   const deptView = useDeptView();
   const { data: overview } = useDashboard();
+  const { data: dashHits } = useDashboardSearch(undefined, query, isDashboard);
   const tiles = useMemo(() => (overview?.rows ?? []).flatMap((row) => row.tiles).filter((tile) => !tile.rowBreak && !tile.docFlowLink), [overview]);
 
   const yearOptions = useMemo(() => {
-    const years = new Set<string>();
+    const years = new Set<string>(overview?.years ?? []);
     (all ?? []).forEach((job) => {
       if (job.year) years.add(String(job.year));
     });
@@ -51,7 +53,7 @@ export function BillingChrome() {
       if (year) years.add(String(year));
     });
     return [...years].sort((a, b) => Number(b) - Number(a));
-  }, [all, viewData]);
+  }, [all, overview?.years, viewData]);
 
   const CLOSE_OPTIONS = ["รับชำระเรียบร้อย", "ลดหนี้", "ยกเลิก", "หนี้เสีย"] as const;
   const CLOSE_KEYS: Record<(typeof CLOSE_OPTIONS)[number], string> = {
@@ -60,14 +62,6 @@ export function BillingChrome() {
     "ยกเลิก": "close_cancel",
     "หนี้เสีย": "close_baddebt",
   };
-
-  const groupOptions = useMemo(() => {
-    const groups = new Set<string>();
-    (viewData?.projects ?? []).forEach((project: any) => {
-      groups.add(project.group || "(ไม่ระบุกลุ่ม)");
-    });
-    return [...groups].sort();
-  }, [viewData]);
 
   const deptOptions = useMemo(() => {
     const depts = new Set<string>(DEPARTMENTS);
@@ -78,7 +72,7 @@ export function BillingChrome() {
   }, []);
 
   const ownerOptions = useMemo(() => {
-    const names = new Set<string>(JOB_OWNERS);
+    const names = new Set<string>([...JOB_OWNERS, ...(overview?.owners ?? [])]);
     try {
       (getAllSalespeople() as string[]).forEach((name) => names.add(name));
     } catch {
@@ -88,7 +82,7 @@ export function BillingChrome() {
       if (project.primaryOwner) names.add(String(project.primaryOwner));
     });
     return [...names];
-  }, [viewData]);
+  }, [overview?.owners, viewData]);
 
   const monthLabels = useMemo(
     () => Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleString(i18n.language, { month: "short" })),
@@ -99,12 +93,29 @@ export function BillingChrome() {
 
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q || !jobs) return [];
-    const inCard = card ? new Set(tiles.find((tile) => tile.key === card)?.jobIds ?? []) : null;
-    return jobs.filter((job) => (!inCard || inCard.has(job.id)) &&
-      [job.qtNo, job.soNo, job.customerName, job.owner, job.currentStage].join(" ").toLowerCase().includes(q),
-    );
-  }, [card, jobs, query, tiles]);
+    if (!q) return [];
+    if (isDashboard) {
+      return (dashHits ?? [])
+        .filter((hit) => !card || (hit.cards ?? []).includes(card))
+        .map((hit) => ({
+          id: hit.id,
+          qtNo: hit.qtNo || hit.docNo,
+          customerName: hit.customer,
+          owner: hit.owner,
+        }));
+    }
+    if (!jobs) return [];
+    return jobs
+      .filter((job) =>
+        [job.qtNo, job.soNo, job.customerName, job.owner, job.currentStage].join(" ").toLowerCase().includes(q),
+      )
+      .map((job) => ({
+        id: job.id,
+        qtNo: job.qtNo,
+        customerName: job.customerName,
+        owner: job.owner,
+      }));
+  }, [card, dashHits, isDashboard, jobs, query]);
 
   function exportJobs(openOnly: boolean) {
     const source = (openOnly ? (jobs ?? []).filter((job) => !job.closeStatus) : jobs) ?? [];
@@ -202,18 +213,6 @@ export function BillingChrome() {
                 <option key={i + 1} value={String(i + 1)}>{i + 1}. {monthLabels[i]}</option>
               ))}
             </select>
-            <select className={SELECT_CLASS} value={filter.stage || ""} aria-label={t("chrome.filter_stage")} onChange={(event) => setBillingFilter({ stage: event.target.value })}>
-              <option value="">{t("chrome.filter_stage")}</option>
-              {STAGE_PAGES.map((sp) => (
-                <option key={sp.key} value={sp.key}>{t(`board.stage_${sp.key}`)}</option>
-              ))}
-            </select>
-            <select className={SELECT_CLASS} value={filter.group || ""} aria-label={t("chrome.filter_group")} onChange={(event) => setBillingFilter({ group: event.target.value })}>
-              <option value="">{t("chrome.filter_group")}</option>
-              {groupOptions.map((group) => (
-                <option key={group} value={group}>{group}</option>
-              ))}
-            </select>
             <select className={SELECT_CLASS} value={filter.status || ""} aria-label={t("chrome.filter_status")} onChange={(event) => setBillingFilter({ status: event.target.value })}>
               <option value="">{t("chrome.filter_status")}</option>
               <option value="active">{t("chrome.status_active")}</option>
@@ -264,7 +263,7 @@ export function BillingChrome() {
         </select>
         <select className={SELECT_CLASS} value={filter.owner} aria-label={t("chrome.owner")} onChange={(event) => setBillingFilter({ owner: event.target.value })}>
           <option value="">{t("chrome.owner")}</option>
-          {JOB_OWNERS.map((name) => (
+          {ownerOptions.map((name) => (
             <option key={name} value={name}>
               {name}
             </option>
@@ -285,10 +284,10 @@ export function BillingChrome() {
           ))}
         </select>
         {deptView.canExport ? <>
-        <Button type="button" variant="outline" size="sm" onClick={() => exportJobs(false)}>
+        <Button type="button" variant="outline" size="sm" className="whitespace-nowrap" onClick={() => exportJobs(false)}>
           📤 {t("chrome.export_all")}
         </Button>
-        <Button type="button" variant="outline" size="sm" className="border-warning text-warning" onClick={() => exportJobs(true)}>
+        <Button type="button" variant="outline" size="sm" className="whitespace-nowrap border-warning text-warning" onClick={() => exportJobs(true)}>
           📤 {t("chrome.export_open")}
         </Button>
         </> : null}

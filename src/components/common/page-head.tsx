@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 interface PageHeadProps {
   crumb: string;
-  title: string;
+  title: ReactNode;
   subtitle: string;
   action?: ReactNode;
   root?: string;
@@ -12,7 +12,7 @@ interface PageHeadProps {
 export function PageHead({ crumb, title, subtitle, action, root }: PageHeadProps) {
   const { t, i18n } = useTranslation("common");
   const rootLabel = root ?? t("home");
-  const zhSplit = i18n.language === "original" ? title.split(" · ") : [title];
+  const zhSplit = i18n.language === "original" && typeof title === "string" ? title.split(" · ") : [title];
   const mainTitle = zhSplit[0];
   const zhTitle = zhSplit.length === 2 ? zhSplit[1] : "";
 

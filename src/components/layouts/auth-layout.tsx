@@ -1,5 +1,6 @@
 import { Outlet } from "react-router-dom";
 
+import { FabDock } from "@/components/common/fab-dock";
 import { LanguageSwitcher } from "@/components/core/language-switcher";
 
 export function AuthLayout() {
@@ -9,6 +10,7 @@ export function AuthLayout() {
         <LanguageSwitcher />
       </div>
       <Outlet />
+      <FabDock />
     </div>
   );
 }
