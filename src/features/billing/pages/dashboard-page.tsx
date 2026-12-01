@@ -2,93 +2,100 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
+import { CardProjectsTable } from "@/features/billing/components/card-projects-table";
 import { DeptRow } from "@/features/billing/components/dept-row";
-import { useDeptView } from "@/features/billing/lib/dept-view";
 import { TotalBanner } from "@/features/billing/components/total-banner";
-import { useDashboard } from "@/shared/queries/dashboard.query";
-import { useFilteredJobs } from "@/shared/queries/job.query";
+import { useDeptView } from "@/features/billing/lib/dept-view";
+import { useDashboard, useDashboardCardProjects } from "@/shared/queries/dashboard.query";
 
 export function DashboardPage() {
   const { t } = useTranslation("billing");
   const { t: tCommon } = useTranslation("common");
   const { data: overview, isLoading, isError } = useDashboard();
-  const { data: jobs } = useFilteredJobs();
   const navigate = useNavigate();
   const [activeKey, setActiveKey] = useState<string>();
+  const [cardQuery, setCardQuery] = useState("");
   const { visibleDashRows, hideBoardPicker } = useDeptView();
 
-  // Cards, counts and the system banner come straight from Testing's card engine (see dashboard.service).
-  const filteredOverview = overview;
-
   const activeTile = useMemo(() => {
-    if (!filteredOverview || !activeKey) return undefined;
-    return filteredOverview.rows.flatMap((row) => row.tiles).find((tile) => tile.key === activeKey);
-  }, [filteredOverview, activeKey]);
+    if (!overview || !activeKey) return undefined;
+    return overview.rows.flatMap((row) => row.tiles).find((tile) => tile.key === activeKey);
+  }, [overview, activeKey]);
 
-  const detailDocs = useMemo(() => {
-    if (!activeTile || !overview) return [];
-    return activeTile.jobIds.map((id) => overview.docs[id]).filter((doc) => doc !== undefined);
-  }, [activeTile, overview]);
+  const cardQueryResult = useDashboardCardProjects(activeKey, cardQuery);
+  const cardRows = useMemo(
+    () => cardQueryResult.data?.pages.flatMap((page) => page.items) ?? [],
+    [cardQueryResult.data],
+  );
+  const cardTotal = cardQueryResult.data?.pages[0]?.total ?? activeTile?.count ?? 0;
+
+  function openCard(key: string) {
+    setCardQuery("");
+    setActiveKey(key);
+  }
+
+  function closeCard() {
+    setActiveKey(undefined);
+    setCardQuery("");
+  }
 
   if (isLoading) {
     return <p className="text-sm text-muted-foreground">{tCommon("loading")}</p>;
   }
 
-  if (isError || !overview || !filteredOverview) {
+  if (isError || !overview) {
     return <p className="text-sm text-destructive">{tCommon("error")}</p>;
+  }
+
+  if (activeTile) {
+    return (
+      <CardProjectsTable
+        tile={activeTile}
+        rows={cardRows}
+        total={cardTotal}
+        showAmount={overview.canSeeAmount}
+        isLoading={cardQueryResult.isLoading}
+        isFetchingNextPage={cardQueryResult.isFetchingNextPage}
+        hasNextPage={Boolean(cardQueryResult.hasNextPage)}
+        onLoadMore={() => {
+          if (cardQueryResult.hasNextPage && !cardQueryResult.isFetchingNextPage) {
+            void cardQueryResult.fetchNextPage();
+          }
+        }}
+        onBack={closeCard}
+        query={cardQuery}
+        onQueryChange={setCardQuery}
+      />
+    );
   }
 
   return (
     <div>
-      {/* Testing moved the bad-debt card to the Pipeline page, so the dashboard does not show it. */}
-      {filteredOverview.canSeeAmount ? (
+      {overview.canSeeAmount ? (
         <TotalBanner
-          openCount={filteredOverview.openCount}
-          openAmount={filteredOverview.openAmount}
-          closedCount={filteredOverview.closedCount}
+          openCount={overview.openCount}
+          openAmount={overview.openAmount}
+          closedCount={overview.closedCount}
         />
       ) : null}
 
       <div className="mb-1.5 flex flex-col gap-[18px]">
-        {filteredOverview.rows
+        {overview.rows
           .filter((row) => {
             if (visibleDashRows && !visibleDashRows.includes(row.id)) return false;
-            // Testing work-center stays in the DOM even when empty; hide the empty shell so
-            // design / floor (which hide meeting+approval cards) show only their production panel.
             if (row.id === "mine" && row.tiles.length === 0) return false;
             return true;
           })
           .map((row) => (
-          <DeptRow key={row.id} row={row} jobs={jobs ?? []} activeKey={activeKey} onSelectTile={setActiveKey} showAmount={filteredOverview.canSeeAmount} />
-        ))}
+            <DeptRow
+              key={row.id}
+              row={row}
+              activeKey={activeKey}
+              onSelectTile={openCard}
+              showAmount={overview.canSeeAmount}
+            />
+          ))}
       </div>
-
-      {activeTile ? (
-        <section className="mt-2.5 mb-[110px] rounded-[10px] border border-border bg-card p-4 shadow-sm">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2 className="text-[13.5px] font-extrabold text-foreground">
-              {activeTile.emoji} {t(`dash.tile.${activeTile.key}`)}
-            </h2>
-            <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setActiveKey(undefined)}>
-              {t("dashboard.close_detail")}
-            </button>
-          </div>
-          {detailDocs.length === 0 ? (
-            <p className="text-[13px] text-muted-foreground">{t("dashboard.empty")}</p>
-          ) : (
-            <ul className="divide-y divide-border">
-              {detailDocs.map((doc) => (
-                <li key={doc.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]">
-                  <span className="font-semibold text-primary">{doc.soNo || doc.qtNo}</span>
-                  <span>{doc.customer}</span>
-                  <span className="text-muted-foreground">{doc.owner}</span>
-                  {filteredOverview.canSeeAmount ? <span className="font-semibold">฿{doc.value.toLocaleString()}</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ) : null}
 
       {hideBoardPicker ? null : (
         <div className="mt-4 mb-1.5 grid grid-cols-[repeat(auto-fit,minmax(290px,1fr))] gap-4">
