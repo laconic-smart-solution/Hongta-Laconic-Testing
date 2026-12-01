@@ -52,7 +52,9 @@
 :root {
   --radius: 10px;
   --background: #f5f6f8;
+  --bg: #f5f6f8;
   --foreground: #1a1f2c;
+  --text: #1a1f2c;
   --card: #ffffff;
   --card-foreground: #1a1f2c;
   --popover: #ffffff;
@@ -64,6 +66,7 @@
   --secondary-foreground: #1a1f2c;
   --muted: #f5f6f8;
   --muted-foreground: #6b7280;
+  --text-muted: #6b7280;
   --accent: #d4a24a;
   --accent-foreground: #1a1f2c;
   --destructive: #dc2626;
@@ -1957,7 +1960,9 @@
 :root {
   --radius: 10px;
   --background: #f5f6f8;
+  --bg: #f5f6f8;
   --foreground: #1a1f2c;
+  --text: #1a1f2c;
   --card: #ffffff;
   --card-foreground: #1a1f2c;
   --popover: #ffffff;
@@ -1969,6 +1974,7 @@
   --secondary-foreground: #1a1f2c;
   --muted: #f5f6f8;
   --muted-foreground: #6b7280;
+  --text-muted: #6b7280;
   --accent: #d4a24a;
   --accent-foreground: #1a1f2c;
   --destructive: #dc2626;
