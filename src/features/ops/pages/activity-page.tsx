@@ -1,166 +1,193 @@
 import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
 
-import { KpiGrid } from "@/components/common/kpi-grid";
-import { PageHead } from "@/components/common/page-head";
-import { FILTER_SELECT_CLASS } from "@/constants/filter";
-import { downloadTextFile, mapActivity } from "@/features/ops/lib/ops-collections";
-import { useOps } from "@/shared/queries/ops.query";
+import {
+  ACTION_LABELS,
+  ACTION_OPTIONS,
+  filterActivity,
+  latestActivity,
+  startOfToday,
+  stamp,
+  userChoices,
+  EMPTY_ACTIVITY_FILTER,
+} from "@/features/ops/lib/activity-log";
 import { useStoreDocs } from "@/shared/queries/store.query";
+import { oldToast } from "@/util/old-toast";
+import { downloadXlsxSheets } from "@/util/xlsx";
+import "@/styles/activity-screen.css";
 
-function dayKey(iso: string) {
-  return iso.slice(0, 10);
-}
+const COLUMNS = [
+  ["เวลา", "时间"],
+  ["ผู้ใช้", "用户"],
+  ["ชื่อเล่น", "昵称"],
+  ["ฝ่าย", "部门"],
+  ["ตำแหน่ง", "职位"],
+  ["การกระทำ", "操作"],
+  ["เป้าหมาย", "目标"],
+  ["รายละเอียด", "详情"],
+];
 
-function inRange(iso: string, range: string) {
-  if (range === "all" || !iso) return range === "all" || Boolean(iso);
-  const day = dayKey(iso);
-  const today = new Date();
-  const todayKey = today.toISOString().slice(0, 10);
-  if (range === "today") return day === todayKey;
-  if (range === "yesterday") {
-    const y = new Date(today);
-    y.setDate(y.getDate() - 1);
-    return day === y.toISOString().slice(0, 10);
-  }
-  const start = new Date(today);
-  if (range === "week") start.setDate(start.getDate() - 6);
-  if (range === "month") start.setDate(start.getDate() - 29);
-  return day >= start.toISOString().slice(0, 10) && day <= todayKey;
-}
+const EXPORT_HEAD = ["เวลา·时间", "ผู้ใช้·用户", "ฝ่าย·部门", "การกระทำ·操作", "เป้าหมาย·对象", "รายละเอียด·详情"];
 
-function isCreate(action: string) {
-  return /create|เพิ่ม|新建|new/i.test(action);
-}
-function isEdit(action: string) {
-  return /update|edit|แก้ไข|编辑/i.test(action);
-}
-
+/** Same screen as the old client's `tab-activity`, which shows Thai and Chinese together in every language. */
 export function ActivityPage() {
-  const { t } = useTranslation("ops");
-  const { t: tCommon } = useTranslation("common");
-  const store = useStoreDocs("activityLog");
-  const rest = useOps();
-  const [query, setQuery] = useState("");
-  const [range, setRange] = useState("today");
-  const [dept, setDept] = useState("");
-  const [user, setUser] = useState("");
-  const [action, setAction] = useState("");
+  const logQ = useStoreDocs("activityLog");
+  const [filter, setFilter] = useState(EMPTY_ACTIVITY_FILTER);
+  const log = useMemo(() => latestActivity(logQ.data ?? []), [logQ.data]);
+  const rows = useMemo(() => filterActivity(log, filter), [log, filter]);
+  const shown = rows.slice(0, 300);
 
-  const all = useMemo(() => {
-    if (store.data && store.data.length) return store.data.map(mapActivity);
-    return (rest.data?.activity ?? []).map((row) => ({
-      source: "store" as const,
-      id: row.id,
-      time: row.time,
-      iso: row.time,
-      user: row.user,
-      nick: row.nick,
-      dept: row.dept,
-      role: row.role,
-      action: row.action,
-      target: row.target,
-      detail: row.detail,
-    }));
-  }, [rest.data, store.data]);
+  const today = startOfToday();
+  const todays = log.filter((entry) => (stamp(entry)?.getTime() ?? 0) >= today);
+  const kpis = [
+    { tone: "k-total", th: "ผู้ใช้งานวันนี้", zh: "今日用户", value: new Set(todays.map((a) => a.userEmail)).size, sub: "คน · 人" },
+    { tone: "k-amount", th: "กิจกรรมวันนี้", zh: "今日操作", value: todays.length, sub: "รายการ · 项" },
+    { tone: "k-done", th: "สร้างงานใหม่", zh: "新增工作", value: todays.filter((a) => a.action === "create").length, sub: "วันนี้ · 今日" },
+    { tone: "k-wait", th: "แก้ไขงาน", zh: "编辑工作", value: todays.filter((a) => a.action === "update").length, sub: "วันนี้ · 今日" },
+  ];
+  const departments = [...new Set(log.map((a) => a.department).filter(Boolean) as string[])].sort();
+  const users = userChoices(log);
+  const set = (patch: Partial<typeof filter>) => setFilter((current) => ({ ...current, ...patch }));
 
-  const todayKey = new Date().toISOString().slice(0, 10);
-  const todayRows = all.filter((row) => dayKey(row.iso || row.time) === todayKey);
-  const usersToday = new Set(todayRows.map((row) => row.user || row.nick).filter(Boolean)).size;
-
-  const deptOptions = useMemo(() => [...new Set(all.map((row) => row.dept).filter(Boolean))].sort(), [all]);
-  const userOptions = useMemo(() => [...new Set(all.map((row) => row.user || row.nick).filter(Boolean))].sort(), [all]);
-  const actionOptions = useMemo(() => [...new Set(all.map((row) => row.action).filter(Boolean))].sort(), [all]);
-
-  const rows = useMemo(() => {
-    let list = all.filter((row) => inRange(row.iso || row.time, range));
-    if (dept) list = list.filter((row) => row.dept === dept);
-    if (user) list = list.filter((row) => (row.user || row.nick) === user);
-    if (action) list = list.filter((row) => row.action === action);
-    const q = query.trim().toLowerCase();
-    if (q) list = list.filter((row) => `${row.user} ${row.nick} ${row.target} ${row.detail} ${row.action}`.toLowerCase().includes(q));
-    return list;
-  }, [action, all, dept, query, range, user]);
-
-  if (store.isLoading && rest.isLoading) return <p className="text-sm text-muted-foreground">{tCommon("loading")}</p>;
+  function exportRows() {
+    if (!rows.length) return oldToast("ไม่มีข้อมูล · 无数据", "error");
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const day = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const body = rows.map((a) => {
+      const d = stamp(a);
+      return [
+        d ? `${day(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}` : "",
+        a.userName || a.nickname || a.userEmail || "",
+        a.department || "",
+        a.action || "",
+        a.targetName || "",
+        a.details || "",
+      ];
+    });
+    try {
+      downloadXlsxSheets(`操作历史_${day(new Date())}.xlsx`, [{ name: "历史记录", rows: [EXPORT_HEAD, ...body] }]);
+    } catch (error) {
+      oldToast(`ส่งออกไม่สำเร็จ · 导出失败: ${(error as Error).message}`, "error");
+    }
+  }
 
   return (
-    <div>
-      <PageHead crumb={t("act.crumb")} title={t("act.title")} subtitle={t("act.sub")} />
-      <KpiGrid
-        items={[
-          { key: "u", label: t("act.kpi_users_today"), value: String(usersToday), hint: t("act.kpi_users_unit"), tone: "total" },
-          { key: "a", label: t("act.kpi_acts_today"), value: String(todayRows.length), hint: t("act.kpi_acts_unit"), tone: "amount" },
-          { key: "c", label: t("act.kpi_create"), value: String(todayRows.filter((row) => isCreate(row.action)).length), hint: t("act.kpi_today"), tone: "done" },
-          { key: "e", label: t("act.kpi_edit"), value: String(todayRows.filter((row) => isEdit(row.action)).length), hint: t("act.kpi_today"), tone: "wait" },
-        ]}
-      />
+    <div className="activity-screen">
+      <div className="page-head">
+        <div>
+          <div className="breadcrumb">
+            <span>หน้าหลัก · 主页</span> › <b>ประวัติการใช้งาน · 使用历史</b>
+          </div>
+          <h2 className="page-h">
+            ประวัติการใช้งาน <span className="zh">使用历史</span>
+          </h2>
+          <div className="page-h-sub">บันทึกการทำงานของผู้ใช้ — ใครทำอะไร เมื่อไหร่ · 用户操作记录</div>
+        </div>
+      </div>
+
+      <div className="sd-kpi-grid">
+        {kpis.map((kpi) => (
+          <div key={kpi.tone} className={`sd-kpi ${kpi.tone}`}>
+            <div className="sd-kpi-lbl">
+              {kpi.th} <span className="zh-inline">{kpi.zh}</span>
+            </div>
+            <div className="sd-kpi-val">{kpi.value}</div>
+            <div className="sd-kpi-sub">{kpi.sub}</div>
+          </div>
+        ))}
+      </div>
+
       <div className="sd-filter-bar">
-        <input className="search-input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("act.search")} />
-        <select className={FILTER_SELECT_CLASS} value={range} onChange={(event) => setRange(event.target.value)}>
-          <option value="today">{t("act.range_today")}</option>
-          <option value="yesterday">{t("act.range_yesterday")}</option>
-          <option value="week">{t("act.range_week")}</option>
-          <option value="month">{t("act.range_month")}</option>
-          <option value="all">{t("act.range_all")}</option>
+        <input
+          className="search-input"
+          type="text"
+          placeholder="🔍 ค้นหาชื่อผู้ใช้ / เลขเอกสาร / รายละเอียด · 搜索"
+          value={filter.keyword}
+          onChange={(event) => set({ keyword: event.target.value })}
+        />
+        <select className="filter-select" value={filter.range} onChange={(event) => set({ range: event.target.value })}>
+          <option value="today">วันนี้ · 今天</option>
+          <option value="yesterday">เมื่อวาน · 昨天</option>
+          <option value="week">7 วันล่าสุด · 近 7 天</option>
+          <option value="month">30 วันล่าสุด · 近 30 天</option>
+          <option value="all">ทั้งหมด · 全部</option>
         </select>
-        <select className={FILTER_SELECT_CLASS} value={dept} onChange={(event) => setDept(event.target.value)}>
-          <option value="">{t("act.all_dept")}</option>
-          {deptOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+        <select className="filter-select" value={filter.department} onChange={(event) => set({ department: event.target.value })}>
+          <option value="">ทุกฝ่าย · 全部部门</option>
+          {departments.map((d) => (
+            <option key={d} value={d}>{d}</option>
+          ))}
         </select>
-        <select className={`${FILTER_SELECT_CLASS} min-w-[180px]`} value={user} onChange={(event) => setUser(event.target.value)}>
-          <option value="">{t("act.all_user")}</option>
-          {userOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+        <select className="filter-select" value={filter.user} onChange={(event) => set({ user: event.target.value })}>
+          <option value="">ทุกผู้ใช้ · 全部用户</option>
+          {users.map(([email, name]) => (
+            <option key={email} value={email}>{name}</option>
+          ))}
         </select>
-        <select className={FILTER_SELECT_CLASS} value={action} onChange={(event) => setAction(event.target.value)}>
-          <option value="">{t("act.all_action")}</option>
-          {actionOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+        <select className="filter-select" value={filter.action} onChange={(event) => set({ action: event.target.value })}>
+          <option value="">ทุกการกระทำ · 全部操作</option>
+          {ACTION_OPTIONS.map((key) => (
+            <option key={key} value={key}>{ACTION_LABELS[key].label}</option>
+          ))}
         </select>
-        <button type="button" className="btn-secondary" onClick={() => { setQuery(""); setRange("today"); setDept(""); setUser(""); setAction(""); }}>{t("act.reset")}</button>
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => {
-            const headers = ["#","time","user","nick","dept","role","action","target","detail"];
-            const body = rows.map((row, i) => [i + 1, row.time, row.user, row.nick, row.dept, row.role, row.action, row.target, row.detail].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","));
-            downloadTextFile("hongta-activity.csv", [headers.join(","), ...body].join("\n"));
-          }}
-        >
-          📤 {t("act.export")}
+        <button type="button" className="btn-secondary" onClick={() => setFilter(EMPTY_ACTIVITY_FILTER)}>
+          รีเซ็ต · 重置
+        </button>
+        <button type="button" className="btn-secondary" style={{ whiteSpace: "nowrap" }} onClick={exportRows}>
+          📤 ส่งออก · 导出
         </button>
       </div>
+
       <div className="sd-table-wrap">
         <table className="sd-table">
           <thead>
             <tr>
               <th className="num">#</th>
-              <th>{t("act.col_time")}</th>
-              <th>{t("act.col_user")}</th>
-              <th>{t("act.col_nick")}</th>
-              <th>{t("act.col_dept")}</th>
-              <th>{t("act.col_role")}</th>
-              <th>{t("act.col_action")}</th>
-              <th>{t("act.col_target")}</th>
-              <th>{t("act.col_detail")}</th>
+              {COLUMNS.map(([th, zh]) => (
+                <th key={zh}>
+                  {th}
+                  <br />
+                  <small className="zh-inline">{zh}</small>
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, index) => (
-              <tr key={row.id}>
-                <td>{index + 1}</td>
-                <td className="whitespace-nowrap">{row.time || "—"}</td>
-                <td>{row.user || "—"}</td>
-                <td>{row.nick || "—"}</td>
-                <td>{row.dept || "—"}</td>
-                <td>{row.role || "—"}</td>
-                <td>{row.action || "—"}</td>
-                <td>{row.target || "—"}</td>
-                <td>{row.detail || "—"}</td>
-              </tr>
-            ))}
+            {shown.map((entry, index) => {
+              const when = stamp(entry);
+              const badge = ACTION_LABELS[entry.action ?? ""] ?? { label: entry.action, color: "#6b7280", bg: "#f3f4f6" };
+              return (
+                <tr key={entry.id ?? index}>
+                  <td className="num">
+                    <small style={{ color: "var(--muted-foreground)" }}>{index + 1}</small>
+                  </td>
+                  <td>
+                    <small>{when ? when.toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" }) : "-"}</small>
+                  </td>
+                  <td>{entry.userName || "-"}</td>
+                  <td>{entry.nickname || "-"}</td>
+                  <td>{entry.department || "-"}</td>
+                  <td>
+                    <small>{entry.position || "-"}</small>
+                  </td>
+                  <td>
+                    <span className="act-badge" style={{ background: badge.bg, color: badge.color }}>{badge.label}</span>
+                  </td>
+                  <td>
+                    <code style={{ fontSize: 11 }}>{entry.targetName || "-"}</code>
+                  </td>
+                  <td>
+                    <small>{entry.details || ""}</small>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
-        {rows.length === 0 ? <div className="sd-empty">{t("act.empty")}</div> : null}
+        {rows.length === 0 ? <div className="sd-empty">ไม่มีประวัติการใช้งานในช่วงเวลานี้ · 此时段暂无使用记录</div> : null}
+      </div>
+      <div className="sd-footer">
+        📊 แสดง {shown.length.toLocaleString()} จากทั้งหมด {rows.length.toLocaleString()} รายการ · 显示 {shown.length.toLocaleString()} / 共{" "}
+        {rows.length.toLocaleString()} 项
       </div>
     </div>
   );
