@@ -28,7 +28,7 @@ const BILINGUAL_LABELS: Record<string, string> = {
 };
 
 /** Screens copied from the old client, which stay bilingual whatever the language. */
-const OLD_SCREENS = ["/users", "/petty"];
+const OLD_SCREENS = ["/users", "/petty", "/activity"];
 
 export function DeptViewBar() {
   const { t, i18n } = useTranslation("billing");
