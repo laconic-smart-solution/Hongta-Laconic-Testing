@@ -1,4 +1,6 @@
 // Port of the old client's `renderActivity` rules.
+import { toDate } from "@/features/ops/lib/staff-users";
+
 export interface ActivityEntry {
   id?: string;
   timestamp?: unknown;
@@ -30,12 +32,11 @@ export const EMPTY_ACTIVITY_FILTER = { keyword: "", range: "today", department: 
 export type ActivityFilter = typeof EMPTY_ACTIVITY_FILTER;
 
 /**
- * The entry's time. Like the old client, only a timestamp object with `toDate()` counts; the stored
- * text timestamps read as "no time" there too.
+ * The entry's time. The store keeps it as ISO text, which the old client cannot read (it shows "-"
+ * and counts nothing for today); this app reads it.
  */
 export function stamp(entry: ActivityEntry): Date | null {
-  const value = entry.timestamp as { toDate?: () => Date } | undefined;
-  return value?.toDate?.() ?? null;
+  return toDate(entry.timestamp);
 }
 
 /** Newest 500 entries, as the old subscription asks for. */
