@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { UploadConfirmDialog } from "@/components/common/upload-confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { compressImageToLimit } from "@/features/ops/lib/image-compress";
 import { useHeaderModals } from "@/features/ops/lib/header-modals";
 import { cn } from "@/util/cn";
 import { useSession } from "@/shared/queries/auth.query";
@@ -44,7 +46,7 @@ function croppedDataUrl(canvas: HTMLCanvasElement): string {
 }
 
 export function SignatureDialog() {
-  const { t } = useTranslation("ops");
+  const { t, i18n } = useTranslation("ops");
   const { t: tCommon } = useTranslation("common");
   const open = useHeaderModals((s) => s.signatureOpen);
   const setOpen = useHeaderModals((s) => s.setSignatureOpen);
@@ -53,11 +55,13 @@ export function SignatureDialog() {
   const saveProfile = useStoreSave("userProfiles");
   const saveUser = useStoreSave("users");
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const drawing = useRef(false);
   const last = useRef<{ x: number; y: number } | null>(null);
   const [mode, setMode] = useState<"draw" | "file">("draw");
   const [hasInk, setHasInk] = useState(false);
   const [url, setUrl] = useState("");
+  const [uploadConfirmOpen, setUploadConfirmOpen] = useState(false);
 
   function initCanvas() {
     const canvas = canvasRef.current;
@@ -171,6 +175,7 @@ export function SignatureDialog() {
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="signature-dialog max-w-[460px] gap-0 p-0 sm:max-w-[460px]">
         <div className="flex items-center justify-between border-b border-border px-4 py-3 pr-12">
@@ -222,6 +227,30 @@ export function SignatureDialog() {
                   value={url}
                   onChange={(event) => setUrl(event.target.value)}
                 />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    try {
+                      const dataUrl = await compressImageToLimit(file);
+                      setUrl(dataUrl);
+                    } catch {
+                      toast.error(tCommon("error"));
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setUploadConfirmOpen(true)}
+                  className="attach-img-btn shrink-0 whitespace-nowrap"
+                >
+                  📤 {i18n.language === "original" ? "อัปโหลด · 上传" : i18n.language === "th" ? "อัปโหลด" : i18n.language === "zh" ? "上传" : "Upload"}
+                </button>
               </div>
               {url.trim() ? (
                 <img src={url.trim()} alt="" className="mt-2 max-h-[70px] max-w-full rounded border border-border bg-white object-contain p-0.5" />
@@ -244,5 +273,11 @@ export function SignatureDialog() {
         </div>
       </DialogContent>
     </Dialog>
+    <UploadConfirmDialog
+      open={uploadConfirmOpen}
+      onOpenChange={setUploadConfirmOpen}
+      onConfirm={() => fileInputRef.current?.click()}
+    />
+    </>
   );
 }
