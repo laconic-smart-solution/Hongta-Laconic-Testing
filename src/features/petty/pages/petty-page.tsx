@@ -1,126 +1,63 @@
-import { useState } from "react";
-import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { useEffect } from "react";
 
-import { PageHead } from "@/components/common/page-head";
-import { usePetty } from "@/shared/queries/petty.query";
+import { useDeptView } from "@/features/billing/lib/dept-view";
+import { renderPetty, stopPetty } from "@/features/petty/legacy/petty-cash.legacy";
+import { loadGoogleIdentity } from "@/features/petty/legacy/petty-drive.legacy";
+import { _viewImg, setPettyContext } from "@/features/petty/legacy/petty-runtime.legacy";
+import { useSession } from "@/shared/queries/auth.query";
+import { useStaffUsers } from "@/shared/queries/staff-user.query";
+import "@/styles/petty-legacy.css";
 
-function money(n: number) {
-  return `฿${(Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-type PettyTab = "mine" | "approve" | "pay" | "clear" | "batch" | "all" | "ledger" | "setup";
-
+/**
+ * The old client's `tab-petty`, running its own rendering and actions (see features/petty/legacy).
+ * Like the old screen it shows Thai and Chinese together in every language.
+ */
 export function PettyPage() {
-  const { t } = useTranslation("ops");
-  const { t: tCommon } = useTranslation("common");
-  const { data, isLoading, isError } = usePetty();
-  const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<PettyTab>("mine");
+  const { data: session } = useSession();
+  const usersQ = useStaffUsers();
+  const { impDept, impersonating } = useDeptView();
+  const users = usersQ.data;
 
-  if (isLoading) return <p className="text-sm text-muted-foreground">{tCommon("loading")}</p>;
-  if (isError || !data) return <p className="text-sm text-destructive">{tCommon("error")}</p>;
-
-  const requests = data.requests ?? [];
-  const nPending = requests.filter((item) => item.status === "pending").length;
-  const nApproved = requests.filter((item) => item.status === "approved").length;
-  const nPaid = requests.filter((item) => item.status === "paid").length;
-  const nCleared = requests.filter((item) => item.status === "cleared").length;
-  const waitApproveAmt = requests.filter((item) => item.status === "pending").reduce((s, item) => s + (item.amount || 0), 0);
-  const waitPayAmt = requests.filter((item) => item.status === "approved").reduce((s, item) => s + (item.amount || 0), 0);
-  const waitClearAmt = requests.filter((item) => item.status === "paid").reduce((s, item) => s + (item.amount || 0), 0);
-
-  const tabs: Array<{ key: PettyTab; label: string; count: number | null }> = [
-    { key: "mine", label: t("petty.tab_mine"), count: requests.length },
-    { key: "approve", label: t("petty.tab_approve"), count: nPending },
-    { key: "pay", label: t("petty.tab_pay"), count: nApproved },
-    { key: "clear", label: t("petty.tab_clear"), count: nPaid },
-    { key: "batch", label: t("petty.tab_batch"), count: nCleared },
-    { key: "all", label: t("petty.tab_all"), count: null },
-    { key: "ledger", label: t("petty.tab_ledger"), count: null },
-    { key: "setup", label: t("petty.tab_setup"), count: null },
-  ];
-
-  const rows = requests.filter((item) => {
-    if (tab === "approve") return item.status === "pending";
-    if (tab === "pay") return item.status === "approved";
-    if (tab === "clear") return item.status === "paid";
-    if (tab === "batch") return item.status === "cleared";
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return `${item.no} ${item.title} ${item.requester}`.toLowerCase().includes(q);
-  }).filter((item) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return `${item.no} ${item.title} ${item.requester}`.toLowerCase().includes(q);
-  });
-
-  const unavailable = () => toast.info(t("write_unavailable"));
+  useEffect(() => {
+    if (!session || !users) return;
+    const profile = users.find((u) => u.email.toLowerCase() === session.email.toLowerCase());
+    setPettyContext({
+      user: {
+        uid: session.id,
+        email: session.email,
+        name: session.displayName,
+        profile: {
+          ...(profile ?? { role: session.roleCode, department: session.department }),
+          ...(impDept ? { department: impDept } : {}),
+        },
+      },
+      users,
+      impersonating,
+    });
+    loadGoogleIdentity();
+    Object.assign(window, { _viewImg });
+    renderPetty();
+    return () => {
+      stopPetty();
+      setPettyContext(null);
+    };
+  }, [session, users, impDept, impersonating]);
 
   return (
-    <div>
-      <PageHead crumb={t("petty.crumb")} title={t("petty.title")} subtitle="" />
-      <div className="pc-bal">
-        <div className="pc-tiles">
-          <div className="pc-tile main">
-            <span className="k"><i className="pc-dot free" />{t("petty.bal_free")}</span>
-            <span className="v">{money(0)}</span>
-            <span className="s">{t("petty.bal_no_limit")}</span>
+    <div className="pc-screen">
+      <div className="page-head">
+        <div>
+          <div className="breadcrumb">
+            <span>หน้าหลัก · 主页</span> › <b>เงินสดย่อย · 备用金</b>
           </div>
-          <div className="pc-tile">
-            <span className="k"><i className="pc-dot wh" />{t("petty.bal_approve")}</span>
-            <span className="v">{money(waitApproveAmt)}</span>
-          </div>
-          <div className="pc-tile">
-            <span className="k"><i className="pc-dot wp" />{t("petty.bal_pay")}</span>
-            <span className="v">{money(waitPayAmt)}</span>
-          </div>
-          <div className="pc-tile">
-            <span className="k"><i className="pc-dot paid" />{t("petty.bal_clear")}</span>
-            <span className="v">{money(waitClearAmt)}</span>
-            {nPaid ? <span className="s">{t("petty.bal_unclear", { n: nPaid })}</span> : null}
-          </div>
+          <h2 className="page-h">
+            💵 เงินสดย่อย <span className="zh">备用金</span>
+          </h2>
         </div>
-        <div className="pc-sub">{t("petty.bal_note")}</div>
       </div>
-      <div className="pc-toolbar">
-        <button type="button" className="btn-primary" onClick={unavailable}>➕ {t("petty.add")}</button>
-        <button type="button" className="btn-secondary" onClick={unavailable}>🏦 {t("petty.income")}</button>
-        <input className="search-input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("petty.search")} />
-      </div>
-      <div className="pc-pills">
-        {tabs.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            className="pc-pill"
-            aria-pressed={tab === item.key}
-            onClick={() => setTab(item.key)}
-          >
-            {item.label}
-            {item.count != null ? <b>{item.count}</b> : null}
-          </button>
-        ))}
-      </div>
-      <div className="pc-rules"><span>{t(`petty.rule_${tab}`)}</span></div>
-      {tab === "ledger" || tab === "setup" ? (
-        <div className="pc-empty">{t(`petty.empty_${tab}`)}</div>
-      ) : rows.length === 0 ? (
-        <div className="pc-empty">{t(tab === "mine" ? "petty.empty" : "petty.empty_tab")}</div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {rows.map((item) => (
-            <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-border bg-card px-4 py-3 text-[13px]">
-              <span className="font-extrabold text-primary">{item.no}</span>
-              <span>{item.title}</span>
-              <span className="text-muted-foreground">{item.requester}</span>
-              <span className="font-semibold">{money(item.amount)}</span>
-              <span className="text-[11px]">{t(`petty.status_${item.status}`)}</span>
-              <span className="text-muted-foreground">{item.date}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      {usersQ.isError ? <p>โหลดข้อมูลไม่สำเร็จ · 加载数据失败: {usersQ.error.message}</p> : null}
+      {usersQ.isLoading ? <p>กำลังโหลด · 加载中…</p> : null}
+      <div id="pc-root" className="amt-keep" />
     </div>
   );
 }

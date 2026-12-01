@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
-import { BadDebtCard } from "@/features/billing/components/bad-debt-card";
 import { DeptRow } from "@/features/billing/components/dept-row";
 import { useDeptView } from "@/features/billing/lib/dept-view";
 import { TotalBanner } from "@/features/billing/components/total-banner";
@@ -41,8 +40,7 @@ export function DashboardPage() {
 
   return (
     <div>
-      <BadDebtCard jobs={jobs ?? []} onOpen={() => navigate("/billing/board")} />
-
+      {/* Testing moved the bad-debt card to the Pipeline page, so the dashboard does not show it. */}
       {filteredOverview.canSeeAmount ? (
         <TotalBanner
           openCount={filteredOverview.openCount}

@@ -20,9 +20,6 @@
   background: #efefef; color: #000; border: 1px solid #767676; border-radius: 3px;
 }
 
-/* The department bar sits above this screen and spans the full width, as in the old client. */
-.dept-view-bar.is-users { margin: -1.25rem -1.25rem 30px; }
-
 /* ---- admin data tools ---- */
 .users-screen .um-tool-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .users-screen .um-tool-section { margin-top: 14px; border-top: 1px dashed #e2e8f0; padding-top: 12px; }
