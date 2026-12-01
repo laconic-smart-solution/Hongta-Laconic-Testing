@@ -69,12 +69,27 @@ export function PasswordChangePage() {
   const fieldClass =
     "h-auto rounded-[9px] px-3 py-[11px] text-[15px] focus-visible:border-primary focus-visible:ring-primary/20";
 
+  const isForced = Boolean(session.mustChangePassword);
+  const noteZh = t("password_change.note_zh", { defaultValue: "" });
+
+  function handleBack() {
+    if (isForced) {
+      logout.mutate(undefined, { onSettled: () => navigate("/login", { replace: true }) });
+      return;
+    }
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate("/billing/dashboard", { replace: true });
+    }
+  }
+
   return (
     <AuthCard
       className="max-w-[440px]"
-      title={t("password_change.title")}
-      titleZh={t("password_change.title_zh")}
-      subtitle={t("password_change.subtitle")}
+      title={t(isForced ? "password_change.title" : "password_change.title_voluntary")}
+      titleZh={t(isForced ? "password_change.title_zh" : "password_change.title_voluntary_zh")}
+      subtitle={t(isForced ? "password_change.subtitle" : "password_change.subtitle_voluntary")}
     >
       <Form {...form}>
         <form className="flex flex-col gap-1.5 text-left" onSubmit={form.handleSubmit(onSubmit)}>
@@ -87,7 +102,13 @@ export function PasswordChangePage() {
                   {t("password_change.current")}
                 </FormLabel>
                 <FormControl>
-                  <Input type="password" autoComplete="current-password" className={fieldClass} {...field} />
+                  <Input
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder={t("password_change.current_placeholder")}
+                    className={fieldClass}
+                    {...field}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -102,7 +123,13 @@ export function PasswordChangePage() {
                   {t("password_change.new")}
                 </FormLabel>
                 <FormControl>
-                  <Input type="password" autoComplete="new-password" className={fieldClass} {...field} />
+                  <Input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={t("password_change.new_placeholder")}
+                    className={fieldClass}
+                    {...field}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -117,7 +144,13 @@ export function PasswordChangePage() {
                   {t("password_change.confirm")}
                 </FormLabel>
                 <FormControl>
-                  <Input type="password" autoComplete="new-password" className={fieldClass} {...field} />
+                  <Input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={t("password_change.confirm_placeholder")}
+                    className={fieldClass}
+                    {...field}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -136,12 +169,20 @@ export function PasswordChangePage() {
         <button
           type="button"
           className="text-[12.5px] font-semibold text-primary underline"
-          onClick={() => logout.mutate(undefined, { onSettled: () => navigate("/login", { replace: true }) })}
+          onClick={handleBack}
         >
-          {t("password_change.logout")}
+          {t(isForced ? "password_change.logout" : "password_change.cancel_back")}
         </button>
       </div>
-      <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{t("password_change.note")}</p>
+      <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
+        {t("password_change.note")}
+        {noteZh && (
+          <>
+            <br />
+            <span className="text-muted-foreground/80">{noteZh}</span>
+          </>
+        )}
+      </p>
     </AuthCard>
   );
 }

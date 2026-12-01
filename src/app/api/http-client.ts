@@ -63,15 +63,28 @@ export interface PageResult<T> {
   size: number;
 }
 
+async function getWithRetry<T>(url: string, params: Record<string, string | number | boolean | undefined>) {
+  try {
+    return await httpClient.get<PageResult<T>>(url, { params });
+  } catch (err) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (status && status >= 500) {
+      await new Promise((r) => setTimeout(r, 250));
+      return await httpClient.get<PageResult<T>>(url, { params });
+    }
+    throw err;
+  }
+}
+
 export async function getAllPages<T>(url: string, extra?: Record<string, string | number | boolean | undefined>) {
   const size = 200;
-  const { data } = await httpClient.get<PageResult<T>>(url, { params: { page: 1, size, ...extra } });
+  const { data } = await getWithRetry<T>(url, { page: 1, size, ...extra });
   const items = [...(data?.items ?? [])];
   const total = data?.total ?? items.length;
   const pageSize = data?.size || size;
   const pages = Math.max(1, Math.ceil(total / pageSize));
   for (let page = 2; page <= pages; page += 1) {
-    const next = await httpClient.get<PageResult<T>>(url, { params: { page, size: pageSize, ...extra } });
+    const next = await getWithRetry<T>(url, { page, size: pageSize, ...extra });
     items.push(...(next.data?.items ?? []));
   }
   return items;

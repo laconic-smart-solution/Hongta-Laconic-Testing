@@ -11,7 +11,8 @@ interface UserMenuProps {
 }
 
 export function UserMenu({ user }: UserMenuProps) {
-  const { t } = useTranslation("nav");
+  const { t, i18n } = useTranslation("nav");
+  const showZh = i18n.language === "original";
   const navigate = useNavigate();
   const logout = useLogout();
   const openReport = useHeaderModals((s) => s.openReport);
@@ -28,9 +29,11 @@ export function UserMenu({ user }: UserMenuProps) {
     <div className="flex shrink-0 items-center gap-2">
       <button type="button" onClick={openReport} className="hdr-btn hdr-btn-report" title={t("actions.report")}>
         🆘 {t("actions.report")}
+        {showZh ? <small className="ml-1 inline-block text-[0.78em] font-normal opacity-70">{t("actions.report_zh")}</small> : null}
       </button>
       <button type="button" onClick={openOps} className="hdr-btn hdr-btn-ops" title={t("actions.ops")}>
         🗣 {t("actions.ops")}
+        {showZh ? <small className="ml-1 inline-block text-[0.78em] font-normal opacity-70">{t("actions.ops_zh")}</small> : null}
       </button>
       <button type="button" className="relative size-10 rounded-full bg-background text-lg" aria-label="notifications">
         🔔
@@ -42,9 +45,13 @@ export function UserMenu({ user }: UserMenuProps) {
         <Avatar className="size-8">
           <AvatarFallback>{initial}</AvatarFallback>
         </Avatar>
-        <span className="text-[13px] font-medium">{user.displayName}</span>
+        <span className="text-[13px] font-medium">
+          {user.displayName}
+          {user.department ? ` (${user.department})` : ""}
+        </span>
         <button type="button" onClick={openSignature} className="hdr-btn hdr-btn-sig" title={t("actions.signature")}>
           ✍ {t("actions.signature")}
+          {showZh ? <small className="ml-1 inline-block text-[0.78em] font-normal opacity-70">{t("actions.signature_zh")}</small> : null}
         </button>
         <button
           type="button"
@@ -53,6 +60,7 @@ export function UserMenu({ user }: UserMenuProps) {
           onClick={() => navigate("/change-password")}
         >
           🔑 {t("actions.password")}
+          {showZh ? <small className="ml-1 inline-block text-[0.78em] font-normal opacity-70">{t("actions.password_zh")}</small> : null}
         </button>
         <button type="button" className="px-2 py-1 text-xs text-muted-foreground hover:text-destructive" onClick={() => void onLogout()}>
           {t("actions.logout")}
