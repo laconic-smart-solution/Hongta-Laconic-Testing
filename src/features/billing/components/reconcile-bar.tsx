@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { useDeptView } from "@/features/billing/lib/dept-view";
 import { computeReconcile, recIvNo, recMoney, recSoNo } from "@/features/billing/legacy/recon.legacy";
 import { canSeeAmount } from "@/features/billing/legacy/views.legacy";
 import { useViewData } from "@/shared/queries/view-data.query";
@@ -43,6 +44,7 @@ export function ReconcileBar() {
   const { t, i18n } = useTranslation("billing");
   const { data, dataUpdatedAt, isLoading } = useViewData();
   const openJob = useUiStore((state) => state.openJob);
+  const { canSeeAmount: viewSeesAmount } = useDeptView();
   const [open, setOpen] = useState(() => readFlag(OPEN_KEY, "0") === "1");
   const [tab, setTab] = useState<ReconTab>(() => {
     const v = readFlag(TAB_KEY, "match");
@@ -80,7 +82,8 @@ export function ReconcileBar() {
     }));
   }
 
-  if (isLoading && !data) return null;
+  // Testing hides this bar (`.js-amt`) from departments that may not see amounts.
+  if (!viewSeesAmount || (isLoading && !data)) return null;
 
   return (
     <>
