@@ -73,10 +73,6 @@ async function _fetchDriveConnEmail() {
 setInterval(() => { try { _updateDriveBtnStatus(); } catch (e) {} }, 20000);   // token 过期 → 自动转红
 setTimeout(() => { try { _updateDriveBtnStatus(); } catch (e) {} }, 1500);      // 初始渲染(红)
 // 🔗 连接 Google Drive (强制重新选账号 — 干净点击, 弹窗不会被拦) — 请选 hongta.sales
-$("btn-connect-drive")?.addEventListener("click", async () => {
-  try { _driveTok = ""; _driveTokExp = 0; await _getDriveToken(true, true); await _fetchDriveConnEmail(); toast("✅ เชื่อม Google Drive แล้ว (" + DRIVE_UPLOAD_HINT + ") — อัปโหลดได้เลย · 已连接 Drive，可以上传了", "success"); }
-  catch (e) { _updateDriveBtnStatus(); toast("เชื่อมไม่สำเร็จ · 连接失败: " + (e.message || e), "error"); }
-});
 // 📁 两个独立文件夹: 设计图档 / PO放单 (folder ID 存云端共享, 所有人同一个文件夹)
 const DRIVE_FOLDERS = {
   design: { key: "hongtaDriveFolderId_design", confKey: "folderDesign", name: "HONGTA - แบบ/รูป 设计图档" },
@@ -213,6 +209,24 @@ function _pickAndUpload(fieldId, multi, kind, onDone) {
   };
   if (_UPLOAD_NO_GATE.includes(fieldId)) { doPick(); return; }   // QT/PO → 直接上传, 不弹确认
   _confirmNonPriceUpload(doPick);   // 其它 → 先打勾确认再上传
+}
+
+/** Gives the floating 🔗 button its old behaviour while the petty page is open. Returns the release. */
+export function bindDriveButton() {
+  const button = $("btn-connect-drive");
+  if (!button) return () => {};
+  const title = button.title;
+  button.onclick = async () => {
+  try { _driveTok = ""; _driveTokExp = 0; await _getDriveToken(true, true); await _fetchDriveConnEmail(); toast("✅ เชื่อม Google Drive แล้ว (" + DRIVE_UPLOAD_HINT + ") — อัปโหลดได้เลย · 已连接 Drive，可以上传了", "success"); }
+  catch (e) { _updateDriveBtnStatus(); toast("เชื่อมไม่สำเร็จ · 连接失败: " + (e.message || e), "error"); }
+  };
+  _fetchDriveConnEmail();
+  return () => {
+    button.onclick = null;
+    button.style.background = "";
+    button.title = title;
+    $("drive-conn-label")?.remove();
+  };
 }
 
 /** The old page loads Google's sign-in script in its HTML; here it is added when the petty page opens. */

@@ -26,6 +26,14 @@
 :where(.pc-screen, .pc-ov) input:focus, :where(.pc-screen, .pc-ov) select:focus, :where(.pc-screen, .pc-ov) textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(184,35,47,.1); }
 :where(.pc-screen, .pc-ov) input[type="checkbox"], :where(.pc-screen, .pc-ov) input[type="radio"] { appearance: auto; }
 :where(.pc-screen, .pc-ov) img { display: inline; }
+:where(.pc-screen, .pc-ov) input[type="checkbox"] { margin: 3px 3px 3px 4px; }
+:where(.pc-screen, .pc-ov) input[type="radio"] { margin: 3px 3px 0 5px; }
+.pc-ov input[type="date"], .pc-screen input[type="date"] { min-height: 37.6px; }
+/* Old client toast (`#toast`), used for every petty cash message. */
+#pc-toast { position: fixed; bottom: 24px; right: 24px; z-index: 100001; background: #1a1f2c; color: #fff; padding: 12px 18px; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.08), 0 4px 10px rgba(0,0,0,.04); font-size: 14px; line-height: 1.5; animation: pc-slide-in .25s; }
+#pc-toast.error { background: #dc2626; }
+#pc-toast.success { background: #16a34a; }
+@keyframes pc-slide-in { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 :where(.pc-screen, .pc-ov) .btn-primary {
   background: var(--primary);
   color: white;

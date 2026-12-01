@@ -1,6 +1,4 @@
 // The globals the old petty cash code expects from the old client's app.js.
-import { toast as sonner } from "sonner";
-
 import { PAUL_APPROVER_EMAILS, SUPER_ADMIN_EMAILS } from "@/constants/approvers";
 import { DEPARTMENTS as DEPARTMENT_LIST } from "@/constants/departments";
 import { isEmailOnlyEmail, type StaffUser } from "@/features/ops/lib/staff-users";
@@ -49,10 +47,19 @@ export function setPettyContext(context: PettyContext | null) {
 
 export const $ = (id: string) => document.getElementById(id);
 
+let toastTimer = 0;
+
+/** The old client's toast: one message at a time, bottom right. */
 export function toast(message: string, kind?: string) {
-  if (kind === "error") sonner.error(message);
-  else if (kind === "success") sonner.success(message);
-  else sonner.message(message);
+  document.getElementById("pc-toast")?.remove();
+  const node = document.createElement("div");
+  node.id = "pc-toast";
+  node.className = kind || "";
+  node.setAttribute("role", "status");
+  node.textContent = message;
+  document.body.appendChild(node);
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => node.remove(), 2800);
 }
 
 const includes = (list: string[], email?: string) => list.some((item) => item.toLowerCase() === (email || "").toLowerCase());
