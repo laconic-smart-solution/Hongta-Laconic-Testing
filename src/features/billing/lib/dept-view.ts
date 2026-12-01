@@ -1,16 +1,17 @@
 /**
  * Department "View as" impersonation — port of Testing `_impDept` / `_setViewDept` /
- * `applyPermissions` / `permCanSeePage`.
- *
- * Testing only rewrites `profile.department` (+ floor flag). Page visibility still uses
- * the signed-in account's pages/caps, then dept page-limits + special cases — it does
- * NOT swap in a staff preset allow-list. `_setViewDept` always `switchTab("dashboard")`,
- * then `applyPermissions` bounces to the first allowed tab if needed.
+ * `applyPermissions` / `permCanSeePage`. While a chip is active an admin stops being an admin and is
+ * treated as a member of that department, keeping the page and capability ticks of their own account
+ * (an account without any ticks may do everything the department rules allow). GET / client-side only.
  */
 import { useMemo } from "react";
 
-import { isPaulApprover, PAUL_APPROVER_EMAILS } from "@/constants/approvers";
+import { PAUL_APPROVER_EMAILS, isPaulApprover } from "@/constants/approvers";
+import { PERM_PAGES } from "@/constants/user-perms";
+import { UTILITY_LINKS, WORKSPACES } from "@/constants/workspaces";
+import { isEmailOnlyEmail, type StaffPerms } from "@/features/ops/lib/staff-users";
 import { useSession } from "@/shared/queries/auth.query";
+import { useStoreDoc } from "@/shared/queries/store.query";
 import type { SessionUser } from "@/shared/services/auth.service";
 import { useUiStore } from "@/shared/stores/ui-store";
 
@@ -26,78 +27,6 @@ export const DEPT_VIEW_MAP: Record<string, string> = {
   it: "ฝ่ายไอที",
 };
 
-/** Testing `PERM_PAGES` order — used for applyPermissions first-OK bounce. */
-const PERM_PAGE_ORDER = [
-  "dashboard",
-  "outstanding",
-  "workpath",
-  "board",
-  "list",
-  "workflow",
-  "issues",
-  "commission",
-  "activity",
-  "customers",
-  "groups",
-  "qtrriv",
-  "installers",
-  "subcontractors",
-  "products",
-  "prodboard",
-  "followups",
-  "assistant",
-  "productkb",
-  "pricelist",
-  "opsissues",
-  "warehouse",
-  "petty",
-] as const;
-
-const PAGE_PATHS: Record<string, string> = {
-  dashboard: "/billing/dashboard",
-  outstanding: "/billing/outstanding",
-  workpath: "/billing/workpath",
-  board: "/billing/board",
-  list: "/billing/list",
-  workflow: "/billing/workflow",
-  issues: "/billing/issues",
-  commission: "/billing/commission",
-  prodboard: "/rr/prodboard",
-  installers: "/rr/installers",
-  subcontractors: "/rr/subcontractors",
-  products: "/rr/products",
-  qtrriv: "/docflow/qtrriv",
-  "qtrriv-list": "/docflow/qtrriv-list",
-  "qtrriv-urgent": "/docflow/qtrriv-urgent",
-  warehouse: "/warehouse",
-  petty: "/petty",
-  followups: "/followups",
-  assistant: "/assistant",
-  activity: "/activity",
-  customers: "/customers",
-  groups: "/groups",
-};
-
-export function pathForPage(key: string): string | undefined {
-  return PAGE_PATHS[pageOfTab(key)];
-}
-
-export function firstAllowedPath(canSee: (key: string) => boolean): string {
-  for (const key of PERM_PAGE_ORDER) {
-    if (canSee(key) && PAGE_PATHS[key]) return PAGE_PATHS[key];
-  }
-  return "/petty";
-}
-
-/**
- * Testing `_setViewDept` → `switchTab("dashboard")`, then applyPermissions may bounce.
- * Prefer dashboard when allowed; otherwise first allowed page.
- */
-export function deptViewLandingPath(canSee: (key: string) => boolean): string {
-  if (canSee("dashboard")) return "/billing/dashboard";
-  return firstAllowedPath(canSee);
-}
-
 /** Testing `_ROWS` — only these depts cut dashboard dept-card rows. Work-center is not a dept-card. */
 const ROW_CUT: Record<string, string[]> = {
   "ฝ่ายผลิต/หน้างาน": ["production"],
@@ -111,26 +40,6 @@ const PAGE_LIMIT_DEPTS: Record<string, string[]> = {
   "ฝ่ายผลิต/หน้างาน": ["dashboard", "issues", "products", "prodboard"],
   "ฝ่ายออกแบบ": ["dashboard", "issues", "products", "prodboard"],
   "ฝ่ายจัดซื้อ": ["dashboard", "issues", "products", "prodboard", "installers"],
-};
-
-const DEPT_TO_PRESET: Record<string, string> = {
-  "ฝ่ายขาย": "sales",
-  "ฝ่ายบัญชี": "accounting",
-  "ฝ่ายการเงิน": "accounting",
-  "ฝ่ายจัดซื้อ": "purchasing",
-  "ฝ่ายออกแบบ": "it_design",
-  "ฝ่ายผลิต/หน้างาน": "production_staff",
-  "ฝ่ายไอที": "it_design",
-  "ผู้บริหาร": "exec",
-};
-
-const PRESET_CAPS: Record<string, Record<string, boolean>> = {
-  sales: { create: true, export: false, seeAmount: true, techSupport: false },
-  purchasing: { create: false, export: false, seeAmount: false, techSupport: false },
-  production_staff: { create: false, export: false, seeAmount: false, techSupport: false },
-  prod_floor: { create: false, export: false, floorOnly: true, seeAmount: false, techSupport: false, print: false, manageCustomers: false },
-  accounting: { create: false, export: false, seeAmount: true, techSupport: false, manageCustomers: true },
-  it_design: { create: false, export: false, seeAmount: false, techSupport: true, editDesign: true, manageCustomers: false },
 };
 
 export function viewDeptThai(viewKey: string): string {
@@ -177,7 +86,27 @@ function inAnyDept(depts: string[], list: string[]): boolean {
   return depts.some((d) => list.includes(d));
 }
 
+/** Where each permission page lives in this app. */
+const PAGE_PATHS: Record<string, string> = Object.fromEntries([
+  ...UTILITY_LINKS.map((link) => [link.id, link.path]),
+  ...WORKSPACES.flatMap((workspace) =>
+    workspace.tabs.map((tab) => [tab.id === "index" ? workspace.id : tab.id, tab.path]),
+  ),
+]);
+
+/**
+ * Testing switches to the dashboard and, when that is not allowed, to the first page in
+ * `PERM_PAGES` order that is.
+ */
+export function deptViewLandingPath(view: DeptViewState): string {
+  if (view.canSeePage("dashboard")) return PAGE_PATHS.dashboard;
+  const first = PERM_PAGES.find((page) => PAGE_PATHS[page.key] && view.canSeePage(page.key));
+  return first ? PAGE_PATHS[first.key] : PAGE_PATHS.petty;
+}
+
 export interface DeptViewState {
+  /** False until the signed-in person's own permissions have loaded. */
+  ready: boolean;
   viewKey: string;
   impDept: string;
   impFloor: boolean;
@@ -201,112 +130,100 @@ export interface DeptViewState {
   canSeePage: (key: string) => boolean;
 }
 
+const flags = (keys: string[]) => Object.fromEntries(keys.map((key) => [key, true]));
+
+/** The profile document's permissions win over the account's, as in Testing; `null` means none were set. */
+function ownPerms(session: SessionUser | null | undefined, profile?: Record<string, unknown>): StaffPerms | null {
+  if (profile && "perms" in profile) return (profile.perms as StaffPerms | null) ?? null;
+  return { pages: flags(session?.pages ?? []), caps: flags(session?.caps ?? []) };
+}
+
 export function canSwitchDeptView(session: SessionUser | null | undefined): boolean {
   if (!session) return false;
   return isPaulApprover(session.email) || /ADMIN/i.test(session.roleCode) || session.department === "ผู้บริหาร";
 }
 
-export function computeDeptView(session: SessionUser | null | undefined, viewKey: string): DeptViewState {
+export function computeDeptView(
+  session: SessionUser | null | undefined,
+  viewKey: string,
+  profile?: Record<string, unknown>,
+  ready = true,
+): DeptViewState {
   const canSwitch = canSwitchDeptView(session);
   const vk = canSwitch ? viewKey || "" : "";
   const impFloor = vk === "floor";
   const impDept = viewDeptThai(vk);
   const impersonating = Boolean(impDept);
-  /** Effective dept for caps/UI — view-as when set, else the signed-in user's department. */
   const sessionDept = String(session?.department || "");
-  const effectiveDept = impersonating ? impDept : sessionDept;
-  const myDepts = effectiveDept ? [effectiveDept] : [];
   const isAdminSelf = canSwitch && !impersonating;
-  const presetKey = impFloor ? "prod_floor" : DEPT_TO_PRESET[effectiveDept] || "";
-  const caps = PRESET_CAPS[presetKey] ?? {};
+  const myDepts = impDept ? [impDept] : [];
+  const effectiveDepts = impersonating ? myDepts : sessionDept ? [sessionDept] : [];
+  const email = (session?.email ?? "").toLowerCase();
+  const emailOnly = isEmailOnlyEmail(email);
+  const perms = ownPerms(session, profile);
+  const hasPerms = emailOnly || Boolean(perms);
 
-  /** Dept-default cap hints (import/support). Toolbar create still uses signed-in caps. */
-  const deptCan = (cap: string) => Boolean(caps[cap]);
-
-  /**
-   * Testing `permCan` while view-as: `permIsAdmin()` is false, then check the signed-in
-   * user's caps. Admins who can open dept-view usually have no `create` cap, so sales /
-   * accounting preview shows Import + Template only.
-   */
-  const hasExplicitPerms = Boolean(session?.caps?.length || session?.pages?.length);
-  const sessionCan = (cap: string) => {
-    if (isAdminSelf) return true;
-    if (impersonating) return (session?.caps ?? []).includes(cap);
-    if (!hasExplicitPerms) return true;
-    return (session?.caps ?? []).includes(cap);
-  };
+  const permCan = (cap: string) => !emailOnly && (!hasPerms || perms?.caps?.[cap] === true);
 
   const pageLimit = (() => {
     if (!myDepts.length || !myDepts.every((d) => PAGE_LIMIT_DEPTS[d])) return null;
     return new Set(myDepts.flatMap((d) => PAGE_LIMIT_DEPTS[d]));
   })();
 
-  /** Mirror Testing `permCanSeePage` order while `_impDept` is set. */
+  const hideStaffActions =
+    impersonating && myDepts.every((d) => d === "ฝ่ายผลิต/หน้างาน" || d === "ฝ่ายจัดซื้อ");
+
   const canSeePage = (rawKey: string): boolean => {
     if (!impersonating) return true;
     const key = pageOfTab(rawKey);
+    if (hideStaffActions && (key === "activity" || key === "customers" || key === "groups")) return false;
+    if (key === "users") return permCan("managePerms");
+    // Not a Testing page, so no department view shows it.
+    if (key === "integrations") return false;
     if (impFloor) return key === "dashboard";
-    if (key === "petty") return true;
-    // Testing: viewAllPages short-circuit (before page limits) via permCan.
-    if (sessionCan("viewAllPages")) return true;
-    if (key === "support") return sessionCan("techSupport") || deptCan("techSupport");
+    if (key === "petty") return !emailOnly;
+    if (permCan("viewAllPages")) return true;
+    if (key === "support") return permCan("techSupport");
     if (key === "products" || key === "prodboard" || key === "subcontractors") return true;
     if (key === "warehouse") {
       return inAnyDept(myDepts, ["ฝ่ายผลิต/หน้างาน", "ฝ่ายขาย", "ฝ่ายจัดซื้อ"]);
     }
     if (key === "workpath") {
-      const isPaulEmail = PAUL_APPROVER_EMAILS.some(
-        (email) => email.toLowerCase() === (session?.email ?? "").toLowerCase(),
-      );
-      return isPaulEmail || inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน", "ผู้บริหาร"]);
+      const paul = PAUL_APPROVER_EMAILS.some((item) => item.toLowerCase() === email);
+      return paul || inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน", "ผู้บริหาร"]);
     }
     if (pageLimit) return pageLimit.has(key);
     if (key === "installers") {
       return inAnyDept(myDepts, ["ฝ่ายจัดซื้อ", "ฝ่ายขาย", "ผู้บริหาร", "ฝ่ายบัญชี", "ฝ่ายการเงิน"]);
     }
-    if (key === "customers") {
-      if (inAnyDept(myDepts, ["ฝ่ายขาย"])) return true;
-    }
+    if (key === "customers" && inAnyDept(myDepts, ["ฝ่ายขาย"])) return true;
     if (key === "followups" || key === "assistant" || key === "productkb" || key === "pricelist") {
       return inAnyDept(myDepts, ["ฝ่ายขาย", "ผู้บริหาร"]);
     }
-    if (key === "opsissues") return false;
+    if (key === "opsissues") return inAnyDept(myDepts, ["ผู้บริหาร"]) || permCan("editAllOrders");
     if (
-      (key === "qtrriv" || key === "qtrriv-list" || key === "qtrriv-urgent") &&
+      key === "qtrriv" &&
       inAnyDept(myDepts, ["ฝ่ายจัดซื้อ"]) &&
       !inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน", "ผู้บริหาร"])
     ) {
       return false;
     }
     if (key === "commission") return inAnyDept(myDepts, ["ฝ่ายขาย", "ผู้บริหาร"]);
-    if (key === "users" || key === "integrations") return false;
-    // Testing fallthrough: signed-in account pages (not a dept preset allow-list).
-    // Testing's firestore-compat always sets profile.perms = { pages: {}, caps: {} },
-    // so permHasPerms() is always true and an empty pages list denies unlisted pages.
-    return (session?.pages ?? []).includes(key);
+    return emailOnly || !hasPerms || perms?.pages?.[key] === true;
   };
 
-  // Testing: hide create/export/template when every dept is production or purchasing.
-  const hideStaffActions = myDepts.length > 0 && myDepts.every((d) => d === "ฝ่ายผลิต/หน้างาน" || d === "ฝ่ายจัดซื้อ");
-  /**
-   * Toolbar create (QT/SX/SD/SS/SF/Stock): Testing `permCan("create")` uses the signed-in
-   * account's caps while view-as only flips department. Admins who can open dept-view usually
-   * have no `create` on that account, so Testing shows only Import + Template for sales/accounting
-   * view-as. Use session caps (not dept preset) so Web matches that two-button toolbar.
-   */
-  const canCreate = sessionCan("create") && !hideStaffActions;
-  const canExport = sessionCan("export") && !hideStaffActions;
-  // Testing `_canBulkImport`: real admin, or effective dept in sales/accounting/finance.
-  const canImport = isAdminSelf || inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน"]);
-  // Testing `btn-sync-so-status` → permIsAdmin() only (false during view-as).
-  const canSyncSo = isAdminSelf;
-  const canTemplate = (canImport || sessionCan("export")) && !hideStaffActions;
-  // Testing: manageCustomers from signed-in caps only; sales may still edit contacts via dept.
-  const canManageCustomerFull = sessionCan("manageCustomers");
+  const canCreate = impersonating ? permCan("create") && !hideStaffActions : true;
+  const canExport = impersonating ? permCan("export") && !hideStaffActions : true;
+  const canImport = impersonating
+    ? !emailOnly && inAnyDept(myDepts, ["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน"])
+    : true;
+  const canSyncSo = !impersonating;
+  const canTemplate = impersonating ? (canImport || permCan("export")) && !hideStaffActions : true;
+  const canManageCustomerFull = impersonating ? permCan("manageCustomers") : true;
   const canEditCustContacts = canManageCustomerFull || inAnyDept(myDepts, ["ฝ่ายขาย"]);
   // Testing `canManageSubcontractors`: admin, manageInstallers cap, purchasing, or design.
   const canManageSubcontractors =
-    isAdminSelf || sessionCan("manageInstallers") || inAnyDept(myDepts, ["ฝ่ายจัดซื้อ", "ฝ่ายออกแบบ"]);
+    isAdminSelf || permCan("manageInstallers") || inAnyDept(effectiveDepts, ["ฝ่ายจัดซื้อ", "ฝ่ายออกแบบ"]);
 
   let visibleDashRows: string[] | null = null;
   if (impersonating && myDepts.length && myDepts.every((d) => ROW_CUT[d])) {
@@ -324,6 +241,7 @@ export function computeDeptView(session: SessionUser | null | undefined, viewKey
     : isAdminSelf || !NO_AMOUNT_DEPTS.includes(sessionDept);
 
   return {
+    ready,
     viewKey: vk,
     impDept,
     impFloor,
@@ -337,7 +255,7 @@ export function computeDeptView(session: SessionUser | null | undefined, viewKey
     canTemplate,
     hideStaffActions,
     hideBoardPicker: hideStaffActions,
-    canSeeUsers: !impersonating,
+    canSeeUsers: !impersonating || permCan("managePerms"),
     canManageCustomerFull,
     canEditCustContacts,
     canManageSubcontractors,
@@ -350,7 +268,11 @@ export function computeDeptView(session: SessionUser | null | undefined, viewKey
 export function useDeptView(): DeptViewState {
   const { data: session } = useSession();
   const viewDept = useUiStore((state) => state.viewDept);
-  return useMemo(() => computeDeptView(session, viewDept), [session, viewDept]);
+  // Only people who can switch views need their permission ticks here.
+  const profileQ = useStoreDoc("userProfiles", session?.id ?? "", canSwitchDeptView(session));
+  const profile = profileQ.data;
+  const ready = profileQ.isSuccess;
+  return useMemo(() => computeDeptView(session, viewDept, profile, ready), [session, viewDept, profile, ready]);
 }
 
 export function useCanSwitchDeptView(): boolean {

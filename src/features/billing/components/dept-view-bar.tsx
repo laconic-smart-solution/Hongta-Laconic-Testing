@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import {
@@ -10,10 +11,11 @@ import {
 } from "@/features/billing/lib/dept-view";
 import { setViewDeptImpersonation } from "@/features/billing/legacy/views.legacy";
 import { useSession } from "@/shared/queries/auth.query";
+import { useStoreDoc } from "@/shared/queries/store.query";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { workspaceByPath } from "@/constants/workspaces";
 
-/** Testing `_DEPT_VIEW_OPTS` — always Thai·Chinese together (every language). */
+/** Old client `_DEPT_VIEW_OPTS`: Thai and Chinese together. */
 const BILINGUAL_LABELS: Record<string, string> = {
   dv_label: "👁 ดูมุมมองฝ่าย·部门视角:",
   dv_all: "ทั้งหมด·全部(ตัวเอง)",
@@ -28,14 +30,21 @@ const BILINGUAL_LABELS: Record<string, string> = {
   dv_note_floor: "กำลังดูแบบคนหน้างาน·正以现场工人身份查看",
 };
 
+/** Screens copied from the old client, which stay bilingual whatever the language. */
+const OLD_SCREENS = ["/users", "/petty", "/activity"];
+
 export function DeptViewBar() {
+  const { t, i18n } = useTranslation("billing");
   const canSwitch = useCanSwitchDeptView();
   const viewDept = useUiStore((state) => state.viewDept);
   const setViewDept = useUiStore((state) => state.setViewDept);
   const { impersonating, impFloor } = useDeptView();
   const { data: session } = useSession();
+  const { data: profile } = useStoreDoc("userProfiles", session?.id ?? "", canSwitch);
   const navigate = useNavigate();
-  const location = useLocation();
+  const { pathname } = useLocation();
+  const asOld = i18n.language === "original" || OLD_SCREENS.includes(pathname);
+  const label = (key: string) => (asOld ? BILINGUAL_LABELS[key] : t(`dashboard.${key}`));
 
   useEffect(() => {
     setViewDeptImpersonation(viewDept);
@@ -43,20 +52,17 @@ export function DeptViewBar() {
 
   // Testing: bar only on workspace tabs (billing/rr/docflow/warehouse/petty) — hide on users/customers/…
   if (!canSwitch) return null;
-  if (!workspaceByPath(location.pathname)) return null;
+  if (!workspaceByPath(pathname)) return null;
 
   function onPick(key: string) {
     setViewDept(key);
     setViewDeptImpersonation(key);
-    // Same as Testing `_setViewDept` → switchTab("dashboard") then applyPermissions bounce.
-    const next = computeDeptView(session, key);
-    const target = deptViewLandingPath(next.canSeePage);
-    navigate(target, { replace: true });
+    navigate(deptViewLandingPath(computeDeptView(session, key, profile)), { replace: true });
   }
 
   return (
-    <div className="dept-view-bar">
-      <span className="dv-label">{BILINGUAL_LABELS.dv_label}</span>
+    <div className={asOld ? "dept-view-bar is-old" : "dept-view-bar"}>
+      <span className="dv-label">{label("dv_label")}</span>
       {DEPT_VIEW_KEYS.map((key) => (
         <button
           key={key || "all"}
@@ -64,11 +70,11 @@ export function DeptViewBar() {
           data-active={viewDept === key ? "true" : undefined}
           onClick={() => onPick(key)}
         >
-          {BILINGUAL_LABELS[`dv_${key || "all"}`]}
+          {label(`dv_${key || "all"}`)}
         </button>
       ))}
       {impersonating ? (
-        <span className="dv-note">({impFloor ? BILINGUAL_LABELS.dv_note_floor : BILINGUAL_LABELS.dv_note})</span>
+        <span className="dv-note">({label(impFloor ? "dv_note_floor" : "dv_note")})</span>
       ) : null}
     </div>
   );

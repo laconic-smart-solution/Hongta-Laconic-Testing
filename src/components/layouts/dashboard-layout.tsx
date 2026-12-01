@@ -22,7 +22,8 @@ export function DashboardLayout() {
   const workspace = workspaceByPath(location.pathname);
   const lastWorkspaceId = useUiStore((state) => state.lastWorkspaceId);
   const setLastWorkspaceId = useUiStore((state) => state.setLastWorkspaceId);
-  const { canSeePage, impersonating } = useDeptView();
+  const deptView = useDeptView();
+  const { canSeePage, impersonating, ready } = deptView;
   const pageKey = pageKeyFromPath(location.pathname);
 
   useEffect(() => {
@@ -49,8 +50,8 @@ export function DashboardLayout() {
     return <Navigate to="/profile" replace />;
   }
 
-  if (impersonating && pageKey && !canSeePage(pageOfTab(pageKey))) {
-    return <Navigate to={deptViewLandingPath(canSeePage)} replace />;
+  if (ready && impersonating && pageKey && !canSeePage(pageOfTab(pageKey))) {
+    return <Navigate to={deptViewLandingPath(deptView)} replace />;
   }
 
   return (
