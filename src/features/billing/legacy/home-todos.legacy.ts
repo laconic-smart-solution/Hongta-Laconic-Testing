@@ -9,6 +9,8 @@
 export interface LegacyCtx {
   projects: any[]; currentUser: any; customers?: any[]; groups?: any[]; allUsers?: any[];
   creditNoteWait?: any[]; filters?: { year?: string; month?: string; owner?: string }; viewDept?: string;
+  /** When true, skip jobIds/itemIds (and the API skips rowInfo) so /summary stays cheap. */
+  summaryOnly?: boolean;
 }
 export interface LegacyTile { key: string; rowBreak?: boolean; docFlowLink?: boolean; emoji?: string; title?: string; color?: string; all?: boolean; dim?: boolean; kind?: "default" | "meeting" | "approval" | "mail" | "rush" | "wht"; count?: number; amount?: number; sub?: number | null; late?: number; reqN?: number; tileNote?: string; jobIds?: string[]; itemIds?: string[] }
 export interface LegacyHomeResult { rows: { dep: string; hidden: boolean; tiles: LegacyTile[] }[]; sysTotal: { count: number; amount: number; closed: number }; canSeeAmount: boolean }
@@ -2101,6 +2103,9 @@ const _floorViewer = !permIsAdmin() && (typeof isFloorWorker === "function" && i
       else if (c.rushJob) { kind = "rush"; const open = c.items.filter(p => !_rushDone(p)); late = open.filter(p => { const dl = _rushDaysLeft(p); return dl != null && dl < 0; }).length; count = open.length; sub = n; }
       else if (c.whtTile) { kind = "wht"; }
       const reqN = c.installNudge ? c.items.filter(p => p.installDateReqNew).length : 0;
+      if (ctx.summaryOnly) {
+        return { key: c.key, emoji: c.emoji, title: c.title, color: c.color, all: !!c.all, dim, kind, count, amount: c.whtTile ? (c.whtAmt || 0) : amt, sub, late, reqN, tileNote: c.tileNote || "", jobIds: [], itemIds: [] };
+      }
       const ids = (Array.isArray(c.items) ? c.items : []).concat(c.whtTile ? [] : _ti).map(p => p && (p.id ?? (p.p && p.p.id))).filter(Boolean);
       return { key: c.key, emoji: c.emoji, title: c.title, color: c.color, all: !!c.all, dim, kind, count, amount: c.whtTile ? (c.whtAmt || 0) : amt, sub, late, reqN, tileNote: c.tileNote || "", jobIds: [...new Set(ids.map(String))], itemIds: [...new Set((Array.isArray(c.items) ? c.items : []).map(p => p && (p.id ?? (p.p && p.p.id))).filter(Boolean).map(String))] };
     });
