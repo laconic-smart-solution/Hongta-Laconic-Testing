@@ -30,15 +30,14 @@ public class DashboardWarmup implements ApplicationRunner {
             DashboardData data = loader.reload();
             engine.warm(data);
             // One full rules pass so Truffle can compile hot paths before users arrive.
-            // Match /summary flags so the first real summary pays less JIT cost.
-            String base = "{\"currentUser\":{\"uid\":\"0\",\"email\":\"warmup@local\",\"name\":\"warmup\","
+            // One summary-shaped rules pass (skip job ids / reconcile) so Truffle sees the hot path.
+            String emptyInput = "{\"currentUser\":{\"uid\":\"0\",\"email\":\"warmup@local\",\"name\":\"warmup\","
                     + "\"profile\":{\"id\":\"0\",\"uid\":\"0\",\"email\":\"warmup@local\",\"role\":\"admin\","
                     + "\"department\":\"\",\"displayName\":\"warmup\",\"name\":\"warmup\",\"paul\":true,"
                     + "\"perms\":{\"pages\":{\"dashboard\":true},\"caps\":{}}}},"
-                    + "\"filters\":{\"year\":\"\",\"month\":\"\",\"owner\":\"\"},\"summaryOnly\":true,\"skipReconcile\":true,\"viewDept\":\"";
-            for (String dept : new String[] {"", "purchasing", "sales", "accounting", "production"}) {
-                engine.run(base + dept + "\"}", data);
-            }
+                    + "\"filters\":{\"year\":\"\",\"month\":\"\",\"owner\":\"\"},\"viewDept\":\"purchasing\","
+                    + "\"summaryOnly\":true,\"skipReconcile\":true}";
+            engine.run(emptyInput, data);
             log.info("Dashboard engine warmed in {} ms (projects json {} KB)",
                     System.currentTimeMillis() - started,
                     data.projectsJson().length() / 1024);
