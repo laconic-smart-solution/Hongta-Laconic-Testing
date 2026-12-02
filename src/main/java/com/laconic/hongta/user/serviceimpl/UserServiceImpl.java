@@ -100,8 +100,10 @@ public class UserServiceImpl implements UserService {
     public MeResponse replaceAccess(long userId, UserAccessRequest request) {
         access.requireCap("managePerms");
         validator.validateAccess(request);
-        require(userId);
+        AppUser existing = require(userId);
         users.replaceAccess(userId, request.pages().stream().distinct().toList(), request.caps().stream().distinct().toList());
+        // Setting permissions = approve pending registration (same as old Firebase).
+        approveIfPending(existing);
         return AuthServiceImpl.toMe(require(userId));
     }
 
@@ -113,9 +115,18 @@ public class UserServiceImpl implements UserService {
         AppUser existing = require(userId);
         users.update(userId, new UserDraft(existing.email(), existing.passwordHash(), existing.displayName(),
                 preset.department(), existing.extraDepts(), preset.role(), positionKey,
-                existing.activeFlag(), existing.paulFlag()));
+                "Y", existing.paulFlag()));
         users.replaceAccess(userId, preset.pages(), preset.caps());
         return AuthServiceImpl.toMe(require(userId));
+    }
+
+    private void approveIfPending(AppUser existing) {
+        String flag = existing.activeFlag() == null ? "" : existing.activeFlag().trim().toUpperCase();
+        if ("P".equals(flag) || "R".equals(flag)) {
+            users.update(existing.userId(), new UserDraft(existing.email(), existing.passwordHash(), existing.displayName(),
+                    existing.department(), existing.extraDepts(), existing.roleCode(), existing.positionKey(),
+                    "Y", existing.paulFlag()));
+        }
     }
 
     private AppUser require(long userId) {
@@ -126,7 +137,7 @@ public class UserServiceImpl implements UserService {
         String role = request.roleCode() == null || request.roleCode().isBlank() ? "member" : request.roleCode();
         return new UserDraft(request.email().trim().toLowerCase(), passwordHash, request.displayName().trim(),
                 Db.blankToNull(request.department()), Db.blankToNull(request.extraDepts()), role,
-                Db.blankToNull(request.positionKey()), Db.yn(request.activeFlag() == null ? "Y" : request.activeFlag()),
+                Db.blankToNull(request.positionKey()), Db.activeFlag(request.activeFlag()),
                 Db.yn(request.paulFlag()));
     }
 }
