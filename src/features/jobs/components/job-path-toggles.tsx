@@ -16,20 +16,26 @@ const TOGGLES = [
   { name: "optDr", key: "path_opt_dr", prefix: "➕ " },
 ] as const;
 
-export function JobPathToggles() {
+export function JobPathToggles({ embedded }: { embedded?: boolean }) {
   const { t } = useTranslation("billing");
+
+  const body = (
+    <div className="grid gap-1 sm:grid-cols-2">
+      {TOGGLES.map((item) => (
+        <JobCheckField key={item.name} name={item.name} className="mb-0 border-border bg-muted py-1.5 font-semibold">
+          {`${item.prefix}${t(`job.form.${item.key}`)}`}
+        </JobCheckField>
+      ))}
+    </div>
+  );
+
+  if (embedded) return body;
 
   return (
     <section className="jd-card">
       <div className="jd-card-h">🛤️ {t("job.form.path_title")}</div>
       <p className="mb-2 text-[11.5px] text-muted-foreground">{t("job.form.path_hint")}</p>
-      <div className="grid gap-1 sm:grid-cols-2">
-        {TOGGLES.map((item) => (
-          <JobCheckField key={item.name} name={item.name} className="mb-0 border-border bg-muted py-1.5 font-semibold">
-            {`${item.prefix}${t(`job.form.${item.key}`)}`}
-          </JobCheckField>
-        ))}
-      </div>
+      {body}
     </section>
   );
 }

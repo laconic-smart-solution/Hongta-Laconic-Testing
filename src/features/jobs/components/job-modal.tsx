@@ -11,7 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { JobFoldBar } from "@/features/jobs/components/job-fold-bar";
+import { JobFileCenter } from "@/features/jobs/components/job-file-center";
+import { JobFoldBar, loadJobSectionPrefs, type JobSectionPrefs } from "@/features/jobs/components/job-fold-bar";
 import { JobInfoForm } from "@/features/jobs/components/job-info-form";
 import { JobJumpBar } from "@/features/jobs/components/job-jump-bar";
 import { JobModalFooter } from "@/features/jobs/components/job-modal-footer";
@@ -24,6 +25,16 @@ import { useCancelJob, useDeleteJob, useJob, usePinJob, useSaveJob } from "@/sha
 import { emptyJob } from "@/shared/services/job.service";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { cn } from "@/util/cn";
+
+function SplitModalTitle({ text }: { text: string }) {
+  const sep = text.indexOf(" · ");
+  if (sep < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, sep)} <span className="zh text-[0.78em] font-medium text-muted-foreground">{text.slice(sep + 3)}</span>
+    </>
+  );
+}
 
 export function JobModal() {
   const { t } = useTranslation("billing");
@@ -39,7 +50,8 @@ export function JobModal() {
   const deleteJob = useDeleteJob();
   const cancelJob = useCancelJob();
   const pin = usePinJob();
-  const [sectionsOpen, setSectionsOpen] = useState(true);
+  const [sectionsOpen, setSectionsOpen] = useState(false);
+  const [sectionPrefs, setSectionPrefs] = useState<JobSectionPrefs>(() => loadJobSectionPrefs());
 
   const source = useMemo(() => {
     if (isNew) return emptyJob(draftOrderType);
@@ -52,7 +64,10 @@ export function JobModal() {
   });
 
   useEffect(() => {
-    if (source) form.reset(jobToForm(source));
+    if (source) {
+      form.reset(jobToForm(source));
+      setSectionsOpen(false);
+    }
   }, [form, source]);
 
   const watched = form.watch();
@@ -80,7 +95,9 @@ export function JobModal() {
         )}
       >
         <DialogHeader className="flex-row items-center justify-between gap-2 border-b border-border px-5 py-4 text-left">
-          <DialogTitle className="text-[18px] font-bold">{isNew ? t("job.new_title") : t("job.title")}</DialogTitle>
+          <DialogTitle className="text-[18px] font-bold">
+            <SplitModalTitle text={isNew ? t("job.new_title") : t("job.title")} />
+          </DialogTitle>
           <DialogDescription className="sr-only">
             {isNew
               ? t("job.new_sub")
@@ -119,6 +136,7 @@ export function JobModal() {
           </div>
           <JobModalFooter
             isNew={isNew}
+            hasSo={Boolean(watched.soNo?.trim())}
             saving={saveJob.isPending}
             deleting={deleteJob.isPending}
             onCancel={closeJob}
@@ -150,6 +168,9 @@ export function JobModal() {
                 toast.error(tCommon("error"));
               }
             }}
+            onRequestSo={() => {
+              document.getElementById("sec-so")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
           />
         </div>
 
@@ -162,6 +183,7 @@ export function JobModal() {
             <FormProvider {...form}>
               <form id="job-form" onSubmit={form.handleSubmit(onSubmit)}>
                 <JobSummaryCard
+                  isNew={isNew}
                   job={{
                     ...(source ?? emptyJob()),
                     customerName: watched.customerName,
@@ -179,18 +201,25 @@ export function JobModal() {
                     rePaid: Number(watched.rePaid) || 0,
                   }}
                 />
-                <JobFoldBar open={sectionsOpen} onToggle={() => setSectionsOpen((value) => !value)} />
-                <JobTimeline jobId={isNew ? null : source?.id ?? null} current={source?.currentStage ?? "QT"} />
-                <JobOwners
-                  orderId={source?.orderId ? String(source.orderId) : source?.id}
-                  stageCode={source?.currentStage ?? "QT"}
+                <JobFoldBar
+                  open={sectionsOpen}
+                  onToggle={() => setSectionsOpen((value) => !value)}
+                  prefs={sectionPrefs}
+                  onSavePrefs={setSectionPrefs}
                 />
-                <JobInfoForm expanded={sectionsOpen} />
+                <JobTimeline jobId={isNew ? null : source?.id ?? null} current={source?.currentStage ?? "QT"} />
+                <JobFileCenter />
+                {!isNew ? (
+                  <JobOwners
+                    orderId={source?.orderId ? String(source.orderId) : source?.id}
+                    stageCode={source?.currentStage ?? "QT"}
+                  />
+                ) : null}
+                <JobInfoForm expanded={sectionsOpen} sectionPrefs={sectionPrefs} />
               </form>
             </FormProvider>
           )}
         </div>
-
       </DialogContent>
     </Dialog>
   );

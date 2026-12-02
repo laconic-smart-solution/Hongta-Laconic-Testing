@@ -7,32 +7,48 @@ const JUMPS = [
   { id: "sec-iv", kind: "iv", label: "IV" },
   { id: "sec-bi", kind: "bi", label: "BI" },
   { id: "sec-re", kind: "re", label: "RE" },
-  { id: "sec-prod", kind: "qc", labelKey: "jump_qc" as const, prefix: "🔍 " },
+  { id: "sec-prod", kind: "qc", label: "🔍 QC" },
   { id: "sec-info", kind: "extra", labelKey: "jump_extra" as const, prefix: "🧩 " },
 ] as const;
 
-const JUMP_SELECT = [
-  { value: "qtNo", labelKey: "qt_no" as const },
-  { value: "qtGross", labelKey: "quote_amount" as const },
-  { value: "qt-items-wrap", labelKey: "jump_qt_items" as const },
-  { value: "price-breakdown-wrap", labelKey: "jump_price" as const },
-  { value: "poNo", labelKey: "po_no" as const },
-  { value: "orderType", labelKey: "order_type" as const },
-  { value: "sec-install", labelKey: "jump_install" as const },
-  { value: "soNo", labelKey: "so_no" as const },
-  { value: "sec-info", labelKey: "jump_variations" as const },
-  { value: "customerName", labelKey: "customer" as const },
-  { value: "mapsUrl", labelKey: "jump_maps" as const },
-  { value: "owner", labelKey: "owner" as const },
-  { value: "designUrl", labelKey: "jump_design" as const },
-  { value: "sec-prod", labelKey: "jump_qc" as const },
-  { value: "sec-rush", labelKey: "jump_rush" as const },
-  { value: "sec-installer", labelKey: "jump_installer" as const },
-  { value: "sec-qt-approve", labelKey: "jump_qt_approve" as const },
-  { value: "sec-files", labelKey: "jump_files" as const },
-  { value: "sec-iv", labelKey: "sec_iv" as const },
-  { value: "sec-bi", labelKey: "sec_bi" as const },
-  { value: "sec-re", labelKey: "sec_re" as const },
+const JUMP_GROUPS = [
+  {
+    label: "📋 เสนอราคา/เปิดงาน (ฝ่ายขาย) · 报价/开单(业务)",
+    items: [
+      { value: "qtNo", label: "เลขที่ QT · QT号码" },
+      { value: "qtGross", label: "💰 ราคาเสนอ · 报价金额" },
+      { value: "poNo", label: "เลขที่ PO · PO号" },
+      { value: "orderType", label: "ประเภทออเดอร์ · 订单类型" },
+      { value: "sec-install", label: "ติดตั้ง/ส่งของ · 安装/送货" },
+      { value: "soNo", label: "เลขที่ SO · SO号" },
+      { value: "sec-info", label: "🧩 รายการเพิ่ม/ลด · 增减项目" },
+      { value: "customerName", label: "ลูกค้า · 客户" },
+      { value: "qt-items-wrap", label: "รายการสินค้า(QT) · 项目明细" },
+      { value: "price-breakdown-wrap", label: "ยอดเงิน/แยกบิล · 金额/账单拆分" },
+      { value: "mapsUrl", label: "ลิงก์ที่อยู่ · 地址链接" },
+      { value: "owner", label: "ผู้รับผิดชอบ · 主负责人" },
+    ],
+  },
+  {
+    label: "🏭 ผลิต/ติดตั้ง · 生产/安装",
+    items: [
+      { value: "sec-files", label: "🎨 ดูแบบ/ดีไซน์ · 看设计稿" },
+      { value: "designUrl", label: "🎨 ช่องแบบ(วางลิงก์) · 设计图栏" },
+      { value: "sec-prod", label: "📄 ดูใบสั่งผลิต · 看生产单" },
+      { value: "sec-prod", label: "🔍 QC ตรวจก่อนออก · QC检验" },
+      { value: "sec-installer", label: "🔧 ช่างติดตั้ง · 安装师傅" },
+      { value: "sec-files", label: "📸 รูปงาน/ติดตั้ง · 工作/安装图片" },
+      { value: "sec-files", label: "📦 ใบส่งมอบ · 交付单" },
+    ],
+  },
+  {
+    label: "💰 ออกบิล/รับเงิน (บัญชี) · 开票/收款(会计)",
+    items: [
+      { value: "sec-iv", label: "IV · ใบกำกับ · 发票" },
+      { value: "sec-bi", label: "BI · ใบวางบิล · 账单" },
+      { value: "sec-re", label: "RE รับเงิน · 收款" },
+    ],
+  },
 ] as const;
 
 function scrollToSection(id: string) {
@@ -44,7 +60,7 @@ export function JobJumpBar() {
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[11px] font-bold text-muted-foreground">⤳ {t("job.form.jump_to")}</span>
+      <span className="text-[11px] font-bold text-[#64748b]">⤳ {t("job.form.jump_to")}</span>
       {JUMPS.map((jump) => (
         <button
           key={jump.id}
@@ -66,10 +82,14 @@ export function JobJumpBar() {
         }}
       >
         <option value="">⤳ {t("job.form.jump_other")}</option>
-        {JUMP_SELECT.map((item) => (
-          <option key={item.value} value={item.value}>
-            {t(`job.form.${item.labelKey}`)}
-          </option>
+        {JUMP_GROUPS.map((group) => (
+          <optgroup key={group.label} label={group.label}>
+            {group.items.map((item) => (
+              <option key={`${group.label}-${item.label}`} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </optgroup>
         ))}
       </select>
     </div>

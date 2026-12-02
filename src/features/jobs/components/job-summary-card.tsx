@@ -5,6 +5,7 @@ import type { Job } from "@/shared/services/job.service";
 
 interface JobSummaryCardProps {
   job: Job;
+  isNew?: boolean;
 }
 
 type BillMethod = "capex" | "gr" | "mail" | "general";
@@ -60,7 +61,7 @@ function closeBadgeKind(closed: string) {
 }
 
 /** Testing `renderJobSummary()`: title + doc line + bill/stage/close pills, then Group / Outstanding / Owner / Status. */
-export function JobSummaryCard({ job }: JobSummaryCardProps) {
+export function JobSummaryCard({ job, isNew }: JobSummaryCardProps) {
   const { t } = useTranslation("billing");
   const closed = job.closeStatus.trim();
   const closedKind = closeBadgeKind(closed);
@@ -98,7 +99,7 @@ export function JobSummaryCard({ job }: JobSummaryCardProps) {
                   ? `📧 ${t("job.form.sum_bm_mail")}`
                   : `🧾 ${t("job.form.sum_bm_general")}`}
           </span>
-          <span className="jd-sm-badge">📍 {stageLabel(job, closed, t("job.form.sum_closed"))}</span>
+          <span className="jd-sm-badge">📍 {isNew ? "-" : stageLabel(job, closed, t("job.form.sum_closed"))}</span>
           {closed ? (
             <span className={`jd-sm-badge ${closedKind}`}>{closed}</span>
           ) : (
