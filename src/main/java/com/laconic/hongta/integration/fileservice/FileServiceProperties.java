@@ -84,8 +84,9 @@ public class FileServiceProperties {
         return url.trim().replaceAll("/+$", "");
     }
 
+    /** testing / production / development add a folder segment; anything else is skipped. */
     public String resolvedEnvironment() {
         String raw = environment == null ? "" : environment.trim().toLowerCase();
-        return "testing".equals(raw) || "production".equals(raw) ? raw : null;
+        return "testing".equals(raw) || "production".equals(raw) || "development".equals(raw) ? raw : null;
     }
 }
