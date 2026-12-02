@@ -64,27 +64,31 @@ function pull(name) {
 
 const rowCode = `
   ${extra.join("\n")}
-  const __rowInfo = {};
-  const __cardIds = new Set(rows.flatMap((r) => r.tiles.flatMap((t) => t.jobIds || [])));
   const __years = new Set(), __owners = new Set();
   for (const p of projects) {
     const y = workYear(p);
     if (y) __years.add(String(y));
     if (p.primaryOwner) __owners.add(String(p.primaryOwner));
-    const id = String(p.id);
-    if (!__cardIds.has(id)) continue;
-    const info = {};
-    try { info.stuckDays = Number(daysInCurrentStage(p)) || 0; } catch (e) { info.stuckDays = 0; }
-    try { const s = slaStatus(p); if (s && s.overdue) info.overDays = s.over; } catch (e) {}
-    try { info.where = String(_whichCard(p)); } catch (e) { info.where = ""; }
-    try {
-      const iso = String(isoDate(effectiveInstallDate(p)) || isoDate(p.installDate || "") || "").slice(0, 10);
-      info.installDate = /^\\d{4}-\\d{2}-\\d{2}$/.test(iso) ? iso : "";
-    } catch (e) { info.installDate = ""; }
-    info.installDone = !!p.stages?.STEP?.installApproved;
-    info.installLate = !info.installDone && !!info.installDate && info.installDate < _todayStr();
-    info.docNo = String(docLabel(p));
-    __rowInfo[id] = info;
+  }
+  const __rowInfo = {};
+  if (!ctx.summaryOnly) {
+    const __cardIds = new Set(rows.flatMap((r) => r.tiles.flatMap((t) => t.jobIds || [])));
+    for (const p of projects) {
+      const id = String(p.id);
+      if (!__cardIds.has(id)) continue;
+      const info = {};
+      try { info.stuckDays = Number(daysInCurrentStage(p)) || 0; } catch (e) { info.stuckDays = 0; }
+      try { const s = slaStatus(p); if (s && s.overdue) info.overDays = s.over; } catch (e) {}
+      try { info.where = String(_whichCard(p)); } catch (e) { info.where = ""; }
+      try {
+        const iso = String(isoDate(effectiveInstallDate(p)) || isoDate(p.installDate || "") || "").slice(0, 10);
+        info.installDate = /^\\d{4}-\\d{2}-\\d{2}$/.test(iso) ? iso : "";
+      } catch (e) { info.installDate = ""; }
+      info.installDone = !!p.stages?.STEP?.installApproved;
+      info.installLate = !info.installDone && !!info.installDate && info.installDate < _todayStr();
+      info.docNo = String(docLabel(p));
+      __rowInfo[id] = info;
+    }
   }
   return { rows, sysTotal, canSeeAmount: !!canSeeAmount(), rowInfo: __rowInfo, years: [...__years].sort().reverse(), owners: [...__owners].sort() };`;
 
@@ -95,21 +99,26 @@ const patched = engine.replace(anchor, () => rowCode);
 const entry = `
 import { computeLegacyHomeTodos } from "virtual:cards";
 import { computeReconcile } from "./recon.legacy.ts";
-globalThis.hongtaDashboard = function (inputJson, projectsJson, customersJson, groupsJson, usersJson, creditNoteJson) {
+// Collections are passed already parsed from Java and reused until store data changes.
+globalThis.hongtaDashboard = function (inputJson, projects, customers, groups, users, creditNoteWait) {
   const input = JSON.parse(inputJson);
-  const projects = JSON.parse(projectsJson);
   const result = computeLegacyHomeTodos({
     projects,
-    customers: JSON.parse(customersJson),
-    groups: JSON.parse(groupsJson),
-    allUsers: JSON.parse(usersJson),
-    creditNoteWait: JSON.parse(creditNoteJson),
+    customers,
+    groups,
+    allUsers: users,
+    creditNoteWait,
     currentUser: input.currentUser,
     filters: input.filters,
     viewDept: input.viewDept,
+    summaryOnly: !!input.summaryOnly,
   });
-  const rec = computeReconcile(projects);
-  result.reconcile = { dataFound: rec.dataFound, dataDocs: rec.dataDocs };
+  if (input.skipReconcile) {
+    result.reconcile = { dataFound: false, dataDocs: 0 };
+  } else {
+    const rec = computeReconcile(projects);
+    result.reconcile = { dataFound: rec.dataFound, dataDocs: rec.dataDocs };
+  }
   return JSON.stringify(result);
 };
 `;
