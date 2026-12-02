@@ -1,16 +1,17 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import * as XLSX from "xlsx";
 
 import { KpiGrid } from "@/components/common/kpi-grid";
 import { PageHead } from "@/components/common/page-head";
 import { GroupDialog } from "@/features/ops/components/group-dialog";
-import { downloadTextFile, mapCustomer, mapGroup, safeDocId } from "@/features/ops/lib/ops-collections";
+import { mapCustomer, mapGroup, safeDocId } from "@/features/ops/lib/ops-collections";
 import { useSession } from "@/shared/queries/auth.query";
 import { useStoreBatch, useStoreDocs, useStoreRemove, useStoreSave } from "@/shared/queries/store.query";
 
 export function GroupsPage() {
-  const { t } = useTranslation("ops");
+  const { t, i18n } = useTranslation("ops");
   const { t: tCommon } = useTranslation("common");
   const groupsQ = useStoreDocs("groups");
   const customersQ = useStoreDocs("customers");
@@ -23,7 +24,10 @@ export function GroupsPage() {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const groups = useMemo(() => (groupsQ.data ?? []).map(mapGroup), [groupsQ.data]);
+  const groups = useMemo(
+    () => (groupsQ.data ?? []).map(mapGroup).sort((a, b) => (a.code || "").localeCompare(b.code || "", "th")),
+    [groupsQ.data],
+  );
   const customers = useMemo(() => (customersQ.data ?? []).map(mapCustomer), [customersQ.data]);
   const jobCount = projectsQ.data?.length ?? 0;
   const counts = useMemo(() => {
@@ -70,17 +74,31 @@ export function GroupsPage() {
           type="button"
           className="btn-secondary"
           onClick={() => {
-            const headers = ["code","name","description","customers","jobs","color"];
-            const body = rows.map((row) => [row.code, row.name, row.description, counts[row.code] || 0, jobCounts[row.code] || 0, row.color].join(","));
-            downloadTextFile("hongta-groups.csv", [headers.join(","), ...body].join("\n"));
+            const exportRows = rows.map((row, idx) => ({
+              "ลำดับ · 序号": idx + 1,
+              "รหัสกลุ่ม · 组编号": row.code || row.id || "",
+              "ชื่อกลุ่ม · 组名称": row.name || "",
+              "คำอธิบาย · 说明": row.description || "",
+              "ต้อง Capex · 需Capex": row.requiresCapex ? "ใช่" : "",
+              "ต้อง GR · 需GR": row.requiresGR ? "ใช่" : "",
+              "สี · 颜色": row.color || "",
+              "หมายเหตุ · 备注": row.notes || "",
+            }));
+            const ws = XLSX.utils.json_to_sheet(exportRows);
+            ws["!cols"] = [6, 14, 25, 30, 10, 8, 10, 25].map((wch) => ({ wch }));
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "กลุ่ม");
+            const today = new Date().toISOString().slice(0, 10);
+            XLSX.writeFile(wb, `กลุ่มลูกค้า_${today}.xlsx`);
+            toast.success(`ส่งออก · 已导出 ${exportRows.length} กลุ่ม · 组`);
           }}
         >
           📤 {t("grp.export")}
         </button>
         <input className="search-input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("grp.search")} />
       </div>
-      <div className="sd-table-wrap">
-        <table className="sd-table">
+      <div className="table-wrap">
+        <table className="app-table">
           <thead>
             <tr>
               <th className="num">#</th>
@@ -90,27 +108,69 @@ export function GroupsPage() {
               <th>{t("grp.col_desc")}</th>
               <th>{t("grp.col_customers")}</th>
               <th>{t("grp.col_jobs")}</th>
+              <th>{t("grp.ph_notes")}</th>
               <th>{t("grp.col_actions")}</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row, index) => (
-              <tr key={row.id}>
-                <td>{index + 1}</td>
+              <tr key={row.id} className="cursor-pointer" onClick={() => { setEditingId(row.id); setOpen(true); }}>
+                <td className="num"><small className="text-muted-foreground">{index + 1}</small></td>
                 <td><span className="group-color-sq" style={{ background: row.color }} /></td>
-                <td><span className="group-code-pill">{row.code}</span></td>
-                <td>{row.name}</td>
-                <td>{row.description || "—"}</td>
-                <td>{counts[row.code] || 0}</td>
-                <td>{jobCounts[row.code] || 0}</td>
                 <td>
-                  <button type="button" className="btn-secondary" style={{ fontSize: 12, padding: "4px 8px" }} onClick={() => { setEditingId(row.id); setOpen(true); }}>✏</button>
+                  <code className="rounded bg-background px-2 py-[3px] font-mono text-[11.5px] font-semibold">
+                    {row.code}
+                  </code>
+                </td>
+                <td>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <b>{row.name}</b>
+                    {row.requiresCapex ? (
+                      <span className="rounded bg-[#fef3c7] px-1.5 py-0.5 text-[10px] font-semibold text-[#92400e]">💰 Capex</span>
+                    ) : null}
+                    {row.requiresGR ? (
+                      <span className="rounded bg-[#e0f2fe] px-1.5 py-0.5 text-[10px] font-semibold text-[#0369a1]">📦 GR</span>
+                    ) : null}
+                    {row.requiresMail ? (
+                      <span className="rounded bg-[#ede9fe] px-1.5 py-0.5 text-[10px] font-semibold text-[#6d28d9]">✉️ Mail</span>
+                    ) : null}
+                    {row.requiresPO ? (
+                      <span className="rounded bg-[#fce7f3] px-1.5 py-0.5 text-[10px] font-semibold text-[#9d174d]">📄 PO</span>
+                    ) : null}
+                  </div>
+                </td>
+                <td>{row.description || <span className="text-muted-foreground">-</span>}</td>
+                <td className="font-semibold">{counts[row.code] || 0}</td>
+                <td className="font-semibold">{jobCounts[row.code] || 0}</td>
+                <td>{row.notes || <span className="text-muted-foreground">-</span>}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="act-btn"
+                    title={tCommon("edit")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingId(row.id);
+                      setOpen(true);
+                    }}
+                  >
+                    ✎
+                  </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
         {rows.length === 0 ? <div className="sd-empty">{t("grp.empty")}</div> : null}
+      </div>
+      <div className="sd-footer">
+        {i18n.language === "original"
+          ? `📊 ทั้งหมด ${rows.length} กลุ่ม · 共 ${rows.length} 组`
+          : i18n.language === "th"
+            ? `📊 ทั้งหมด ${rows.length} กลุ่ม`
+            : i18n.language === "zh"
+              ? `📊 共 ${rows.length} 组`
+              : `📊 Total ${rows.length} groups`}
       </div>
       <GroupDialog
         open={open}

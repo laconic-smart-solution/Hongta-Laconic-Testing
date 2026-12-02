@@ -21,7 +21,16 @@ export function App() {
       <Suspense fallback={<BootFallback />}>
         <AppRouter />
       </Suspense>
-      <Toaster />
+      <Toaster
+        position="bottom-right"
+        offset={{ bottom: 80, right: 20 }}
+        toastOptions={{
+          classNames: {
+            success: "!bg-[#16a34a] !text-white !border-[#16a34a]",
+            error: "!bg-[#dc2626] !text-white !border-[#dc2626]",
+          },
+        }}
+      />
     </QueryClientProvider>
   );
 }
