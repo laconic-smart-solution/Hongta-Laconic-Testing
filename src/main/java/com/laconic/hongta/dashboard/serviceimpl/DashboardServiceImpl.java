@@ -80,7 +80,7 @@ public class DashboardServiceImpl implements DashboardService {
 
         ArrayNode rows = out.putArray("rows");
         for (JsonNode row : cards.path("rows")) {
-            if (row.path("hidden").asBoolean()) {
+            if (row.path("hidden").asBoolean() || !row.path("tiles").isArray() || row.path("tiles").isEmpty()) {
                 continue;
             }
             ObjectNode outRow = rows.addObject();

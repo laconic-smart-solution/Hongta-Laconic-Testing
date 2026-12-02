@@ -1779,24 +1779,40 @@
       const isAcct = (p) => p.billingAccepted || hd(p, "IV") || hd(p, "BI") || hd(p, "PAID") || p.status === "paid" || _gotPaid(p);
       const isProd = (p) => p.soReleased && !p.prodHandoffReceived && !p.condReturnActive && p.returnedTo !== "ฝ่ายขาย" && !isAcct(p) && !_isBillOnly(p);
       const _ivBounce = (p) => _isIvBounce(p);
-      const _ivbView = _P.filter(_ivbInCard);
-      const _ivbDone = _P.filter(_ivbDoneEver).sort((a, b) => String(_ivbDoneAt(b)).localeCompare(String(_ivbDoneAt(a))));
-      const allSales = _P.filter((p) => ok(p) && !isAcct(p) && !isProd(p) && p.orderType !== "Stock" && !p.cancelCollect);
-      const allProd = _P.filter((p) => ok(p) && p.orderType !== "SS" && (isProd(p) || p.orderType === "Stock" && !p.stockReleased));
-      const allAcct = _P.filter((p) => ok(p) && isAcct(p));
-      const _meetingAll = projects2.filter((p) => _inMeetingToday(p));
+      const __needDep = (dep) => {
+        if (!ctx.summaryOnly || !__vk) return true;
+        const cut = {
+          purchasing: ["meeting", "approval", "purchasing"],
+          production: ["meeting", "approval", "production"],
+          floor: ["meeting", "approval", "production"],
+          design: ["meeting", "approval", "production"],
+          sales: ["meeting", "approval", "sales", "production", "accounting"],
+          accounting: ["meeting", "approval", "accounting"],
+          it: ["meeting", "approval"],
+          management: ["meeting", "approval", "management"]
+        }[__vk];
+        return !cut || cut.includes(dep);
+      };
+      const _ivbView = __needDep("sales") ? _P.filter(_ivbInCard) : [];
+      const _ivbDone = __needDep("sales") ? _P.filter(_ivbDoneEver).sort((a, b) => String(_ivbDoneAt(b)).localeCompare(String(_ivbDoneAt(a)))) : [];
+      const allSales = __needDep("sales") ? _P.filter((p) => ok(p) && !isAcct(p) && !isProd(p) && p.orderType !== "Stock" && !p.cancelCollect) : [];
+      const allProd = __needDep("production") ? _P.filter((p) => ok(p) && p.orderType !== "SS" && (isProd(p) || p.orderType === "Stock" && !p.stockReleased)) : [];
+      const allAcct = __needDep("accounting") ? _P.filter((p) => ok(p) && isAcct(p)) : [];
+      const _meetingAll = __needDep("meeting") ? projects2.filter((p) => _inMeetingToday(p)) : [];
       const _meetingActive = _meetingAll;
       const _meetingDone = [];
       const _apSeeAll = _apCanViewAll();
-      const _apGroups = _approvalTypes().map((t) => ({ ...t, items: projects2.filter(t.pending) }));
-      const _apVisible = true;
+      const _apGroups = __needDep("approval") ? _approvalTypes().map((t) => ({ ...t, items: projects2.filter(t.pending) })) : [];
+      const _apVisible = __needDep("approval");
       const _apFlat = _apGroups.flatMap((g) => g.items);
       const _whtOkJob = (p) => p.status !== "cancelled" && p.closeStatus !== "ยกเลิก" && !p.cancelPending;
       const _whtFlatAll = [];
-      projects2.forEach((p) => {
-        if (!_whtOkJob(p)) return;
-        _whtRows(p).forEach((r) => _whtFlatAll.push({ p, r, wait: r.got ? null : _debtDaysSince(r.date) }));
-      });
+      if (__needDep("sales") || __needDep("accounting")) {
+        projects2.forEach((p) => {
+          if (!_whtOkJob(p)) return;
+          _whtRows(p).forEach((r) => _whtFlatAll.push({ p, r, wait: r.got ? null : _debtDaysSince(r.date) }));
+        });
+      }
       const _whtFlatWait = _whtFlatAll.filter((x) => !x.r.got).sort(_whtSortCmp);
       const _whtFlatGot = _whtFlatAll.filter((x) => x.r.got).sort((a, b) => String(b.r.date || "").localeCompare(String(a.r.date || "")));
       const _whtJobsOf = (f) => {
@@ -1811,15 +1827,15 @@
       };
       const _whtSumOf = (f) => _r2(f.reduce((s, x) => s + x.r.wht, 0));
       const defs = {
-        meeting: [
+        meeting: __needDep("meeting") ? [
           { key: "meeting-today", emoji: "🏃", title: "รันงานวันนี้ · 今日跑单", color: "#7c3aed", reason: false, meetingToday: true, items: _meetingActive, doneItems: _meetingDone }
-        ],
+        ] : [],
         approval: _apVisible ? [
           { key: "approval-hub", emoji: "🖊️", title: "รออนุมัติ · 待审批", color: "#0d9488", reason: false, approvalHub: true, groups: _apGroups, items: _apFlat, tileItems: _apFlat.concat(typeof _pcHubItems === "function" ? _pcHubItems() : []) }
           // 💵 นับใบเงินสดย่อยที่ฉันต้องกดด้วย (ไม่เพิ่มการ์ด) · 备用金计入审批台
         ] : [],
         // 📧 「客户已回复·待跟进」(mail-follow)卡已取消 (owner 2026-09-14「不准」) — 数据源自邮件读取, 而 mailIngest 已停用(settings/mailIngest.enabled=false)→ 显示过时数据; 恢复邮件功能后再考虑重开 (_mailOpenFindings 函数保留未删)
-        sales: (() => {
+        sales: !__needDep("sales") ? [] : (() => {
           const _isQtOnly = (p) => _ogIsSoSn(p) && !_hasSoNo(p);
           const _atProd = (p) => ok(p) && p.orderType !== "Stock" && p.soReleased && !p.productionReceived && !p.productionDone && !p.prodHandoffReceived && !p.condReturnActive && !p.cancelCollect && !isAcct(p) && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && p.returnedTo !== "ฝ่ายขาย";
           const _salesStage = (p) => {
@@ -1961,7 +1977,7 @@
             // 🚫 作废此卡, 单已并入追踪卡 (owner 2026-09-17); hideTile=不再显示, 逻辑保留备查
           ];
         })(),
-        purchasing: [
+        purchasing: !__needDep("purchasing") ? [] : [
           // 🔧 _crewToPurch = ด่านใหม่ (owner 2026-08-05): ช่างบริษัทไม่เข้า · ที่ผลิตยังไม่กดระบุก็ยังไม่เข้า (12/9/69 ใช้กับ**ทุกใบ** ไม่มียกเว้นงานเก่า)
           //    crewWait = กองที่ค้างรอผลิตระบุ → โชว์เป็นกล่องเตือนบนหัวการ์ด (ดูอย่างเดียว) ไม่ใช่การ์ดใหม่
           //    🚫 ติดตั้งเสร็จแล้ว(installApproved) ไม่ค้างการ์ดนี้อีก — งานปีเก่าที่ติดตั้งจบแล้วแต่ไม่เคยลงชื่อช่าง เคยค้างถาวร · 已装完不再留在本卡
@@ -2031,7 +2047,7 @@
             ptdDone: _P.filter((p) => _ptdInCard(p) && _ptdBothGot(p))
           }
         ],
-        production: (() => {
+        production: !__needDep("production") ? [] : (() => {
           const _pRecvPool = _P.filter((p) => ok(p) && !["Stock", "SS"].includes(p.orderType) && p.soReleased && !p.productionReceived && !p.productionDone && !p.condReturnActive && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && (!isAcct(p) || p.reopenForWork));
           const _pTorunPool = _P.filter((p) => ok(p) && !["Stock", "SS"].includes(p.orderType) && p.soReleased && p.productionReceived && !p.productionArranged && !p.productionDone && !p.condReturnActive && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && (!isAcct(p) || p.reopenForWork));
           const _pMakingPool = _P.filter((p) => ok(p) && p.orderType !== "SS" && p.productionArranged && !p.productionDone && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && (!isAcct(p) || p.reopenForWork));
@@ -2080,7 +2096,7 @@
             { key: "d-outsource", emoji: "🎨", title: "ออกไฟล์พิมพ์ ส่งผู้รับเหมา · 设计出图发分包(路1·喷绘等)", color: "#0d9488", reason: false, outsourceDesign: true, items: _P.filter((p) => ok(p) && Array.isArray(p.qtItems) && p.qtItems.some((it) => it.outsource && it.outsource.active && (it.outsource.route || "design") === "design" && !it.outsource.sentToSub)) }
           ];
         })(),
-        accounting: (() => {
+        accounting: !__needDep("accounting") ? [] : (() => {
           const _acctStage = (p) => {
             if (_gotPaid(p)) return "re";
             if (hd(p, "BI")) return _biReady(p) ? "bi" : "bibad";
@@ -2210,7 +2226,7 @@
         })(),
         // 👑 排「管理层」— 只有老板(thanaporn super)+ Paul 看得到 (owner 2026-09-26「做一排属于我和Paul的卡, 先放这张, 回头再挪别的管理层卡进来」)
         //    用 isPaulApprover()(=super + Paul; 切部门视角时=false, 所以老板切视角检查员工时也看不到 → 能验证员工确实看不到)
-        management: typeof isPaulApprover === "function" && isPaulApprover() ? [
+        management: !__needDep("management") ? [] : typeof isPaulApprover === "function" && isPaulApprover() ? [
           // ⚖️ 待律师处理 — 我们追无进度 → 交律师跟 → 最后不行则取消成坏账 (owner 2026-09-28); 只有老板+Paul看得到
           { key: "a-legal", emoji: "⚖️", title: "รอทนายความติดตามหนี้ · 待律师处理(交律师追)", color: "#b45309", reason: false, amtFn: _debtOwed, rowOpts: { docCols: ["IV", "BI"] }, items: _P.filter((p) => p.legalTrack && p.status !== "cancelled" && !p.closeStatus) },
           // 🧠 Claude 纠错记录(按卡片分类) — 原在会计排, 移来管理层 (owner 2026-09-14 建 → 2026-09-26 归管理层)
