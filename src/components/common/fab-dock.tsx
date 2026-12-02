@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 
 import { LumiPanel } from "@/components/common/lumi-panel";
@@ -8,23 +7,16 @@ import {
   captureScreenForAnnotate,
   ScreenshotAnnotator,
 } from "@/components/common/screenshot-annotator";
-import { bindDriveButton, loadGoogleIdentity } from "@/features/petty/legacy/petty-drive.legacy";
 
 const FAB_POS_KEY = "hongta_fab_dock_pos";
 
+/** FAB dock — screenshot + Lumi. Drive connect removed (Laconic file-service uploads). */
 export function FabDock() {
   const { t } = useTranslation("billing");
   const [shotImage, setShotImage] = useState<HTMLImageElement | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [lumiOpen, setLumiOpen] = useState(false);
   const dockRef = useRef<HTMLDivElement | null>(null);
-  const drivePage = useLocation().pathname === "/petty";
-
-  useEffect(() => {
-    loadGoogleIdentity();
-    if (!drivePage) return bindDriveButton();
-    return undefined;
-  }, [drivePage]);
 
   useEffect(() => {
     const dock = dockRef.current;
@@ -125,14 +117,6 @@ export function FabDock() {
   return (
     <>
       <div id="fab-dock" ref={dockRef} className="fab-dock" style={{ touchAction: "none" }}>
-        <button
-          type="button"
-          id="btn-connect-drive"
-          className="fab-btn drive"
-          title={t("chrome.fab_drive")}
-        >
-          🔗
-        </button>
         <button
           type="button"
           className="fab-btn shot"

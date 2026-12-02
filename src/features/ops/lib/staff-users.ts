@@ -103,6 +103,7 @@ export function formatLogin(value: unknown) {
   return date.toLocaleString("th-TH", { year: "2-digit", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
+/** Legacy Drive thumbnail rewrite only. Prefer FileMediaImg / useFileObjectUrl for file-service paths. */
 export function driveImageUrl(url: string) {
   const value = (url || "").trim();
   const match = value.match(/\/file\/d\/([^/]+)/) || value.match(/[?&]id=([^&]+)/) || value.match(/\/d\/([^/?]+)/);
