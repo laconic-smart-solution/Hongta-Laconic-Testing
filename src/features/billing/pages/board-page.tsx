@@ -320,7 +320,7 @@ export function BoardPage() {
                   <div style={{ borderTop: "1px dashed #fecaca", marginTop: 6, paddingTop: 6, display: "flex", flexDirection: "column", gap: 3 }}>
                     {item.badByType.map((row, i) => (
                       <div key={row.key} style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5 }}>
-                        <span style={{ color: row.color }}>{i + 1}. {t(`board.bad_${row.key}`)}</span>
+                        <span style={{ color: row.color }}>{i + 1}. {t(`board.bad_${row.key}`, { defaultValue: row.label })}</span>
                         <b>{row.n}</b>
                       </div>
                     ))}

@@ -288,7 +288,11 @@ export function WorkpathPage() {
             <button
               key={ch.k || "all"}
               type="button"
-              onClick={() => setDeptFilter(ch.k)}
+              onClick={() => {
+                setDeptFilter(ch.k);
+                setOpen("");
+                setPage(1);
+              }}
               style={{ borderColor: on ? ch.c : "#e2e8f0", background: on ? ch.c : "#fff", color: on ? "#fff" : "#475569" }}
               className="cursor-pointer rounded-[22px] border-[1.5px] px-4 py-[7px] text-[12.5px] font-bold"
             >
@@ -413,7 +417,9 @@ export function WorkpathPage() {
                         <td className="font-mono text-[11px] text-[#64748b]">{docsOf(p)}</td>
                         <td className="font-semibold">{String(p.customer || "").slice(0, 40) || "—"}</td>
                         <td className="text-[#64748b]">{detailOf(p).slice(0, 40) || "—"}</td>
-                        <td className="font-bold whitespace-nowrap text-[#16a34a]">{formatBaht(Number(p.value) || 0)}</td>
+                        <td className="font-bold whitespace-nowrap" style={{ color: "#16a34a" }}>
+                          {formatBaht(Number(p.value) || 0)}
+                        </td>
                         <td className="whitespace-nowrap">{ent ? displayDate(ent) : "—"}</td>
                         <td className="font-bold" style={{ color: sm.c }}>
                           {daysOf(p)} {t("workpath.day_unit")}

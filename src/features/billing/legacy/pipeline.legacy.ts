@@ -9,9 +9,12 @@ export const STUCK_ALERT_DAYS = 14;
 export const STAGE_SORT_ORDER = { QT: 1, SO: 2, EDITSO: 2.5, PO: 3, STEP: 4, FIXWORK: 4.5, CM: 5, WAITCAPEX: 5.5, CAPEX: 6, AI: 6, IVWAIT: 6.5, IV: 7, BI: 8, SR: 8.3, DR: 8.6, PAID: 9 };
 
 export const BAD_DEBT_TYPES = [
-  { key: "customer", color: "#b91c1c" },
-  { key: "company", color: "#c2410c" },
-  { key: "other", color: "#7c2d12" },
+  { key: "nack", label: "หนี้เสีย แน็ค", color: "#dc2626" },
+  { key: "blue100", label: "หนี้เสีย บลู — ความผิด 100%", color: "#b91c1c" },
+  { key: "blue_notrack", label: "หนี้เสีย บลู — ผิดที่ไม่ได้ติดตาม", color: "#9f1239" },
+  { key: "blue_coord", label: "หนี้เสีย บลู — ประสานงาน", color: "#e11d48" },
+  { key: "acct_coord", label: "หนี้เสีย บัญชี — ประสานงาน", color: "#be123c" },
+  { key: "blue_took", label: "หนี้เสีย บลู — เก็บเงินไป · 钱被บลู收走", color: "#7f1d1d" },
 ];
 
 const _spActive = (p) => !p.closeStatus && p.status !== "cancelled" && !p.cancelPending;
@@ -72,7 +75,7 @@ export function computePipelineOverview(list) {
       qtApproved: items.filter((p) => p.qtApproved).length,
       qtPending: items.filter((p) => !p.qtApproved && !p.qtRejected).length,
       qtRejected: items.filter((p) => p.qtRejected).length,
-      badByType: BAD_DEBT_TYPES.map((t) => ({ key: t.key, color: t.color, n: items.filter((p) => p.badDebtType === t.key).length })),
+      badByType: BAD_DEBT_TYPES.map((t) => ({ key: t.key, label: t.label, color: t.color, n: items.filter((p) => p.badDebtType === t.key).length })),
     };
   });
   return { open: open.length, amount, overdue, issue, stages };

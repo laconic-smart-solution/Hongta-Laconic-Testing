@@ -138,7 +138,7 @@ export function ListPage() {
               const issue = p.status === "issue" || p.eventType;
               const sla = slaStatus(p);
               const rowCls = cn(
-                "cursor-pointer border-t border-border hover:bg-[#eff6ff]",
+                "border-t border-border hover:bg-[#eff6ff]",
                 p.closeStatus === "รับชำระเรียบร้อย" && "row-paid",
                 issue && "row-issue",
                 isDualPoCmWait(p) && "row-dual",
@@ -149,9 +149,21 @@ export function ListPage() {
               const wantsCapex = projectNeedsCapex(p) || findCustomerByCode?.(p?.customerCode)?.requiresCapex;
               const grProg = (wantsGR || p.capexNeeded) ? calcWFProgress(p, "gr") : null;
               const cxProg = (wantsCapex || p.capexNeeded) ? calcWFProgress(p, "capex") : null;
+              const noteText = p.notes || p.statusText || "ยังไม่ระบุสถานะ · 未指定状态";
               return (
-                <tr key={p.id} className={rowCls} onClick={() => openJob(String(p.id))}>
-                  <td>{idx + 1}</td>
+                <tr key={p.id} className={rowCls}>
+                  <td className="whitespace-nowrap">
+                    <button
+                      type="button"
+                      title={t("job.edit")}
+                      aria-label={t("job.edit")}
+                      onClick={() => openJob(String(p.id))}
+                      className="mr-1.5 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[#bfdbfe] bg-[#eff6ff] text-[13px] text-[#2563eb] hover:bg-[#dbeafe]"
+                    >
+                      ✏️
+                    </button>
+                    <span>{idx + 1}</span>
+                  </td>
                   <td>{displayYear(p.year) || "-"}</td>
                   <td>{displayDate(p.startDate || p.soDate) || "-"}</td>
                   <td>{p.customerCode || "-"}</td>
@@ -191,7 +203,7 @@ export function ListPage() {
                   <td><small style={closeStyle(p.closeStatus || "")}>{p.closeStatus || "-"}</small></td>
                   <td><small>{displayDate(p.closedDate) || "-"}</small></td>
                   <td><small>{p.primaryOwner || "-"}</small></td>
-                  <td className="max-w-[180px] truncate" title={p.notes || ""}>{p.notes || "-"}</td>
+                  <td className="max-w-[180px] truncate" title={noteText}>{noteText}</td>
                 </tr>
               );
             })}

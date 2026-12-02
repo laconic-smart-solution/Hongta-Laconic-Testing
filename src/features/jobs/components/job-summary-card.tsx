@@ -132,7 +132,7 @@ export function JobSummaryCard({ job, isNew }: JobSummaryCardProps) {
         </div>
         <div className="jd-sm-cell">
           <div className="jd-sm-k">{t("job.form.sum_status")}</div>
-          <div className="jd-sm-v">-</div>
+          <div className="jd-sm-v">{job.statusText || "-"}</div>
         </div>
       </div>
     </div>

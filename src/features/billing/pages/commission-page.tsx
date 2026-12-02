@@ -61,6 +61,23 @@ export function CommissionPage() {
     return { rows, counts };
   }, [data, owner, seeAll, state]);
 
+  const reminder = useMemo(() => {
+    let warn = 0;
+    let overdue = 0;
+    let minLeft = Infinity;
+    (data?.projects ?? []).forEach((p) => {
+      const s = commissionStatus(p);
+      if (!s) return;
+      if (s.state === "warn") {
+        warn += 1;
+        if (s.daysLeft < minLeft) minLeft = s.daysLeft;
+      } else if (s.state === "overdue") {
+        overdue += 1;
+      }
+    });
+    return { warn, overdue, minLeft: Number.isFinite(minLeft) ? minLeft : 0 };
+  }, [data]);
+
   const pStart = start || def.start;
   const pEnd = end || def.end;
   const monthly = useMemo(() => (data && seeAll ? _commMonthlyData(pStart, pEnd) : []), [data, seeAll, pStart, pEnd]);
@@ -99,6 +116,29 @@ export function CommissionPage() {
   return (
     <div id="tab-commission" className="legacy-vars">
       <PageHead crumb={t("commission.crumb")} title={t("commission.title")} subtitle={t("commission.sub")} />
+      {reminder.warn > 0 || reminder.overdue > 0 ? (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-[10px] border-[1.5px] border-[#fdba74] bg-[#fff7ed] px-3.5 py-2.5">
+          <b className="text-[14px] text-[#c2410c]">💰 ค่าคอม·佣金时限提醒</b>
+          {reminder.warn > 0 ? (
+            <span className="font-bold text-[#d97706]">
+              ⚠ ใกล้ครบ·快超时(还没IV): {reminder.warn} 单 — เร็วสุดเหลือ·最快剩 {reminder.minLeft} 天
+            </span>
+          ) : null}
+          {reminder.overdue > 0 ? (
+            <span className="font-bold text-[#dc2626]">❌ เกินแล้ว·已超时: {reminder.overdue} 单</span>
+          ) : null}
+          <span className="text-[12px] text-[#9a3412]">
+            เปิด SO ภายใน 3 เดือนต้องออก IV · 开SO后3个月内要开IV才有佣金
+          </span>
+          <button
+            type="button"
+            onClick={() => setState(reminder.warn > 0 ? "warn" : "overdue")}
+            className="ml-auto cursor-pointer rounded-md border-0 bg-[#ea580c] px-3 py-1 text-[12px] font-bold text-white hover:bg-[#c2410c]"
+          >
+            ดู·查看 →
+          </button>
+        </div>
+      ) : null}
       <div className="filter-bar">
         {seeAll ? (
           <select className={SELECT_CLASS} value={owner} onChange={(event) => setOwner(event.target.value)}>

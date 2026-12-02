@@ -121,6 +121,7 @@ export function JobInfoForm({ expanded, sectionPrefs }: JobInfoFormProps) {
   const amount = watch("amount");
 
   useEffect(() => {
+    if (!qtGross && !qtDiscount) return;
     const skipVat = noVat || orderType === "SN" || orderType === "SF" || orderType === "SS";
     const money = calcVat(qtGross, qtDiscount, skipVat);
     setValue("qtVat", money.vat);

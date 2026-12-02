@@ -118,6 +118,7 @@ export interface Job {
   reAmount?: number;
   rePaid?: number;
   notes?: string;
+  statusText?: string;
   issueStage?: string;
   issueCause?: string;
   issueOwner?: string;
@@ -401,11 +402,123 @@ export async function listUrgentJobs(): Promise<Job[]> {
   }
 }
 
+function storeProjectToJob(raw: Record<string, unknown>, id: string): Job {
+  const str = (v: unknown) => (v == null ? "" : String(v).trim());
+  const num = (v: unknown) => Number(v) || 0;
+  const stages = (raw.stages && typeof raw.stages === "object" ? raw.stages : {}) as Record<
+    string,
+    Record<string, unknown> | undefined
+  >;
+  const stageDoc = (k: string) => str(stages[k]?.docNumber);
+  const stageDate = (k: string) => str(stages[k]?.date).slice(0, 10);
+  const stageAmt = (k: string) => num(stages[k]?.amount);
+  const qtNo = stageDoc("QT") || str(raw.qtNumber);
+  const soNo = stageDoc("SO") || str(raw.docNumber);
+  const poNo = str(raw.poNumber) || stageDoc("PO");
+  const curRaw = str(raw.currentStage).toUpperCase();
+  const currentStage = (
+    ["QT", "PO", "SO", "AI", "STEP", "CM", "CAPEX", "IV", "BI", "PAID"].includes(curRaw) ? curRaw : "QT"
+  ) as StageKey;
+  const orderTypeRaw = str(raw.orderType);
+  const orderType = (
+    ["SO", "SN", "SX", "SF", "SS", "SD", "Stock"].includes(orderTypeRaw) ? orderTypeRaw : "SO"
+  ) as OrderType;
+  const dateStr = str(raw.startDate || raw.soDate || raw.qtDate).slice(0, 10);
+  const year = num(raw.year) || (dateStr ? Number(dateStr.slice(0, 4)) : new Date().getFullYear());
+  const value = num(raw.value);
+
+  return {
+    id,
+    year,
+    date: dateStr,
+    code: soNo || qtNo || id,
+    qtNo,
+    soNo,
+    poNo,
+    ivNo: stageDoc("IV"),
+    biNo: stageDoc("BI"),
+    reNo: stageDoc("PAID"),
+    aiNo: stageDoc("AI"),
+    customerName: str(raw.customer),
+    customerCode: str(raw.customerCode),
+    branch: str(raw.branch),
+    group: str(raw.group),
+    brand: str(raw.brand),
+    description: str(raw.title || raw.detail || raw.description),
+    currentStage,
+    amount: value,
+    owner: str(raw.primaryOwner || raw.owner),
+    dept: str(raw.dept || stages[curRaw]?.dept || "ฝ่ายขาย"),
+    issue: str(raw.issue || raw.eventNote),
+    closeStatus: str(raw.closeStatus),
+    closeDate: str(raw.closedDate).slice(0, 10),
+    ageDays: 0,
+    commissionState: "ontrack",
+    workflowKind: raw.capexNeeded ? "capex" : raw.grNeeded ? "gr" : undefined,
+    orderType,
+    qtDate: str(raw.qtDate || stageDate("QT")).slice(0, 10),
+    soDate: str(raw.soDate || stageDate("SO")).slice(0, 10),
+    startDate: str(raw.startDate).slice(0, 10),
+    siteVisit: Boolean(raw.needSiteVisit || raw.siteVisit),
+    wiring: Boolean(raw.wiring),
+    noVat: Boolean(raw.noVat),
+    qtGross: num(raw.qtGross || raw.qtAmount),
+    qtDiscount: num(raw.qtDiscount),
+    qtVat: num(raw.qtVat),
+    cmName: str(raw.cmName),
+    cmPhone: str(raw.cmPhone),
+    mapsUrl: str(raw.installMap || raw.mapsUrl),
+    designUrl: str(raw.designDraftUrl || raw.designUrl),
+    installMode: (str(raw.installMode) as Job["installMode"]) || "install",
+    installDate: str(raw.installDate).slice(0, 10),
+    prodNote: str(raw.prodNote),
+    qcPassed: Boolean(raw.qcPassed),
+    hasPhoto: Boolean(raw.hasPhoto || raw.cmHasPhoto || raw.photoUrl),
+    photoUrl: str(raw.photoUrl),
+    deliveryDone: Boolean(raw.deliveryDone),
+    deliveryUrl: str(raw.deliveryUrl),
+    invoiceDone: Boolean(raw.invoiceDone),
+    invoiceUrl: str(raw.invoiceUrl),
+    otherDocUrl: str(raw.otherDocUrl || raw.qtDocUrl),
+    optPo: Boolean(raw.poNeeded),
+    optStep: Boolean(raw.stepNeeded),
+    optCm: Boolean(raw.cmNeeded),
+    optCapex: Boolean(raw.capexNeeded),
+    optAi: Boolean(raw.aiNeeded),
+    optBilling: Boolean(raw.billingNeeded),
+    optSr: Boolean(raw.srNeeded),
+    optDr: Boolean(raw.drNeeded),
+    aiDate: stageDate("AI"),
+    aiAmount: stageAmt("AI"),
+    aiPaid: num(stages.AI?.paid),
+    ivDate: stageDate("IV"),
+    ivAmount: stageAmt("IV"),
+    biDate: stageDate("BI"),
+    biAmount: stageAmt("BI"),
+    reDate: stageDate("PAID"),
+    reAmount: stageAmt("PAID"),
+    rePaid: num(stages.PAID?.paid),
+    notes: str(raw.notes),
+    statusText: str(raw.statusText) || "ยังไม่ระบุสถานะ · 未指定状态",
+    qtApproved: Boolean(raw.qtApproved),
+  };
+}
+
 export async function getJob(id: string): Promise<Job | null> {
+  if (/^\d+$/.test(id)) {
+    try {
+      const { data } = await httpClient.get<ProjectDto>(`/api/v1/projects/${id}`);
+      if (data) return mergeExtras(projectToJob(data));
+    } catch {
+      // fall through to store/projects
+    }
+  }
   try {
-    const { data } = await httpClient.get<ProjectDto>(`/api/v1/projects/${id}`);
-    if (!data) return null;
-    return mergeExtras(projectToJob(data));
+    const { data } = await httpClient.get<Record<string, unknown>>(
+      `/api/v1/store/projects/${encodeURIComponent(id)}`,
+    );
+    if (!data || data.id == null) return null;
+    return mergeExtras(storeProjectToJob(data, String(data.id)));
   } catch {
     return null;
   }
