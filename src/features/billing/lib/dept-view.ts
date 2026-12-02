@@ -56,6 +56,7 @@ export function pageKeyFromPath(pathname: string): string | null {
   if (
     pathname.startsWith("/change-password") ||
     pathname.startsWith("/profile") ||
+    pathname.startsWith("/pending-approval") ||
     pathname.startsWith("/signature") ||
     pathname.startsWith("/login") ||
     pathname.startsWith("/support") ||

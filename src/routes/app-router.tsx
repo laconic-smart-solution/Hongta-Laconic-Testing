@@ -36,6 +36,13 @@ const router = createBrowserRouter([
           return { Component: ProfilePage };
         },
       },
+      {
+        path: "/pending-approval",
+        lazy: async () => {
+          const { PendingApprovalPage } = await import("@/features/auth/pages/pending-approval-page");
+          return { Component: PendingApprovalPage };
+        },
+      },
     ],
   },
   {
