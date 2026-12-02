@@ -21,8 +21,13 @@ public class UserValidator {
                 && !request.roleCode().equals("admin") && !request.roleCode().equals("member")) {
             throw new BusinessException("roleCode must be admin or member");
         }
+        // Profile form stores Thai job titles as free text; only catalog keys must validate.
         if (request.positionKey() != null && !request.positionKey().isBlank()) {
-            HongtaCatalog.requirePreset(request.positionKey());
+            boolean known = HongtaCatalog.PRESETS.stream()
+                    .anyMatch(preset -> preset.key().equals(request.positionKey()));
+            if (known) {
+                HongtaCatalog.requirePreset(request.positionKey());
+            }
         }
     }
 

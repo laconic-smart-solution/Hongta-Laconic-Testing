@@ -21,4 +21,7 @@ public interface UserService {
     MeResponse replaceAccess(long userId, UserAccessRequest request);
 
     MeResponse applyPreset(long userId, String positionKey);
+
+    /** Clears pending registration gate (ACTIVE_FLAG P/R → Y). */
+    MeResponse approve(long userId);
 }
