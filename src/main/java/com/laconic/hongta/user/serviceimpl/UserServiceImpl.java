@@ -5,7 +5,9 @@ import com.laconic.hongta.auth.model.AppUser;
 import com.laconic.hongta.auth.repository.AuthRepository;
 import com.laconic.hongta.auth.serviceimpl.AuthServiceImpl;
 import com.laconic.hongta.common.AccessGuard;
+import com.laconic.hongta.common.ForbiddenException;
 import com.laconic.hongta.common.HongtaCatalog;
+import com.laconic.hongta.common.HongtaPrincipal;
 import com.laconic.hongta.common.NotFoundException;
 import com.laconic.hongta.common.PageResponse;
 import com.laconic.hongta.user.dto.request.UserAccessRequest;
@@ -17,6 +19,9 @@ import com.laconic.hongta.user.service.UserService;
 import com.laconic.hongta.user.validation.UserValidator;
 import com.laconic.hongta.common.BusinessException;
 import com.laconic.hongta.common.Db;
+import java.util.List;
+import java.util.Locale;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,14 +34,17 @@ public class UserServiceImpl implements UserService {
     private final UserValidator validator;
     private final AccessGuard access;
     private final PasswordEncoder passwordEncoder;
+    private final List<String> superAdmins;
 
     public UserServiceImpl(UserRepository users, AuthRepository authRepository, UserValidator validator,
-                            AccessGuard access, PasswordEncoder passwordEncoder) {
+                            AccessGuard access, PasswordEncoder passwordEncoder,
+                            @Value("${hongta.super-admins:thanapornxie@gmail.com}") List<String> superAdmins) {
         this.users = users;
         this.authRepository = authRepository;
         this.validator = validator;
         this.access = access;
         this.passwordEncoder = passwordEncoder;
+        this.superAdmins = superAdmins;
     }
 
     @Override
@@ -118,6 +126,28 @@ public class UserServiceImpl implements UserService {
                 "Y", existing.paulFlag()));
         users.replaceAccess(userId, preset.pages(), preset.caps());
         return AuthServiceImpl.toMe(require(userId));
+    }
+
+    @Override
+    @Transactional
+    public MeResponse approve(long userId) {
+        requireAdminApprover();
+        AppUser existing = require(userId);
+        users.update(existing.userId(), new UserDraft(existing.email(), existing.passwordHash(), existing.displayName(),
+                existing.department(), existing.extraDepts(), existing.roleCode(), existing.positionKey(),
+                "Y", existing.paulFlag()));
+        return AuthServiceImpl.toMe(require(userId));
+    }
+
+    private void requireAdminApprover() {
+        HongtaPrincipal principal = access.current();
+        String email = principal.email() == null ? "" : principal.email().trim().toLowerCase(Locale.ROOT);
+        boolean superAdmin = superAdmins.stream()
+                .anyMatch(item -> item != null && item.equalsIgnoreCase(email));
+        boolean adminRole = principal.roleCode() != null && "admin".equalsIgnoreCase(principal.roleCode().trim());
+        if (!superAdmin && !adminRole && !principal.hasCap("managePerms")) {
+            throw new ForbiddenException("Missing capability managePerms");
+        }
     }
 
     private void approveIfPending(AppUser existing) {

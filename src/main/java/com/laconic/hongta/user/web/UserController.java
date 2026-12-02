@@ -74,4 +74,9 @@ public class UserController {
     public ApiResponse<MeResponse> preset(@PathVariable long id, @PathVariable String positionKey) {
         return ApiResponse.ok(userService.applyPreset(id, positionKey));
     }
+
+    @PostMapping("/{id}/approve")
+    public ApiResponse<MeResponse> approve(@PathVariable long id) {
+        return ApiResponse.ok(userService.approve(id));
+    }
 }
