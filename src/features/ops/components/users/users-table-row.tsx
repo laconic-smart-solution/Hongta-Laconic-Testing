@@ -12,7 +12,7 @@ import {
   type StaffUser,
 } from "@/features/ops/lib/staff-users";
 import type { UsersActor } from "@/features/ops/lib/use-users-actor";
-import { useResetStaffPassword, useSaveStaffUser } from "@/shared/queries/staff-user.query";
+import { useApproveStaffUser, useResetStaffPassword, useSaveStaffUser } from "@/shared/queries/staff-user.query";
 
 interface UsersTableRowProps {
   user: StaffUser;
@@ -34,6 +34,7 @@ function RoleBadge({ user }: { user: StaffUser }) {
 
 export function UsersTableRow({ user, users, index, actor, onPerms, onAliases, onResign }: UsersTableRowProps) {
   const save = useSaveStaffUser();
+  const approveUser = useApproveStaffUser();
   const reset = useResetStaffPassword();
   const superTarget = isSuperAdmin(user.email);
   const locked = superTarget && !actor.isSuper;
@@ -65,11 +66,19 @@ export function UsersTableRow({ user, users, index, actor, onPerms, onAliases, o
 
   function approve() {
     if (!window.confirm(`✅ อนุมัติให้ "${name}" (${user.email}) เข้าใช้ระบบ? · 批准「${name}」使用系统?\n\n💡 แนะนำ: กด "ตั้งสิทธิ์" เลือกตำแหน่งให้ด้วย จะได้เห็นเฉพาะที่ควรเห็น · 建议顺便设置职位权限`)) return;
-    void apply(
-      { pendingApproval: false, approvedBy: actor.name, approvedAt: new Date().toISOString() },
-      `✅ อนุมัติ「${name}」แล้ว · 已批准`,
-      "批准新账号使用系统",
-    );
+    void (async () => {
+      try {
+        await approveUser.mutateAsync({
+          id: user.uid,
+          approvedBy: actor.name,
+          approvedAt: new Date().toISOString(),
+        });
+        toast.success(`✅ อนุมัติ「${name}」แล้ว · 已批准`);
+        actor.log("update", "user", user.email, "批准新账号使用系统");
+      } catch (error) {
+        toast.error(`ไม่สำเร็จ · 失败: ${(error as Error).message}`);
+      }
+    })();
   }
 
   function reinstate() {
@@ -97,7 +106,7 @@ export function UsersTableRow({ user, users, index, actor, onPerms, onAliases, o
     }
   }
 
-  const busy = save.isPending || reset.isPending;
+  const busy = save.isPending || reset.isPending || approveUser.isPending;
 
   return (
     <tr className={resigned ? "is-resigned" : pending ? "is-pending" : undefined}>
