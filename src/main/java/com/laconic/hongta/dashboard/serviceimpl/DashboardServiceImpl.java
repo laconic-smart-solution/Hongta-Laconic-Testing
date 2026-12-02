@@ -80,7 +80,7 @@ public class DashboardServiceImpl implements DashboardService {
 
         ArrayNode rows = out.putArray("rows");
         for (JsonNode row : cards.path("rows")) {
-            if (row.path("hidden").asBoolean()) {
+            if (row.path("hidden").asBoolean() || !row.path("tiles").isArray() || row.path("tiles").isEmpty()) {
                 continue;
             }
             ObjectNode outRow = rows.addObject();
@@ -216,10 +216,17 @@ public class DashboardServiceImpl implements DashboardService {
             return existing.join();
         }
         try {
+            long engineStarted = System.currentTimeMillis();
             String raw = engine.run(inputJson, data);
+            long engineMs = System.currentTimeMillis() - engineStarted;
             Result result = new Result(System.currentTimeMillis(), data, json.readTree(raw));
             synchronized (cache) {
                 cache.put(key, result);
+            }
+            if (engineMs >= 1000) {
+                org.slf4j.LoggerFactory.getLogger(DashboardServiceImpl.class)
+                        .info("Dashboard engine run {} ms (summaryOnly={}, viewDept={})",
+                                engineMs, summaryOnly, filter.viewDept());
             }
             created.complete(result);
             return result;
