@@ -77,12 +77,37 @@ export function JobWorkpathSection() {
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[12.5px] font-bold text-[#166534]">
             🖼 รูปสำหรับใบสั่งผลิต · 生产单图片{" "}
-            <span className="font-normal text-[#64748b]">(传到 Drive，贴链接，一行一个)</span>
+            <span className="font-normal text-[#64748b]">(อัปโหลดหรือวางลิงก์ 1 บรรทัด/1 รูป · 上传或贴链接，一行一个)</span>
           </span>
           <div className="flex gap-1.5">
             <button
               type="button"
-              onClick={() => toast.info("วางลิงก์ Drive ด้านล่าง · 请在下方粘贴 Drive 链接")}
+              onClick={() => {
+                const input = document.createElement("input");
+                input.type = "file";
+                input.accept = "image/*,application/pdf";
+                input.multiple = true;
+                input.onchange = () => {
+                  void (async () => {
+                    const { uploadFile } = await import("@/shared/services/file.service");
+                    const files = [...(input.files || [])];
+                    const paths: string[] = [];
+                    for (const file of files) {
+                      try {
+                        const uploaded = await uploadFile(file, "design");
+                        paths.push(uploaded.relativePath);
+                      } catch (error) {
+                        toast.error(`อัปโหลดไม่สำเร็จ · 上传失败: ${(error as Error).message}`);
+                      }
+                    }
+                    if (!paths.length) return;
+                    const cur = (watch("prodImages") || "").trim();
+                    setValue("prodImages", cur ? `${cur}\n${paths.join("\n")}` : paths.join("\n"), { shouldDirty: true });
+                    toast.success("✅ อัปโหลดแล้ว · 已上传");
+                  })();
+                };
+                input.click();
+              }}
               className="cursor-pointer rounded-md border border-[#7dd3fc] bg-[#f0f9ff] px-2.5 py-1 text-[11.5px] font-semibold text-[#0369a1]"
             >
               📤 อัปโหลด · 上传图片/文件
@@ -102,7 +127,7 @@ export function JobWorkpathSection() {
         </div>
         <textarea
           rows={2}
-          placeholder="วางลิงก์รูปจาก Drive 1 บรรทัด/1 รูป · 每行粘贴一个 Drive 图片链接"
+          placeholder="วางลิงก์รูป 1 บรรทัด/1 รูป · 每行一个图片链接"
           {...register("prodImages")}
         />
       </div>
@@ -245,21 +270,13 @@ export function JobWorkpathSection() {
         🔓 ผู้ดูแลอนุมัติ &quot;เปิด SO ก่อน ยังไม่มี PO&quot; (ต้องเติม PO ก่อนวางบิล) · 管理员临时豁免：先开 SO，放单前必须补齐 PO
       </label>
 
-      {/* 📎 เอกสารงาน / Google Drive */}
+      {/* 📎 เอกสารงาน */}
       <div className="rounded-[10px] border border-border bg-[#f8fafc] p-3">
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[12.5px] font-bold text-[#334155]">📎 เอกสารงาน · 工作文档</span>
-          <a
-            href="https://drive.google.com"
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-md border border-[#cbd5e1] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#334155] no-underline hover:bg-[#f1f5f9]"
-          >
-            📂 เปิด Google Drive · 打开 Drive 文件夹
-          </a>
         </div>
         <div className="text-[11.5px] text-muted-foreground">
-          เก็บไฟล์ใน Drive (โฟลเดอร์ตามชื่อ SO) แล้ว「ติ๊ก」ด้านล่างว่ามีอะไรบ้าง · 文件存进 Drive 文件夹，有了就在下面打钩
+          อัปโหลดไฟล์ในช่องด้านบน/ด้านล่าง แล้ว「ติ๊ก」ว่ามีอะไรบ้าง · 在上下方上传文件后勾选已有资料
         </div>
       </div>
 
@@ -298,7 +315,7 @@ export function JobWorkpathSection() {
               type="text"
               value={paulSignUrl}
               onChange={(e) => setPaulSignUrl(e.target.value)}
-              placeholder="วางลิงก์รูปลายเซ็นจาก Drive · 粘贴签名图链接"
+              placeholder="วางลิงก์รูปลายเซ็น · 粘贴签名图链接"
             />
           </div>
           <div>
@@ -355,7 +372,7 @@ export function JobWorkpathSection() {
               type="text"
               value={billFolderUrl}
               onChange={(e) => setBillFolderUrl(e.target.value)}
-              placeholder="วางลิงก์โฟลเดอร์/ไฟล์ Drive ของงานนี้ · 粘贴本单 Drive 文件夹链接"
+              placeholder="วางลิงก์โฟลเดอร์/ไฟล์ของงานนี้ · 粘贴本单文件链接"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">

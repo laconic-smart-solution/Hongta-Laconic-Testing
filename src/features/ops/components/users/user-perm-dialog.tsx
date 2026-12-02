@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { FileMediaImg } from "@/components/common/file-media-img";
 import { DEPARTMENTS } from "@/constants/departments";
 import { DEPT_TO_PRESET, NO_AMOUNT_DEPTS, PERM_CAP_GROUPS, PERM_CAPS, PERM_PAGES, PERM_POSITIONS } from "@/constants/user-perms";
 import { UsersModal } from "@/features/ops/components/users/users-modal";
-import { compressImageToLimit } from "@/features/ops/lib/image-compress";
-import { driveImageUrl, ownerName, type StaffUser } from "@/features/ops/lib/staff-users";
+import { ownerName, type StaffUser } from "@/features/ops/lib/staff-users";
 import type { UsersActor } from "@/features/ops/lib/use-users-actor";
 import { useSaveStaffUser } from "@/shared/queries/staff-user.query";
+import { uploadFile } from "@/shared/services/file.service";
 
 interface UserPermDialogProps {
   user: StaffUser;
@@ -109,9 +110,9 @@ export function UserPermDialog({ user, users, actor, onClose }: UserPermDialogPr
     input.onchange = () => {
       const file = input.files?.[0];
       if (!file) return;
-      compressImageToLimit(file)
-        .then((signatureUrl) => set({ signatureUrl }))
-        .catch(() => toast.error("อัปโหลดไม่สำเร็จ · 上传失败"));
+      void uploadFile(file, "signatures")
+        .then((uploaded) => set({ signatureUrl: uploaded.relativePath }))
+        .catch((error) => toast.error(`อัปโหลดไม่สำเร็จ · 上传失败: ${(error as Error).message}`));
     };
     input.click();
   }
@@ -253,7 +254,11 @@ export function UserPermDialog({ user, users, actor, onClose }: UserPermDialogPr
               </button>
             </div>
             {form.signatureUrl ? (
-              <img key={form.signatureUrl} src={driveImageUrl(form.signatureUrl)} alt="" style={{ maxHeight: 48, marginTop: 6, border: "1px solid #e2e8f0", borderRadius: 6, padding: 3, background: "#fff" }} />
+              <FileMediaImg
+                key={form.signatureUrl}
+                value={form.signatureUrl}
+                style={{ maxHeight: 48, marginTop: 6, border: "1px solid #e2e8f0", borderRadius: 6, padding: 3, background: "#fff" }}
+              />
             ) : null}
           </div>
 
@@ -313,7 +318,7 @@ export function UserPermDialog({ user, users, actor, onClose }: UserPermDialogPr
               ✕ ปิด · 关闭
             </button>
           </div>
-          <img src={driveImageUrl(form.signatureUrl)} alt="" />
+          <FileMediaImg value={form.signatureUrl} />
         </div>
       ) : null}
     </UsersModal>

@@ -24,7 +24,7 @@ const SUP_STATUS: Record<string, { th: string; zh: string; bg: string; color: st
 
 const SUPPORT_FIXES: Record<string, string[]> = {
   upload: [
-    "เชื่อม Drive ก่อน: กดปุ่ม 🔗 มุมขวาล่าง เข้าด้วย hongta.sales แล้วอัปโหลดอีกครั้ง · 先连Drive:点右下角🔗登录 hongta.sales 再传一次",
+    "รีเฟรชหน้า Ctrl+Shift+R แล้วอัปโหลดอีกครั้ง · 刷新页面 Ctrl+Shift+R 再传一次",
     "ใบเสนอราคา(QT) ต้องเป็น PDF เท่านั้น ห้ามรูปถ่าย/สกรีนช็อต · 报价单(QT)只能传PDF,不能拍照/截图",
     "ไฟล์ใหญ่เกินไป → ย่อรูป/บีบไฟล์ก่อน · 文件太大→先压小/压缩再传",
   ],

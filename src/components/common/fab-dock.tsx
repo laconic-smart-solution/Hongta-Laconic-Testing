@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
@@ -8,13 +7,12 @@ import {
   ScreenshotAnnotator,
 } from "@/components/common/screenshot-annotator";
 
-/** FAB dock — screenshot matches Testing; petty cash page binds Drive itself; Lumi is still a stub. */
+/** FAB dock — screenshot + Lumi stub. Drive connect was removed (file service uploads). */
 export function FabDock() {
   const { t } = useTranslation("billing");
   const [shotImage, setShotImage] = useState<HTMLImageElement | null>(null);
   const [capturing, setCapturing] = useState(false);
   const unavailable = () => toast.info(t("chrome.fab_unavailable"));
-  const drivePage = useLocation().pathname === "/petty";
 
   async function onScreenshot() {
     if (capturing) return;
@@ -36,15 +34,6 @@ export function FabDock() {
   return (
     <>
       <div id="fab-dock" className="fab-dock">
-        <button
-          type="button"
-          id={drivePage ? "btn-connect-drive" : undefined}
-          className="fab-btn drive"
-          title={t("chrome.fab_drive")}
-          onClick={drivePage ? undefined : unavailable}
-        >
-          🔗
-        </button>
         <button
           type="button"
           className="fab-btn shot"

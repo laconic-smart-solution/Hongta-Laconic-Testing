@@ -151,7 +151,7 @@ export function JobFileCenter() {
               type="text"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="วางลิงก์ไฟล์ (Google Drive / URL) · 粘贴文件链接"
+              placeholder="วางลิงก์ไฟล์ / URL · 粘贴文件链接"
               className="min-w-[220px] flex-1 rounded-md border border-[#cbd5e1] bg-white px-2.5 py-1.5 text-[12.5px]"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
