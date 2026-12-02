@@ -24,15 +24,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DashboardServiceImpl implements DashboardService {
 
-    private static final int CACHE_SIZE = 48;
+    private static final int CACHE_SIZE = 64;
     /** Some rules count days since a timestamp, so a result is not kept forever even if nothing changes. */
-    private static final long CACHE_MILLIS = 5 * 60 * 1000L;
+    private static final long CACHE_MILLIS = 15 * 60 * 1000L;
     private static final int MAX_PAGE = 20000;
     /** Same two accounts the web and old client allow to switch department views. */
     private static final Set<String> VIEW_SWITCHERS = Set.of("thanapornxie@gmail.com", "paul.bkk.hd@gmail.com");
@@ -51,6 +53,8 @@ public class DashboardServiceImpl implements DashboardService {
             return size() > CACHE_SIZE;
         }
     };
+    /** Same filter/user hitting /summary together shares one engine run. */
+    private final ConcurrentHashMap<String, CompletableFuture<Result>> inflight = new ConcurrentHashMap<>();
 
     public DashboardServiceImpl(AuthService auth, StoreRepository store, DashboardDataLoader loader,
                                 CardEngine engine, ObjectMapper json) {
@@ -64,7 +68,7 @@ public class DashboardServiceImpl implements DashboardService {
     @Override
     @Transactional(readOnly = true)
     public ObjectNode summary(DashboardFilter filter) {
-        Result result = compute(filter);
+        Result result = compute(filter, true);
         JsonNode cards = result.cards();
         boolean amounts = cards.path("canSeeAmount").asBoolean();
 
@@ -103,7 +107,7 @@ public class DashboardServiceImpl implements DashboardService {
     @Override
     @Transactional(readOnly = true)
     public PageResponse<ObjectNode> card(String key, DashboardFilter filter, String query, int page, int size) {
-        Result result = compute(filter);
+        Result result = compute(filter, false);
         JsonNode tile = tiles(result, null).stream()
                 .filter(item -> item.path("key").asText().equals(key))
                 .findFirst()
@@ -134,7 +138,7 @@ public class DashboardServiceImpl implements DashboardService {
         if (needle.isEmpty()) {
             return List.of();
         }
-        Result result = compute(filter);
+        Result result = compute(filter, false);
         int max = Math.min(Math.max(limit, 1), 100);
         boolean inRow = row != null && !row.isBlank();
         boolean inCard = card != null && !card.isBlank();
@@ -183,7 +187,7 @@ public class DashboardServiceImpl implements DashboardService {
         return tiles;
     }
 
-    private Result compute(DashboardFilter filter) {
+    private Result compute(DashboardFilter filter, boolean summaryOnly) {
         MeResponse me = auth.me();
         ObjectNode input = json.createObjectNode();
         input.set("currentUser", currentUser(me));
@@ -192,6 +196,9 @@ public class DashboardServiceImpl implements DashboardService {
         filters.put("month", filter.month());
         filters.put("owner", filter.owner());
         input.put("viewDept", canSwitchView(me) ? filter.viewDept() : "");
+        // Summary responses drop job ids; skip reconcile there — it is the expensive second pass.
+        input.put("summaryOnly", summaryOnly);
+        input.put("skipReconcile", summaryOnly);
 
         DashboardData data = loader.load();
         String inputJson = input.toString();
@@ -201,14 +208,30 @@ public class DashboardServiceImpl implements DashboardService {
             if (hit != null && System.currentTimeMillis() - hit.createdAt() < CACHE_MILLIS) {
                 return hit;
             }
-            try {
-                String raw = engine.run(inputJson, data);
-                Result result = new Result(System.currentTimeMillis(), data, json.readTree(raw));
+        }
+        // Coalesce concurrent identical runs on the caller thread (Graal contexts are pooled/synced).
+        CompletableFuture<Result> created = new CompletableFuture<>();
+        CompletableFuture<Result> existing = inflight.putIfAbsent(key, created);
+        if (existing != null) {
+            return existing.join();
+        }
+        try {
+            String raw = engine.run(inputJson, data);
+            Result result = new Result(System.currentTimeMillis(), data, json.readTree(raw));
+            synchronized (cache) {
                 cache.put(key, result);
-                return result;
-            } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
-                throw new IllegalStateException("Dashboard rules returned unreadable data", exception);
             }
+            created.complete(result);
+            return result;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+            IllegalStateException failure = new IllegalStateException("Dashboard rules returned unreadable data", exception);
+            created.completeExceptionally(failure);
+            throw failure;
+        } catch (RuntimeException | Error exception) {
+            created.completeExceptionally(exception);
+            throw exception;
+        } finally {
+            inflight.remove(key, created);
         }
     }
 

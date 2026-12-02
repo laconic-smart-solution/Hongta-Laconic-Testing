@@ -9,6 +9,9 @@ public interface StoreRepository {
 
     List<StoredDoc> list(String collection, int page, int size);
 
+    /** Full collection without the window-function paging used by the store API. */
+    List<StoredDoc> listAll(String collection);
+
     long count(String collection);
 
     /** Changes whenever a document in any of these collections is added, saved or deleted. */
