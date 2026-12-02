@@ -11,6 +11,8 @@ interface AccountDto {
   roleCode?: string;
   positionKey?: string;
   paul?: boolean;
+  needsProfile?: boolean;
+  pendingApproval?: boolean;
   pages?: string[];
   caps?: string[];
 }
@@ -41,6 +43,13 @@ async function getAccount(id: string) {
   return data;
 }
 
+function accountActiveFlag(doc: Patch, account: AccountDto) {
+  if (doc.resigned) return "N";
+  if (doc.pendingApproval === false) return "Y";
+  if (doc.pendingApproval === true || account.pendingApproval) return "P";
+  return "Y";
+}
+
 function putAccount(id: string, account: AccountDto, changes: Patch) {
   return httpClient.put(`/api/v1/users/${encodeURIComponent(id)}`, {
     email: account.email,
@@ -64,14 +73,17 @@ export async function listStaffUsers(): Promise<StaffUser[]> {
   return accounts
     .map((account) => {
       const id = String(account.userId);
+      const profile = (byId.get(id) as Partial<StaffUser> | undefined) ?? {};
       return {
         role: account.roleCode,
         department: account.department || "",
         perms: { pages: flags(account.pages), caps: flags(account.caps) },
-        ...(byId.get(id) as Partial<StaffUser> | undefined),
+        ...profile,
         id,
         uid: id,
         email: account.email,
+        displayName: account.displayName || profile.nickname || "",
+        pendingApproval: Boolean(account.pendingApproval ?? profile.pendingApproval),
       } as StaffUser;
     })
     .sort((a, b) => (a.email || "").localeCompare(b.email || ""));
@@ -85,13 +97,20 @@ async function syncAccount(id: string, doc: Patch) {
     Object.entries(map ?? {}).filter(([, on]) => on).map(([key]) => key);
   const pages = enabled(perms.pages);
   const caps = enabled(perms.caps);
-  if (doc.role || doc.department || doc.nickname || doc.firstName || doc.resigned != null) {
+  if (
+    doc.role ||
+    doc.department ||
+    doc.nickname ||
+    doc.firstName ||
+    doc.resigned != null ||
+    doc.pendingApproval != null
+  ) {
     await putAccount(id, current, {
       displayName: doc.nickname || doc.firstName || current.displayName,
       department: doc.department || current.department || "",
       extraDepts: Array.isArray(doc.extraDepts) ? doc.extraDepts.join(",") : current.extraDepts || "",
       roleCode: doc.role || current.roleCode || "member",
-      activeFlag: doc.resigned ? "N" : "Y",
+      activeFlag: accountActiveFlag(doc, current),
     });
   }
   if (doc.role === "admin" || pages.length || caps.length) {

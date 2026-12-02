@@ -1,5 +1,5 @@
 import { getAccessToken, httpClient, setAccessToken } from "@/app/api/http-client";
-
+import { storeSave } from "@/shared/services/store.service";
 
 interface MeDto {
   userId: number;
@@ -9,6 +9,8 @@ interface MeDto {
   extraDepts?: string;
   roleCode?: string;
   positionKey?: string;
+  needsProfile?: boolean;
+  pendingApproval?: boolean;
   pages?: string[];
   caps?: string[];
 }
@@ -33,6 +35,7 @@ export interface SessionUser {
   roleCode: string;
   mustChangePassword: boolean;
   needsProfile: boolean;
+  pendingApproval: boolean;
   pages: string[];
   caps: string[];
 }
@@ -46,7 +49,8 @@ function toSession(user: MeDto): SessionUser {
     department: user.department ?? "",
     roleCode: user.roleCode ?? "",
     mustChangePassword: false,
-    needsProfile: !user.displayName?.trim(),
+    needsProfile: Boolean(user.needsProfile),
+    pendingApproval: Boolean(user.pendingApproval),
     pages: user.pages ?? [],
     caps: user.caps ?? [],
   };
@@ -103,16 +107,38 @@ export async function saveProfile(input: {
   firstName: string;
   lastName: string;
   nickname: string;
+  phone?: string;
   department: string;
+  position?: string;
 }): Promise<SessionUser> {
   const session = await getSession();
   if (!session) throw new AuthError("unauthenticated");
-  const displayName = input.nickname.trim() || `${input.firstName} ${input.lastName}`.trim();
-  const { data } = await httpClient.put<MeDto>(`/api/v1/users/${session.id}`, {
-    email: session.email,
-    displayName,
-    department: input.department || session.department,
-    roleCode: session.roleCode,
+  const { data } = await httpClient.post<MeDto>("/api/v1/auth/profile", {
+    firstName: input.firstName,
+    lastName: input.lastName,
+    nickname: input.nickname,
+    phone: input.phone ?? "",
+    department: input.department,
+    position: input.position ?? "",
   });
-  return toSession(data);
+  const next = toSession(data);
+  // Mirror profile fields onto the store doc so the Users admin screen sees names / pending.
+  try {
+    await storeSave("userProfiles", next.id, {
+      id: next.id,
+      uid: next.id,
+      email: next.email,
+      firstName: input.firstName.trim(),
+      lastName: input.lastName.trim(),
+      nickname: input.nickname.trim(),
+      phone: (input.phone ?? "").trim(),
+      department: input.department,
+      position: input.position ?? "",
+      pendingApproval: next.pendingApproval,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch {
+    /* store is best-effort; HT_APP_USER is source of truth for gate */
+  }
+  return next;
 }

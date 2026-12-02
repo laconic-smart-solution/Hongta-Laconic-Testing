@@ -50,6 +50,10 @@ export function DashboardLayout() {
     return <Navigate to="/profile" replace />;
   }
 
+  if (session.pendingApproval) {
+    return <Navigate to="/pending-approval" replace />;
+  }
+
   if (ready && impersonating && pageKey && !canSeePage(pageOfTab(pageKey))) {
     return <Navigate to={deptViewLandingPath(deptView)} replace />;
   }

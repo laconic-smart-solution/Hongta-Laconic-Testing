@@ -56,6 +56,10 @@ export function PasswordChangePage() {
         navigate("/profile", { replace: true });
         return;
       }
+      if (next.pendingApproval) {
+        navigate("/pending-approval", { replace: true });
+        return;
+      }
       navigate("/billing/dashboard", { replace: true });
     } catch (error) {
       if (error instanceof AuthError && error.message === "password_too_short") {

@@ -54,14 +54,23 @@ export function ProfilePage() {
   if (isLoading) return null;
   if (!session) return <Navigate to="/login" replace />;
   if (session.mustChangePassword) return <Navigate to="/change-password" replace />;
+  if (session.pendingApproval && !session.needsProfile) {
+    return <Navigate to="/pending-approval" replace />;
+  }
 
   async function onSubmit(values: ProfileFormValues) {
-    await saveProfile.mutateAsync({
+    const next = await saveProfile.mutateAsync({
       firstName: values.firstName,
       lastName: values.lastName,
       nickname: values.nickname,
+      phone: values.phone,
       department: values.department,
+      position: values.position,
     });
+    if (next.pendingApproval) {
+      navigate("/pending-approval", { replace: true });
+      return;
+    }
     navigate("/billing/dashboard", { replace: true });
   }
 

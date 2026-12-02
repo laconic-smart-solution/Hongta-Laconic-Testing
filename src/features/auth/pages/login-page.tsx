@@ -48,6 +48,7 @@ export function LoginPage() {
   if (isLoading) return null;
   if (session?.mustChangePassword) return <Navigate to="/change-password" replace />;
   if (session?.needsProfile) return <Navigate to="/profile" replace />;
+  if (session?.pendingApproval) return <Navigate to="/pending-approval" replace />;
   if (session) return <Navigate to="/billing/dashboard" replace />;
 
   async function onSubmit(values: LoginFormValues) {
@@ -60,6 +61,10 @@ export function LoginPage() {
       }
       if (next.needsProfile) {
         navigate("/profile", { replace: true });
+        return;
+      }
+      if (next.pendingApproval) {
+        navigate("/pending-approval", { replace: true });
         return;
       }
       navigate("/billing/dashboard", { replace: true });
