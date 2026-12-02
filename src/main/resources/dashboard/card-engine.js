@@ -2265,6 +2265,9 @@
           kind = "wht";
         }
         const reqN = c.installNudge ? c.items.filter((p) => p.installDateReqNew).length : 0;
+        if (ctx.summaryOnly) {
+          return { key: c.key, emoji: c.emoji, title: c.title, color: c.color, all: !!c.all, dim, kind, count, amount: c.whtTile ? c.whtAmt || 0 : amt, sub, late, reqN, tileNote: c.tileNote || "", jobIds: [], itemIds: [] };
+        }
         const ids = (Array.isArray(c.items) ? c.items : []).concat(c.whtTile ? [] : _ti).map((p) => p && (p.id ?? (p.p && p.p.id))).filter(Boolean);
         return { key: c.key, emoji: c.emoji, title: c.title, color: c.color, all: !!c.all, dim, kind, count, amount: c.whtTile ? c.whtAmt || 0 : amt, sub, late, reqN, tileNote: c.tileNote || "", jobIds: [...new Set(ids.map(String))], itemIds: [...new Set((Array.isArray(c.items) ? c.items : []).map((p) => p && (p.id ?? (p.p && p.p.id))).filter(Boolean).map(String))] };
       });
@@ -2318,41 +2321,45 @@
       const days = daysInCurrentStage(p);
       return { limit, days, over: days - limit, overdue: days > limit, dueSoon: days > limit * 0.7 && days <= limit };
     }
-    const __rowInfo = {};
-    const __cardIds = new Set(rows.flatMap((r) => r.tiles.flatMap((t) => t.jobIds || [])));
     const __years = /* @__PURE__ */ new Set(), __owners = /* @__PURE__ */ new Set();
     for (const p of projects2) {
       const y = workYear(p);
       if (y) __years.add(String(y));
       if (p.primaryOwner) __owners.add(String(p.primaryOwner));
-      const id = String(p.id);
-      if (!__cardIds.has(id)) continue;
-      const info = {};
-      try {
-        info.stuckDays = Number(daysInCurrentStage(p)) || 0;
-      } catch (e) {
-        info.stuckDays = 0;
+    }
+    const __rowInfo = {};
+    if (!ctx.summaryOnly) {
+      const __cardIds = new Set(rows.flatMap((r) => r.tiles.flatMap((t) => t.jobIds || [])));
+      for (const p of projects2) {
+        const id = String(p.id);
+        if (!__cardIds.has(id)) continue;
+        const info = {};
+        try {
+          info.stuckDays = Number(daysInCurrentStage(p)) || 0;
+        } catch (e) {
+          info.stuckDays = 0;
+        }
+        try {
+          const s = slaStatus(p);
+          if (s && s.overdue) info.overDays = s.over;
+        } catch (e) {
+        }
+        try {
+          info.where = String(_whichCard(p));
+        } catch (e) {
+          info.where = "";
+        }
+        try {
+          const iso = String(isoDate(effectiveInstallDate(p)) || isoDate(p.installDate || "") || "").slice(0, 10);
+          info.installDate = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : "";
+        } catch (e) {
+          info.installDate = "";
+        }
+        info.installDone = !!p.stages?.STEP?.installApproved;
+        info.installLate = !info.installDone && !!info.installDate && info.installDate < _todayStr();
+        info.docNo = String(docLabel(p));
+        __rowInfo[id] = info;
       }
-      try {
-        const s = slaStatus(p);
-        if (s && s.overdue) info.overDays = s.over;
-      } catch (e) {
-      }
-      try {
-        info.where = String(_whichCard(p));
-      } catch (e) {
-        info.where = "";
-      }
-      try {
-        const iso = String(isoDate(effectiveInstallDate(p)) || isoDate(p.installDate || "") || "").slice(0, 10);
-        info.installDate = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : "";
-      } catch (e) {
-        info.installDate = "";
-      }
-      info.installDone = !!p.stages?.STEP?.installApproved;
-      info.installLate = !info.installDone && !!info.installDate && info.installDate < _todayStr();
-      info.docNo = String(docLabel(p));
-      __rowInfo[id] = info;
     }
     return { rows, sysTotal, canSeeAmount: !!canSeeAmount(), rowInfo: __rowInfo, years: [...__years].sort().reverse(), owners: [...__owners].sort() };
   }
@@ -2743,21 +2750,25 @@
   }
 
   // <stdin>
-  globalThis.hongtaDashboard = function(inputJson, projectsJson, customersJson, groupsJson, usersJson, creditNoteJson) {
+  globalThis.hongtaDashboard = function(inputJson, projects2, customers, groups, users, creditNoteWait) {
     const input = JSON.parse(inputJson);
-    const projects2 = JSON.parse(projectsJson);
     const result = computeLegacyHomeTodos({
       projects: projects2,
-      customers: JSON.parse(customersJson),
-      groups: JSON.parse(groupsJson),
-      allUsers: JSON.parse(usersJson),
-      creditNoteWait: JSON.parse(creditNoteJson),
+      customers,
+      groups,
+      allUsers: users,
+      creditNoteWait,
       currentUser: input.currentUser,
       filters: input.filters,
-      viewDept: input.viewDept
+      viewDept: input.viewDept,
+      summaryOnly: !!input.summaryOnly
     });
-    const rec = computeReconcile(projects2);
-    result.reconcile = { dataFound: rec.dataFound, dataDocs: rec.dataDocs };
+    if (input.skipReconcile) {
+      result.reconcile = { dataFound: false, dataDocs: 0 };
+    } else {
+      const rec = computeReconcile(projects2);
+      result.reconcile = { dataFound: rec.dataFound, dataDocs: rec.dataDocs };
+    }
     return JSON.stringify(result);
   };
 })();

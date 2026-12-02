@@ -82,6 +82,14 @@ public class StoreRepositoryWrapper implements StoreRepository {
     }
 
     @Override
+    public List<StoredDoc> listAll(String collection) {
+        return jdbc.query(
+                "SELECT DOC_KEY, BODY FROM HT_JSON_DOC WHERE COLLECTION_NAME = :collection ORDER BY DOC_KEY",
+                new MapSqlParameterSource("collection", collection),
+                (rs, n) -> new StoredDoc(Db.str(rs, "DOC_KEY"), Db.str(rs, "BODY")));
+    }
+
+    @Override
     public long count(String collection) {
         Long total = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM HT_JSON_DOC WHERE COLLECTION_NAME = :collection",
