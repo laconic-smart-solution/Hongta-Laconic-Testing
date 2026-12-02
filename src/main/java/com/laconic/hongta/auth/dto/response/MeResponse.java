@@ -11,6 +11,8 @@ public record MeResponse(
         String roleCode,
         String positionKey,
         boolean paul,
+        boolean needsProfile,
+        boolean pendingApproval,
         Set<String> pages,
         Set<String> caps
 ) {

@@ -2,6 +2,7 @@ package com.laconic.hongta.auth.web;
 
 import com.laconic.hongta.auth.dto.request.ChangePasswordRequest;
 import com.laconic.hongta.auth.dto.request.LoginRequest;
+import com.laconic.hongta.auth.dto.request.ProfileRequest;
 import com.laconic.hongta.auth.dto.response.LoginResponse;
 import com.laconic.hongta.auth.dto.response.MeResponse;
 import com.laconic.hongta.auth.service.AuthService;
@@ -36,6 +37,11 @@ public class AuthController {
     @GetMapping("/me")
     public ApiResponse<MeResponse> me() {
         return ApiResponse.ok(authService.me());
+    }
+
+    @PostMapping("/profile")
+    public ApiResponse<MeResponse> completeProfile(@Valid @RequestBody ProfileRequest request) {
+        return ApiResponse.ok(authService.completeProfile(request));
     }
 
     @PostMapping("/password")

@@ -32,12 +32,18 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             try {
                 Claims claims = jwtService.parse(header.substring(7));
                 long userId = Long.parseLong(claims.getSubject());
-                users.findById(userId).filter(user -> "Y".equalsIgnoreCase(user.activeFlag())).ifPresent(this::authenticate);
+                // Y=active, R=registered (needs profile), P=pending Jessie approval — all may call /me + /profile.
+                users.findById(userId).filter(JwtAuthFilter::mayAuthenticate).ifPresent(this::authenticate);
             } catch (RuntimeException ignored) {
                 SecurityContextHolder.clearContext();
             }
         }
         chain.doFilter(request, response);
+    }
+
+    private static boolean mayAuthenticate(AppUser user) {
+        String flag = user.activeFlag() == null ? "" : user.activeFlag().trim().toUpperCase();
+        return "Y".equals(flag) || "R".equals(flag) || "P".equals(flag);
     }
 
     private void authenticate(AppUser user) {

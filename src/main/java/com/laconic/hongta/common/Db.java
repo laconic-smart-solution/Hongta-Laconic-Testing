@@ -49,6 +49,18 @@ public final class Db {
         return "Y".equalsIgnoreCase(value) ? "Y" : "N";
     }
 
+    /** Y=active, N=inactive/resigned, R=registered (needs profile), P=pending Jessie approval. */
+    public static String activeFlag(String value) {
+        if (value == null || value.isBlank()) {
+            return "Y";
+        }
+        String flag = value.trim().toUpperCase();
+        if ("Y".equals(flag) || "N".equals(flag) || "R".equals(flag) || "P".equals(flag)) {
+            return flag;
+        }
+        return "N";
+    }
+
     public static String blankToNull(String value) {
         if (value == null || value.isBlank()) {
             return null;
