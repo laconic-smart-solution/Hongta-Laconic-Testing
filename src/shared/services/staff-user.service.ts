@@ -83,7 +83,11 @@ export async function listStaffUsers(): Promise<StaffUser[]> {
         uid: id,
         email: account.email,
         displayName: account.displayName || profile.nickname || "",
-        pendingApproval: Boolean(account.pendingApproval ?? profile.pendingApproval),
+        // Oracle ACTIVE_FLAG is source of truth; store only fills gaps before first sync.
+        pendingApproval:
+          account.pendingApproval != null
+            ? Boolean(account.pendingApproval)
+            : Boolean(profile.pendingApproval),
       } as StaffUser;
     })
     .sort((a, b) => (a.email || "").localeCompare(b.email || ""));
@@ -130,8 +134,21 @@ export async function saveStaffUser(id: string, patch: Patch) {
   try {
     await syncAccount(id, next);
   } catch (error) {
-    if (patch.perms || patch.role) throw error;
+    // Pending / resign / perms must hit Oracle — do not toast success on a silent store-only save.
+    if (patch.perms || patch.role || patch.pendingApproval != null || patch.resigned != null) throw error;
   }
+}
+
+/** Approve a pending registration (ACTIVE_FLAG P/R → Y). */
+export async function approveStaffUser(id: string, meta: { approvedBy: string; approvedAt: string }) {
+  await httpClient.post(`/api/v1/users/${encodeURIComponent(id)}/approve`);
+  const profiles = await storeList("userProfiles");
+  const next = mergeDoc(profiles.find((row) => String(row.id) === id), {
+    pendingApproval: false,
+    approvedBy: meta.approvedBy,
+    approvedAt: meta.approvedAt,
+  });
+  await storeSave("userProfiles", id, next);
 }
 
 export async function resetStaffPassword(id: string) {

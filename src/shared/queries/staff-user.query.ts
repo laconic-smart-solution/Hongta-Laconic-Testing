@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { storeKeys } from "@/shared/queries/store.query";
 import {
+  approveStaffUser,
   listStaffUsers,
   mergeDoc,
   resetStaffPassword,
@@ -51,6 +52,15 @@ export function useSaveStaffUser() {
   const refresh = useRefreshUsers();
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: Record<string, unknown> }) => saveStaffUser(id, patch),
+    onSettled: refresh,
+  });
+}
+
+export function useApproveStaffUser() {
+  const refresh = useRefreshUsers();
+  return useMutation({
+    mutationFn: ({ id, approvedBy, approvedAt }: { id: string; approvedBy: string; approvedAt: string }) =>
+      approveStaffUser(id, { approvedBy, approvedAt }),
     onSettled: refresh,
   });
 }
