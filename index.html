@@ -11,6 +11,8 @@
   <link rel="stylesheet" href="styles/base.css?v=5.1077.0" />
   <link rel="stylesheet" href="styles/layout.css?v=5.1077.0" />
   <link rel="stylesheet" href="styles/components.css?v=5.1169.0" />
+  <link rel="stylesheet" href="styles/debt-followup.css?v=5.1185.3" />
+  <link rel="stylesheet" href="styles/express-entry.css?v=iv2" />
 </head>
 <body>
   <!-- หน้าล็อกอิน -->
@@ -153,7 +155,7 @@
             <img src="LOGO.jpg" alt="HONGTA" style="width:38px;height:38px;border-radius:10px;object-fit:cover;" />
             <div>
               <div class="page-title">HONGTA Tracker <span class="zh">跟踪系统</span></div>
-              <div class="page-sub">Control Tower 控制塔 &nbsp;•&nbsp; v5.1183.0</div>
+              <div class="page-sub">Control Tower 控制塔 &nbsp;•&nbsp; v5.1185.65</div>
             </div>
           </div>
 
@@ -246,6 +248,7 @@
         <!-- Sub-tabs (เปลี่ยนตาม workspace) -->
         <nav class="sub-tabs" id="sub-tabs-billing">
           <button data-tab="dashboard" class="tab-btn active">📊 Dashboard <span class="zh-inline">仪表盘</span></button>
+          <button data-tab="quotereq" class="tab-btn">📧 คำขอใบเสนอราคา <span class="zh-inline">报价请求</span></button>
           <button data-tab="outstanding" class="tab-btn">💰 สรุปยอดค้าง <span class="zh-inline">应付汇总</span></button>
           <button data-tab="workpath" class="tab-btn">🛣 เส้นทางงาน <span class="zh-inline">工作流程</span></button>
           <button data-tab="board" class="tab-btn">🔁 Pipeline <span class="zh-inline">流程</span></button>
@@ -272,6 +275,7 @@
 
         <nav class="sub-tabs hidden" id="sub-tabs-docflow">
           <button data-tab="qtrriv" class="tab-btn active">📊 Dashboard <span class="zh-inline">仪表盘</span></button>
+          <button data-tab="deptwork" class="tab-btn">🗂 งานแต่ละฝ่าย <span class="zh-inline">部门工作</span></button>
           <button data-tab="qtrriv-list" class="tab-btn">📋 รายการงาน <span class="zh-inline">工作清单</span></button>
           <button data-tab="qtrriv-urgent" class="tab-btn">⚡ สิ่งที่ต้องเร่งทำ <span class="zh-inline">紧急事项</span></button>
         </nav>
@@ -792,7 +796,8 @@
           #tab-workpath .wp-table td::before{content:attr(data-label);font-size:10.5px;color:#94a3b8;font-weight:600;text-align:left;}
           #tab-workpath .wp-search{min-width:0;flex:1;}
         }
-      </style>
+      .job-search-visit-status{display:grid;gap:4px;line-height:1.5}.job-search-visit-status label{white-space:normal!important;overflow-wrap:anywhere}.job-search-visit-status input[type=checkbox]{width:auto;display:inline-block;margin:0 4px 0 0;vertical-align:middle}
+</style>
       <div class="page-head" style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;">
         <div>
           <div class="breadcrumb"><span>หน้าหลัก · 主页</span> › <b>เส้นทางงาน · 工作流程</b></div>
@@ -1159,6 +1164,11 @@
       </section>
     </main>
 
+    <!-- TAB: 🗂 部门工作 department-work (与仪表盘并存) -->
+    <main id="tab-deptwork" class="tab-panel hidden">
+      <div id="department-work-root"></div>
+    </main>
+
     <!-- TAB: QT-RR-IV รายการงาน (Full data table) -->
     <main id="tab-qtrriv-list" class="tab-panel hidden">
       <div class="page-head">
@@ -1320,6 +1330,7 @@
             <tr>
               <th class="num">#</th>
               <th>รหัสลูกค้า<br><small class="zh-inline">编号</small></th>
+              <th>ERP รหัส<br><small class="zh-inline">ERP码</small></th>
               <th>ชื่อลูกค้า<br><small class="zh-inline">名称</small></th>
               <th>สาขา<br><small class="zh-inline">分公司</small></th>
               <th>กลุ่ม<br><small class="zh-inline">组别</small></th>
@@ -1405,6 +1416,51 @@
       </div>
     </main>
 
+    <!-- TAB: 📧 报价请求跟踪 · คำขอใบเสนอราคา (owner 2026-12-01) -->
+    <main id="tab-quotereq" class="tab-panel hidden">
+      <div class="page-head">
+        <div>
+          <div class="breadcrumb"><span>หน้าหลัก · 主页</span> › <b>คำขอใบเสนอราคา · 报价请求</b></div>
+          <h2 class="page-h">📧 คำขอใบเสนอราคา (ลูกค้าส่งเมล/LINE@) <span class="zh">报价请求跟踪</span></h2>
+          <div class="page-h-sub">ลูกค้าภายนอกขอใบเสนอราคาเข้ามา — บันทึกว่าเปิด QT แล้ว/ยัง + เลข QT/วันที่ · 外部客户来要报价 — 记录哪些已报价/未报价 + QT号/日期</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div style="background:#fef3c7;border:1px solid #fde68a;border-radius:10px;padding:8px 14px;"><span style="font-size:20px;font-weight:800;color:#92400e;" id="qr-count-pending">0</span> <span style="font-size:12px;color:#92400e;">⏳ ยังไม่เปิด QT·未报价</span></div>
+        <div style="background:#dcfce7;border:1px solid #bbf7d0;border-radius:10px;padding:8px 14px;"><span style="font-size:20px;font-weight:800;color:#166534;" id="qr-count-quoted">0</span> <span style="font-size:12px;color:#166534;">✅ เปิด QT แล้ว·已报价</span></div>
+      </div>
+      <div class="sd-filter-bar">
+        <button id="btn-new-qr" class="btn-primary">+ เพิ่มคำขอ <span class="zh-inline">新增请求</span></button>
+        <div style="display:inline-flex;gap:4px;margin-left:4px;flex-wrap:wrap;">
+          <button id="qr-filter-all" class="btn-secondary" type="button" onclick="window._qrSetFilter('all')" style="font-size:12px;">ทั้งหมด·全部</button>
+          <button id="qr-filter-pending" class="btn-secondary" type="button" onclick="window._qrSetFilter('pending')" style="font-size:12px;">⏳ ยังไม่เปิด·未报价</button>
+          <button id="qr-filter-quoted" class="btn-secondary" type="button" onclick="window._qrSetFilter('quoted')" style="font-size:12px;">✅ เปิดแล้ว·已报价</button>
+        </div>
+        <input id="qreq-search" class="search-input" type="text" placeholder="🔍 ค้นหา แบรนด์/สาขา/QT · 搜索 品牌/分店/QT" />
+      </div>
+      <div class="sd-table-wrap">
+        <table class="sd-table">
+          <thead>
+            <tr>
+              <th class="num">#</th>
+              <th>วันที่เมล/LINE<br><small class="zh-inline">来信日期</small></th>
+              <th>ช่องทาง<br><small class="zh-inline">渠道</small></th>
+              <th>แบรนด์<br><small class="zh-inline">品牌</small></th>
+              <th>สาขา<br><small class="zh-inline">分店</small></th>
+              <th>ข้อมูล/งาน<br><small class="zh-inline">需求</small></th>
+              <th>สถานะ<br><small class="zh-inline">状态</small></th>
+              <th>เลข QT<br><small class="zh-inline">QT号</small></th>
+              <th>วันที่ QT<br><small class="zh-inline">QT日期</small></th>
+              <th>ผู้รับผิดชอบ<br><small class="zh-inline">负责人</small></th>
+              <th>จัดการ<br><small class="zh-inline">操作</small></th>
+            </tr>
+          </thead>
+          <tbody id="qreq-tbody"></tbody>
+        </table>
+        <div class="sd-empty" id="qreq-empty" style="display:none;padding:40px;text-align:center;color:var(--text-muted);">ยังไม่มีคำขอ — กด "+ เพิ่มคำขอ" · 暂无 — 按"新增请求"开始登记</div>
+      </div>
+    </main>
+
     <!-- Modal 分包商 -->
     <div id="subcontractor-modal" class="modal hidden">
       <div class="modal-content" style="max-width:520px;">
@@ -1416,6 +1472,24 @@
           <div class="form-row">
             <label>ชื่อ/บริษัท · 名字/公司 <span class="required">*</span></label>
             <input id="sub-f-name" type="text" placeholder="เช่น ร้านพิมพ์ ABC · 如 ABC喷绘店" />
+          </div>
+          <div class="form-row">
+            <label>🔢 รหัส ERP · ERP码 <small style="color:var(--text-muted);font-weight:400;">(9位: ชื่อย่อ4+สาขา4+ประเภท1 · 简称4+分店4+类型1)</small></label>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:8px 11px;">
+              <span id="sub-f-erpcode-disp" style="font-family:Consolas,monospace;font-weight:700;font-size:14px;letter-spacing:.03em;"></span>
+              <button id="btn-sub-gencode" type="button" style="font-size:12.5px;font-weight:800;padding:6px 14px;border:none;border-radius:8px;background:#4f46e5;color:#fff;cursor:pointer;white-space:nowrap;margin-left:auto;">🔢 สร้างรหัส · 生成码</button>
+              <input id="sub-f-erpcode" type="hidden" />
+            </div>
+          </div>
+          <div class="form-row two-cols">
+            <div>
+              <label>ชื่อภาษาอังกฤษ · 英文名 <small style="color:var(--text-muted);font-weight:400;">(拼简称用)</small></label>
+              <input id="sub-f-ennm" type="text" placeholder="เช่น DEMORE PRINTING" />
+            </div>
+            <div>
+              <label>เลขภาษี/บัตรปชช · 税号/身份证 <small style="color:var(--text-muted);font-weight:400;">(厂商身份)</small></label>
+              <input id="sub-f-taxid" type="text" inputmode="numeric" placeholder="เช่น 0105558xxxxxx" />
+            </div>
           </div>
           <div class="form-row two-cols">
             <div>
@@ -1437,6 +1511,46 @@
           <div class="footer-right">
             <button id="sub-modal-cancel" class="btn-secondary">ยกเลิก <span class="zh-inline">取消</span></button>
             <button id="btn-sub-save" class="btn-primary">บันทึก <span class="zh-inline">保存</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 📧 报价请求 · คำขอใบเสนอราคา -->
+    <div id="quotereq-modal" class="modal hidden">
+      <div class="modal-content" style="max-width:560px;">
+        <div class="modal-header">
+          <h2 id="qr-modal-title">เพิ่มคำขอใหม่ <span class="zh">新增报价请求</span></h2>
+          <button id="qr-modal-close" class="modal-close">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-row two-cols">
+            <div><label>วันที่เมล/LINE · 来信日期</label><input id="qr-f-date" type="text" placeholder="2569/11/30 หรือ·或 2026-11-30" /></div>
+            <div><label>ช่องทาง · 渠道</label><select id="qr-f-channel"><option value="">— เลือก·选 —</option><option value="line">LINE@</option><option value="email">📧 เมล·邮件</option></select></div>
+          </div>
+          <div class="form-row two-cols">
+            <div><label>แบรนด์ · 品牌</label><input id="qr-f-brand" type="text" placeholder="เช่น Sizzler" /></div>
+            <div><label>สาขา · 分店</label><input id="qr-f-branch" type="text" placeholder="เช่น Central Chonburi" /></div>
+          </div>
+          <div class="form-row"><label>ข้อมูล/งานที่ขอ · 需求/信息</label><input id="qr-f-info" type="text" placeholder="เช่น Signage and Graphic Sticker(งานป้าย)" /></div>
+          <div class="form-row"><label>หมายเหตุ · 备注</label><input id="qr-f-note" type="text" placeholder="" /></div>
+          <div class="form-row"><label>ผู้รับผิดชอบ/ส่งต่อให้ · 负责人/送给谁</label><input id="qr-f-assignee" type="text" placeholder="" /></div>
+          <div class="form-row">
+            <label>สถานะ · 状态</label>
+            <select id="qr-f-status" onchange="window._qrStatusToggle&&window._qrStatusToggle()"><option value="pending">⏳ ยังไม่เปิด QT · 未报价</option><option value="quoted">✅ เปิด QT แล้ว · 已报价</option></select>
+          </div>
+          <div id="qr-quoted-box" style="display:none;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:9px;padding:10px 12px;">
+            <div class="form-row two-cols" style="margin-bottom:0;">
+              <div><label>เลข QT · QT号</label><input id="qr-f-qtno" type="text" placeholder="เช่น QT69xxxxx" /></div>
+              <div><label>วันที่ QT · QT日期</label><input id="qr-f-qtdate" type="text" placeholder="2026-12-01" /></div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button id="btn-qr-delete" class="btn-danger hidden">ลบ <span class="zh-inline">删除</span></button>
+          <div class="footer-right">
+            <button id="qr-modal-cancel" class="btn-secondary">ยกเลิก <span class="zh-inline">取消</span></button>
+            <button id="btn-qr-save" class="btn-primary">บันทึก <span class="zh-inline">保存</span></button>
           </div>
         </div>
       </div>
@@ -1476,6 +1590,7 @@
               <th class="num">#</th>
               <th>🔖 รหัสสินค้า<br><small class="zh-inline">产品编号</small></th>
               <th>ชื่อสินค้า<br><small class="zh-inline">产品名称</small></th>
+              <th>📐 แบบ<br><small class="zh-inline">设计图</small></th>
               <th>หมวด<br><small class="zh-inline">类别</small></th>
               <th>ขั้นตอนการผลิต<br><small class="zh-inline">生产流程</small></th>
               <th class="js-qt-money">ราคา/หน่วย<br><small class="zh-inline">单价</small></th>
@@ -1756,6 +1871,14 @@
             <label>🔢 รหัสของ (料号) <span style="font-weight:400;color:#94a3b8;font-size:11px;">— ฝ่ายจัดซื้อซื้อด้วยรหัสนี้ · 采购用这个号买料</span></label>
             <input id="wh-item-code" type="text" placeholder="เช่น M-LED-001 · 如 M-LED-001" />
           </div>
+          <div class="form-row">
+            <label>🔢 รหัสวัตถุดิบ RW · 材料 ERP 码 <small style="color:var(--text-muted);font-weight:400;">(11位: ส่วน(1)+ชนิด(1)+วัสดุ(1)+สเปค(7)+ผู้ขาย(1)·部門+種類+材質+規格7+廠商)</small></label>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:8px 11px;">
+              <span id="wh-item-erpmat-disp" style="font-family:Consolas,monospace;font-weight:700;font-size:14px;letter-spacing:.03em;"></span>
+              <button id="btn-wh-erpmat-gencode" type="button" onclick="window._matCodeGenModal()" style="font-size:12.5px;font-weight:800;padding:6px 14px;border:none;border-radius:8px;background:#4f46e5;color:#fff;cursor:pointer;white-space:nowrap;margin-left:auto;">🔢 สร้างรหัส · 生成码</button>
+              <input id="wh-item-erpmat" type="hidden" />
+            </div>
+          </div>
           <div class="form-row two-cols">
             <div>
               <label>ขนาด/สเปค · 尺寸/规格</label>
@@ -1912,6 +2035,14 @@
           <div class="form-row">
             <label>🔖 รหัสสินค้า · 产品编号 <small style="color:var(--text-muted);font-weight:400;">(รหัส ERP/ใช้เป็นรหัสของด้วย · ERP编码,第一次批量填=料号)</small></label>
             <input id="p-code" type="text" placeholder="เช่น FG-001 · 如 FG-001" />
+          </div>
+          <div class="form-row">
+            <label>🏷 รหัส FG · 成品码 <small style="color:var(--text-muted);font-weight:400;">(11位: F+生產流程2+材質1+工藝1+商品識別4+配件1+服務1)</small></label>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:8px 11px;">
+              <span id="p-fgcode-disp" style="font-family:Consolas,monospace;font-weight:700;font-size:14px;letter-spacing:.03em;"></span>
+              <button id="btn-p-fggencode" type="button" onclick="window._fgCodeGenModal()" style="font-size:12.5px;font-weight:800;padding:6px 14px;border:none;border-radius:8px;background:#4f46e5;color:#fff;cursor:pointer;white-space:nowrap;margin-left:auto;">🏷 สร้างรหัส · 生成码</button>
+              <input id="p-fgcode" type="hidden" />
+            </div>
           </div>
           <div class="form-row">
             <label>🔑 คำค้นจับคู่ QT · 匹配关键词 <small style="color:var(--text-muted);font-weight:400;">(QT描述里含任一词=这个产品; 泰文/中文/英文都行, 逗号或空格分隔。例: ไฟออกหน้า, 正面发光)</small></label>
@@ -2273,6 +2404,7 @@
             <button type="button" onclick="window._dispatchSaveDraft()" class="btn-secondary" style="font-size:12.5px;color:#0369a1;border-color:#7dd3fc;" title="选好+改好就存住, 下次打开直接显示, 还没派到部门">💾 บันทึกไว้ก่อน · 先存(不派工)</button>
             <button type="button" onclick="window._dispatchSave()" class="btn-primary" style="font-size:12.5px;background:#0891b2;border-color:#0891b2;">🛠 จัดคิวให้แผนก · 派工到各部门</button>
           </div>
+          <div id="dispatch-crew" style="padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:6px;"></div><p id="dispatch-crew-hint" role="status" style="color:#b91c1c;margin:4px 0 10px;"></p>
           <div id="dispatch-target" style="font-size:13px;font-weight:700;color:#0891b2;margin-bottom:4px;"></div>
           <div style="font-size:12px;color:#64748b;margin-bottom:8px;">一个单可能有好几个产品, 一项一项加 → 系统按每项的工序拆到各部门。<br>เลือกสินค้าแต่ละรายการในใบนี้ → ระบบแตกเป็นขั้นตอนส่งแต่ละแผนก</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:7px 10px;">
@@ -2340,6 +2472,14 @@
           <div class="form-row">
             <label>ชื่อ · 姓名 <span class="required">*</span></label>
             <input id="i-name" type="text" placeholder="เช่น ช่างสมชาย / พนักงาน · 例如:阿强师傅/内部员工" />
+          </div>
+          <div class="form-row">
+            <label>🔢 รหัส ERP · ERP码 <small style="color:var(--text-muted);font-weight:400;">(9位: ชื่อย่อ4+สาขา4+ประเภท1·简称4+分店4+类型1; ช่าง=ประเภท O)</small></label>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:8px 11px;">
+              <span id="inst-f-erpcode-disp" style="font-family:Consolas,monospace;font-weight:700;font-size:14px;letter-spacing:.03em;"></span>
+              <button id="btn-inst-gencode" type="button" style="font-size:12.5px;font-weight:800;padding:6px 14px;border:none;border-radius:8px;background:#4f46e5;color:#fff;cursor:pointer;white-space:nowrap;margin-left:auto;">🔢 สร้างรหัส · 生成码</button>
+              <input id="inst-f-erpcode" type="hidden" />
+            </div>
           </div>
           <div class="form-row two-cols">
             <div>
@@ -2614,6 +2754,45 @@
   </div><!-- /main-app -->
 
   <!-- Modal เพิ่ม/แก้ไขงาน -->
+  <style>
+    #modal.department-editor .department-filtered,#modal.department-editor .fold-h {display:none!important}
+    #modal.department-sales .modal-body{padding:24px 32px}
+    #modal.department-sales .department-sections{padding:18px 32px;gap:12px;background:#fafbfc}
+    #modal.department-sales .department-sections button{padding:14px 20px;font-weight:600;border-radius:10px}
+    #modal.department-sales .modal-body [data-fold="qt"],#modal.department-sales .modal-body [data-fold="so"]{background:#fff!important;border:1px solid #e2e6ec!important;padding:22px!important;border-radius:12px!important;margin-bottom:18px!important}
+    #modal.department-sales .modal-body input,#modal.department-sales .modal-body select{min-height:42px}
+    @media(max-width:760px){#modal.department-sales .modal-body{padding:16px}#modal.department-sales .department-sections{flex-wrap:nowrap;overflow:auto;padding:12px}#modal.department-sales .department-sections button{white-space:nowrap}}
+    #modal.department-sales .modal-header{background:#d8e0eb;color:#1d2c43;padding:10px 18px;border-bottom:1px solid #8a98ab}
+    #modal.department-sales .modal-header h2,#modal.department-sales .modal-close{color:#1d2c43;font-size:16px}
+    #modal.department-sales .modal-content{max-width:1500px;border-radius:0;font-family:Tahoma,sans-serif}
+    #modal.department-sales .modal-body{background:#ffebcc;padding:14px 18px}
+    #modal.department-sales .department-sections{background:#e9e9e9;padding:6px 12px;gap:4px}
+    #modal.department-sales .department-sections button{border-radius:2px;padding:7px 16px;font-size:13px}
+    #modal.department-sales .department-sections button[aria-pressed=true]{background:#365a86;border-color:#365a86}
+    #modal.department-sales .modal-body [data-fold="qt"],#modal.department-sales .modal-body [data-fold="so"]{background:#fff0d7!important;border-radius:0!important;border-color:#b9a583!important;padding:12px!important}
+    #modal.department-sales .modal-body input,#modal.department-sales .modal-body select{min-height:28px;border-radius:1px;font-size:13px;background:#fff}
+    #modal.department-sales .modal-body .two-cols{gap:14px}
+    #modal.department-sales table{border-collapse:collapse;background:white}
+    #modal.department-sales td,#modal.department-sales th{border:1px solid #b8bdc5;padding:5px 8px}
+    .department-sections{display:flex;flex-wrap:wrap;gap:8px;padding:14px 24px;border-bottom:1px solid #ddd;background:#fff}
+    .department-sections button{font:inherit;padding:9px 15px;border-radius:8px;background:#f5f6fa;border:1px solid #dce1e8;cursor:pointer}
+    .department-sections button[aria-pressed=true]{background:#a91d2a;color:white;border-color:#a91d2a}
+    #modal.department-editor {padding:0;background:var(--bg,#f5f6fa);}
+    #modal.department-editor .modal-content {width:100%;max-width:1200px;max-height:100vh;height:100vh;margin:0 auto;border-radius:0;}
+    #modal.department-editor .department-excluded,
+    #modal.department-editor .jd-jumpbar,
+    #modal.department-editor #modal-expand {display:none!important;}
+    #modal.department-editor .modal-header {background:#fff;border-bottom:3px solid #b51e2c;}
+    #modal.department-editor .modal-header h2 {font-size:20px;}
+    #modal.department-editor .modal-content {box-shadow:0 8px 48px #26324812;border:1px solid #e2e6ec;}
+    #modal.department-editor .modal-header {padding:22px 30px;background:#b51e2c;color:#fff;}
+    #modal.department-editor .modal-header h2 {color:#fff;font-weight:700;letter-spacing:-.3px;}
+    #modal.department-editor .modal-close {color:#fff;}
+    #modal.department-editor .modal-body {background:#f5f6fa;padding:28px;}
+    #modal.department-editor .jd-card {border:1px solid #e4e8ee;border-radius:14px;box-shadow:0 3px 10px #25334a05;margin-bottom:22px;}
+    #modal.department-editor input,#modal.department-editor select,#modal.department-editor textarea {border-radius:7px;}
+    #modal.department-editor .modal-footer {padding:12px 28px;background:#fff;box-shadow:0 3px 12px #27354908;}
+  </style>
   <div id="modal" class="modal hidden">
     <div class="modal-content">
       <div class="modal-header">
@@ -2634,6 +2813,7 @@
           <button type="button" data-money="1" onclick="window._jumpStage('RE')" class="jd-jump" style="font-size:12px;font-weight:700;padding:4px 12px;border:1px solid #bbf7d0;background:#f0fdf4;color:#166534;border-radius:7px;cursor:pointer;">RE</button>
           <button type="button" onclick="window._jumpStage('QC')" class="jd-jump" style="font-size:12px;font-weight:700;padding:4px 12px;border:1px solid #fde68a;background:#fefce8;color:#b45309;border-radius:7px;cursor:pointer;">🔍 QC</button>
           <button type="button" onclick="window._jumpTo('#so-variation-wrap')" class="jd-jump" style="font-size:12px;font-weight:700;padding:4px 12px;border:1px solid #5eead4;background:#ecfeff;color:#0d9488;border-radius:7px;cursor:pointer;">🧩 เพิ่ม/ลด·增减</button>
+          <button type="button" data-money="1" class="jd-jump js-qt-money" onclick="window._onlineDocOpen()" title="ทำ QT / เปิด SO บนเว็บ + ออกเลข + พิมพ์ (ต้องให้ผู้ดูแลตั้งเลขกับ Express ก่อนถึงจะออกเลขได้) · 网页做QT/开SO+自动出号+打印(需管理员先配号才能真正出号)" style="font-size:12px;font-weight:800;padding:4px 12px;border:1px solid #0f766e;background:#0f766e;color:#fff;border-radius:7px;cursor:pointer;">📝 QT/SO ออนไลน์·网页开单</button>
           <button type="button" id="btn-revisit-top" onclick="window._svcRevisitCur()" class="jd-jump" title="维修还要再去一次? 同一张SX记多次进场 · ซ่อมอีกรอบ" style="display:none;font-size:12px;font-weight:800;padding:4px 12px;border:1px solid #0e7490;background:#cffafe;color:#0e7490;border-radius:7px;cursor:pointer;">🔁 ไปอีกรอบ·再去一次</button>
           <select onchange="window._jumpSelect(this)" class="jd-jump" title="เลือกหัวข้อเพื่อกระโดดไปเลย · 选主题直接跳到那一栏" style="font-size:12px;font-weight:700;padding:4px 10px;border:1.5px solid #94a3b8;background:#f8fafc;color:#334155;border-radius:7px;cursor:pointer;max-width:200px;">
             <option value="">⤳ ไปหัวข้ออื่น · 跳到…</option>
@@ -2873,6 +3053,9 @@
           <!-- 💰 报价金额: 业务自己填(=报价单上的价), 与会计SO金额校验 -->
           <div class="form-row js-amt" id="qt-price-wrap" style="margin-bottom:8px;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px;background:#f7fef9;">
             <label style="display:flex;align-items:center;flex-wrap:wrap;font-weight:600;margin-bottom:6px;">💰 ราคาเสนอ · 报价金额 <span title="ฝ่ายขายกรอกเอง (ตามใบเสนอราคา, ไม่ใช่ยอด SO) — กรอกแค่ยอดก่อน VAT กับ ส่วนลด, VAT 7% และราคารวม VAT ระบบคิดให้เอง · 业务自己填(=报价单价, 非SO金额)。只填税前金额和减价, 税7%和含税总价系统自动算。" style="cursor:help;color:#0d9488;margin-left:5px;font-size:13px;">ⓘ</span><span id="qt-amount-rev-note"></span></label>
+            <button type="button" class="btn-secondary js-qt-money" onclick="window._onlineDocOpen()">📝 จัดทำ / พิมพ์ QT และเปิด SO ออนไลน์</button>
+            <input id="f-online-terms" type="hidden" />
+            <input id="f-online-validity" type="hidden" />
             <div id="qt-vat-hint" style="display:none;"></div>
             <!-- 🧾 ไม่มี VAT — เจ้าของสั่ง 2026-08-17:「เลข SN ที่ไม่ใช่ SO ไม่มี VAT · QT ใบเดียวเป็นได้ทั้ง SO และ SN ⇒ ตอนเปิด QT ต้องเปลี่ยนเป็นไม่มี VAT ได้」-->
             <label style="display:flex;align-items:center;gap:7px;margin-bottom:8px;padding:6px 9px;border:1px solid #fdba74;border-radius:7px;background:#fff7ed;cursor:pointer;">
@@ -3000,6 +3183,11 @@
             <label class="chk"><input type="radio" name="install-mode" value="none" /> ✖ ไม่ต้องติดตั้ง (ต้องกรอกวันส่ง) · 不安装(要填送货日期)</label>
             <label class="chk"><input type="radio" name="install-mode" value="delivery" /> 🚚 ส่งของ · 送货</label>
           </div>
+          <!-- 💰 จ่าย 100% ก่อนออกติดตั้ง (อัง 2026-11-30) — ติ๊กแล้ว ยังรับเงินไม่ครบ = จัดช่าง/ออกติดตั้งไม่ได้ · 安装前付清全款 -->
+          <div id="payfull-wrap" style="margin-top:8px;padding:7px 10px;background:#fff7ed;border:1.5px solid #fdba74;border-radius:8px;">
+            <label class="chk" style="font-weight:700;color:#9a3412;"><input type="checkbox" id="opt-payfull" /> 💰 ลูกค้าต้องจ่าย 100% ก่อนออกติดตั้ง · 安装前须付清全款</label>
+            <div id="payfull-hint" style="font-size:11px;color:#9a3412;margin-top:3px;">ติ๊กแล้ว: ถ้าบัญชียังบันทึกรับเงินไม่ครบ จะจัดช่างและออกติดตั้งไม่ได้ · 勾选后:会计未录满收款 → 不能排师傅/安装</div>
+          </div>
           <div id="install-mode-date-wrap" style="display:none;margin-top:8px;max-width:280px;">
             <label id="install-mode-date-label">📅 วันติดตั้ง · 安装日期 <span class="required">*</span></label>
             <input id="f-install-mode-date" type="date" style="background:white;" />
@@ -3094,8 +3282,8 @@
               <label>⚠ ความผิดของใคร · 责任方 <span class="required">*</span></label>
               <select id="f-dmg-party">
                 <option value="">— เลือก · 请选 —</option>
-                <option value="employee">🧑‍🏭 พนักงาน(บริษัทรับผิดชอบ) · 员工(公司+员工)</option>
-                <option value="installer">🔧 ช่างติดตั้ง/ผู้รับเหมา · 安装师傅/外包</option>
+                <option value="employee">A · 🧑‍🏭 พนักงาน(บริษัทรับผิดชอบ) · 员工(公司+员工)</option>
+                <option value="installer">B · 🔧 ช่างติดตั้ง/ผู้รับเหมา · 安装师傅/外包</option>
               </select>
             </div>
             <div>
@@ -4022,8 +4210,8 @@
         <div class="form-row">
           <label>ประเภท · 类型</label>
           <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:4px;">
-            <label class="chk"><input type="radio" name="var-sign" value="1" checked /> ➕ เพิ่ม · 增项</label>
-            <label class="chk"><input type="radio" name="var-sign" value="-1" /> ➖ ลด · 减项</label>
+            <label class="chk"><input type="radio" name="var-sign" value="1" onchange="window._varSoSignChanged()" checked /> ➕ เพิ่ม · 增项</label>
+            <label class="chk"><input type="radio" name="var-sign" value="-1" onchange="window._varSoSignChanged()" /> ➖ ลด · 减项</label>
           </div>
         </div>
         <div class="form-row">
@@ -4039,9 +4227,17 @@
           <textarea id="var-evi-urls" style="display:none;"></textarea>
           <div id="var-evi-thumbs" style="margin-top:6px;"></div>
         </div>
+        <section id="var-so-wrap" style="border:1px solid #99f6e4;border-radius:8px;padding:12px;margin-top:12px;" hidden>
+          <label><b>📄 SO ฉบับแก้ไข · 修改SO (PDF)</b> <span class="required">*</span></label>
+          <p style="font-size:12px;">ไฟล์มีทั้งรายการเก่าและใหม่ กรุณาติ๊กเฉพาะรายการที่เพิ่ม · 只勾选新增项目</p>
+          <button id="var-so-pick" type="button" class="btn-secondary" onclick="window._varSoPick()">📤 แนบ SO และอ่านรายการ · 上传并读取SO</button>
+          <div id="var-so-status" role="status" style="font-size:12px;margin:8px 0;"></div>
+          <div id="var-so-rows"></div>
+          <p style="font-size:12px;color:#0f766e;">พอลอนุมัติแล้วจึงส่งเฉพาะรายการเพิ่มกลับเข้าผลิต · Paul批准后仅新增项回生产</p>
+        </section>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
           <button class="btn-secondary" onclick="window._varCloseModal()">ยกเลิก · 取消</button>
-          <button class="btn-primary" onclick="window._varSubmit()" style="background:#0d9488;border-color:#0d9488;">📨 ส่งให้ Paul อนุมัติ · 送Paul批准</button>
+          <button id="var-submit" class="btn-primary" onclick="window._varSubmit()" style="background:#0d9488;border-color:#0d9488;">📨 ส่งให้ Paul อนุมัติ · 送Paul批准</button>
         </div>
       </div>
     </div>
@@ -4133,7 +4329,11 @@
       </div>
       <div class="modal-body">
         <div class="form-row">
-          <label>ช่าง · 师傅 <span class="required">*</span></label>
+          <label>ประเภทช่าง · 安装方</label>
+          <select id="round-crew-type"><option value="">— เลือกประเภทช่าง —</option><option value="inhouse">ช่างในบริษัท · 公司自装</option><option value="outside">ช่างนอกบริษัท · 外包安装</option></select>
+        </div>
+        <div class="form-row" id="round-installer-wrap">
+          <label>ช่าง · 师傅 (จัดซื้อเลือกเมื่อจ้างช่าง)</label>
           <select id="round-installer" style="width:100%;"></select>
           <div style="font-size:11px;color:#94a3b8;margin-top:3px;">💡 ร้อยสายไฟใช้คนของเราเองได้ เว้นว่างได้ (ถ้าจ้างช่างเก็บเงินต้องเลือกช่าง) · 留电线用自己工人可不选;外包师傅收费则必选</div>
         </div>
@@ -4144,7 +4344,7 @@
           </div>
           <div>
             <label>ประเภท · 类型</label>
-            <select id="round-type"><option value="rework">🛠 แก้/ซ่อม·整改</option><option value="install">🔧 ติดตั้ง·安装</option><option value="wiring">🔌 ร้อยสายไฟก่อนติดตั้ง·留电线</option></select>
+            <select id="round-type"><option value="demolition">รื้อถอน·拆除</option><option value="additional">งานเพิ่ม·增项</option><option value="downtime">ค่าเสียเวลา·误工</option><option value="rework">🛠 แก้/ซ่อม·整改</option><option value="install">🔧 ติดตั้งหลัก·主要安装</option><option value="wiring">🔌 ร้อยสายไฟก่อนติดตั้ง·留电线</option></select>
           </div>
         </div>
         <div id="round-charge-block" style="border:1.5px solid #fcd34d;background:#fffbeb;border-radius:9px;padding:9px 11px;margin-bottom:9px;">
@@ -4682,22 +4882,83 @@
       </div>
       <div class="modal-body">
         <div id="cust-modal-lock-note" style="display:none;background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:9px;padding:7px 11px;font-size:12px;margin-bottom:9px;"></div>
-        <div class="section-title">ข้อมูลลูกค้า <span class="zh-inline">客户信息</span></div>
-        <div class="form-row two-cols">
-          <div>
-            <label>รหัสลูกค้า · 客户编号 <span class="required">*</span></label>
-            <input id="c-code" type="text" placeholder="เช่น 01-ค-001 · 例如" />
+
+        <!-- 🔴 建新客户必填区 (owner 2026-12-01): 彩色·不可空(只新建强制) -->
+        <div id="cust-required-box" style="background:#fff7ed;border:2px solid #fb923c;border-radius:12px;padding:13px 15px;margin-bottom:14px;">
+          <div style="font-weight:800;color:#c2410c;font-size:13.5px;margin-bottom:11px;display:flex;align-items:center;gap:7px;flex-wrap:wrap;">🔴 ข้อมูลบังคับ (ลูกค้าใหม่) · 建新客户必填区 <span style="font-weight:600;font-size:10.5px;color:#9a3412;background:#ffedd5;padding:2px 7px;border-radius:5px;">ห้ามเว้นว่าง · 不可空着</span></div>
+
+          <div style="margin-bottom:10px;">
+            <label style="font-size:11.5px;color:#7c2d12;font-weight:700;">กลุ่ม/เครือ · 组别/集团 <a id="c-group-add-link" style="font-size:10.5px;color:var(--primary);cursor:pointer;float:right;">+ เพิ่มกลุ่ม·加组别</a></label>
+            <select id="c-group" style="padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;margin-top:3px;"><option value="">- เลือกกลุ่ม · 选择组别 -</option></select>
           </div>
-          <div>
-            <label>กลุ่ม · 组别 <span style="color:#dc2626;font-weight:800;">* จำเป็น·必填</span> <a id="c-group-add-link" style="font-size:11px;color:var(--primary);cursor:pointer;float:right;">+ เพิ่มกลุ่มใหม่ · 添加组别</a></label>
-            <select id="c-group">
-              <option value="">- เลือกกลุ่ม · 选择组别 -</option>
+
+          <!-- 🔘 独立客户(无集团): GROUP 从英文名自动缩写+撞号避让 (owner 2026-12-02) -->
+          <label style="display:flex;align-items:center;gap:7px;font-size:11.5px;color:#7c2d12;font-weight:700;background:#fffbeb;border:1px dashed #fcd34d;border-radius:8px;padding:7px 10px;margin-bottom:9px;cursor:pointer;">
+            <input type="checkbox" id="c-erp-solo" style="width:16px;height:16px;flex:none;"> 🔘 ไม่มีกลุ่ม·独立客户 (ไม่อยู่ในเครือ) <span style="font-weight:600;font-size:10px;color:#9a3412;">GROUP จากชื่ออังกฤษ·从英文名自动生成+避重</span>
+          </label>
+          <div id="c-erp-solo-row" style="display:none;margin-bottom:9px;">
+            <div style="font-size:9.5px;color:#9a3412;margin-bottom:2px;">ชื่ออังกฤษ · 英文名 (→ ย่อ 3 ตัวเป็น GROUP·取前3位自动避重)</div>
+            <input id="c-erp-en" type="text" placeholder="e.g. 96 Engineering → 96E" style="padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;">
+          </div>
+          <div style="font-size:11px;font-weight:700;color:#7c2d12;margin-bottom:3px;">🔢 รหัส ERP · 客户码 (GROUP3 + แบรนด์3 + สาขาDBD4 + ประเภท)</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1.05fr;gap:7px;">
+            <div><div style="font-size:9.5px;color:#9a3412;margin-bottom:2px;">GROUP·集团(3)</div><input id="c-erp-group" maxlength="3" placeholder="CRG" style="padding:6px;border:1px solid #fdba74;border-radius:6px;font-size:13px;width:100%;box-sizing:border-box;text-transform:uppercase;font-family:Consolas,monospace;"></div>
+            <div><div style="font-size:9.5px;color:#9a3412;margin-bottom:2px;">แบรนด์·品牌(3)</div><input id="c-erp-brand" maxlength="3" placeholder="MIS" style="padding:6px;border:1px solid #fdba74;border-radius:6px;font-size:13px;width:100%;box-sizing:border-box;text-transform:uppercase;font-family:Consolas,monospace;"></div>
+            <div><div style="font-size:9.5px;color:#9a3412;margin-bottom:2px;">DBD分店(4)</div><input id="c-erp-branch" maxlength="4" inputmode="numeric" placeholder="0000" style="padding:6px;border:1px solid #fdba74;border-radius:6px;font-size:13px;width:100%;box-sizing:border-box;font-family:Consolas,monospace;"></div>
+            <div><div style="font-size:9.5px;color:#9a3412;margin-bottom:2px;">ประเภท·类型</div><select id="c-erp-type" style="padding:6px;border:1px solid #fdba74;border-radius:6px;font-size:13px;width:100%;box-sizing:border-box;"><option value="C">C·公司</option><option value="P">P·个人</option></select></div>
+          </div>
+          <div id="c-erp-preview" style="margin-top:6px;text-align:center;font-family:Consolas,monospace;font-weight:700;font-size:16px;letter-spacing:.05em;"></div>
+          <div id="c-erp-status" style="text-align:center;font-size:11px;font-weight:600;margin-top:1px;min-height:14px;"></div>
+          <input id="c-erpcode" type="hidden" />
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px;">
+            <div><label style="font-size:11.5px;color:#7c2d12;font-weight:700;">📞 ผู้ติดต่องาน·工作联系人</label><input id="c-work-phone" type="text" inputmode="tel" placeholder="โทร·电话" style="padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;margin-top:3px;"></div>
+            <div><label style="font-size:11.5px;color:#7c2d12;font-weight:700;">✉️ อีเมล·邮件</label><input id="c-work-email" type="email" placeholder="email" style="padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;margin-top:3px;"></div>
+          </div>
+
+          <div style="margin-top:11px;">
+            <label style="font-size:11.5px;color:#7c2d12;font-weight:700;">🧭 ที่มาลูกค้า·获客渠道</label>
+            <select id="c-source" onchange="window._cSourceToggle&&window._cSourceToggle()" style="padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;margin-top:3px;">
+              <option value="">— เลือก·选择 —</option>
+              <option value="referral">👥 ลูกค้าแนะนำ · 客户介绍</option>
+              <option value="website">🌐 เว็บไซต์ · 网站</option>
+              <option value="other">📝 อื่นๆ · 其他</option>
             </select>
+            <div id="c-source-referral" style="display:none;gap:7px;margin-top:5px;grid-template-columns:1fr 1fr;">
+              <input id="c-source-refname" type="text" placeholder="ชื่อผู้แนะนำ · 介绍人名字" style="padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;">
+              <input id="c-source-refphone" type="text" inputmode="tel" placeholder="เบอร์ผู้แนะนำ · 介绍人电话" style="padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;">
+            </div>
+            <input id="c-source-note" type="text" placeholder="ระบุที่มา · 备注来源" style="display:none;margin-top:5px;padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;">
           </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px;">
+            <div><label style="font-size:11.5px;color:#7c2d12;font-weight:700;">💰 ผู้ติดต่อชำระเงิน·付款联系人</label><input id="c-pay-phone" type="text" inputmode="tel" placeholder="โทร·电话" style="padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;margin-top:3px;"></div>
+            <div><label style="font-size:11.5px;color:#7c2d12;font-weight:700;">✉️ อีเมล·邮件</label><input id="c-pay-email" type="email" placeholder="email" style="padding:7px;border:1px solid #fdba74;border-radius:7px;font-size:13px;width:100%;box-sizing:border-box;margin-top:3px;"></div>
+          </div>
+
+          <div style="margin-top:11px;">
+            <label style="font-size:11.5px;color:#7c2d12;font-weight:700;">📄 เอกสาร DBD · DBD注册文件</label>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:4px;flex-wrap:wrap;">
+              <button type="button" id="btn-c-dbd-upload" class="btn-secondary" style="font-size:12px;padding:6px 11px;color:#0369a1;border-color:#7dd3fc;background:#f0f9ff;">📤 อัปโหลด · 上传</button>
+              <a id="c-dbd-link" href="#" target="_blank" rel="noopener" style="display:none;font-size:12.5px;color:#2563eb;font-weight:700;text-decoration:none;">📄 ดูไฟล์ · 查看文件</a>
+              <button type="button" id="btn-c-dbd-clear" style="display:none;border:none;background:none;color:#dc2626;cursor:pointer;font-size:14px;" title="ลบ·清除">✕</button>
+              <input id="c-dbd-url" type="hidden">
+            </div>
+          </div>
+        </div>
+
+        <div class="section-title">ข้อมูลลูกค้า <span class="zh-inline">客户信息</span></div>
+        <div class="form-row">
+          <label>รหัสลูกค้า · 客户编号 <span class="required">*</span></label>
+          <input id="c-code" type="text" placeholder="เช่น 01-ค-001 · 例如" />
         </div>
         <div class="form-row">
           <label>ชื่อลูกค้า · 客户名称 <span class="required">*</span></label>
           <input id="c-name" type="text" placeholder="เช่น บริษัท เซ็นทรัล เรสตอรองส์ กรุ๊ป · 例如" />
+        </div>
+        <div class="form-row">
+          <label>🧾 เลขประจำตัวผู้เสียภาษี · 税号 <small style="color:var(--text-muted);font-weight:400;">(13หลัก·13位; ไม่บังคับ·选填)</small></label>
+          <input id="c-taxid" type="text" inputmode="numeric" placeholder="เช่น 0105558xxxxxx · 13位税号" />
         </div>
         <div class="form-row">
           <label>📍 ที่อยู่ · 地址</label>
@@ -4785,6 +5046,10 @@
                 <label>📝 หมายเหตุมัดจำ · 押金备注</label>
                 <input id="c-deposit-note" type="text" placeholder="เช่น มัดจำ 50% ก่อนผลิต · 如 生产前付50%" />
               </div>
+            </div>
+            <div class="form-row" style="margin:0;">
+              <label class="chk"><input type="checkbox" id="c-pay-full-first" /> 💰 ต้องจ่าย 100% ก่อนออกติดตั้ง (ทุกใบของลูกค้ารายนี้) · 安装前须付清全款（此客户所有单）</label>
+              <div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">ติ๊กแล้ว: ใบไหนบัญชียังบันทึกรับเงินไม่ครบ จะจัดช่างและออกติดตั้งไม่ได้ · 勾选后:未收满款的单不能排师傅/安装</div>
             </div>
             <div class="form-row two-cols" style="margin:0;">
               <label class="chk" style="align-self:center;"><input type="checkbox" id="c-needs-po" /> 📄 ต้องมี PO ตอนเปิด SO · 开SO要PO</label>
@@ -5108,7 +5373,7 @@
 
   <!-- Google Identity (Drive 上传授权) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="app.js?v=5.1183.0"></script>
+  <script type="module" src="app.js?v=5.1185.65"></script>
 </body>
 </html>
 

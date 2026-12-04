@@ -40,6 +40,45 @@ service cloud.firestore {
               && (caller().profile.department in ['ฝ่ายบัญชี', 'ฝ่ายการเงิน']));
     }
 
+    // ===== 🧾 会计单据链 accountingDocuments (SOI/IV/BI/RE/SR/DR) — 整数 satang + 服务端防私吞不变量 =====
+    match /accountingDocuments/{number} {
+      function writer() { return signedIn() && cap('edit') && cap('acceptBilling') && cap('editAmount'); }
+      function validPosting(n) {
+        let path = /databases/$(database)/documents/accountingDocuments/$(n);
+        let post = getAfter(path).data;
+        let amount = post.allocations[number];
+        let delta = post.kind == 'DR' ? amount : -amount;
+        return !exists(path) && post.customerCode == resource.data.customerCode
+          && amount is int && amount > 0
+          && ((post.kind == 'BI' && !('billedBy' in resource.data) && post.branch == resource.data.branch
+               && amount == resource.data.balance && request.resource.data.billedBy == n
+               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['billedBy','lastDocument']))
+            || (post.kind in ['RE','SR','DR'] && request.resource.data.balance == resource.data.balance + delta
+               && request.resource.data.balance >= 0
+               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance','lastDocument'])));
+      }
+      allow update: if writer() && resource.data.kind == 'IV' && validPosting(request.resource.data.lastDocument);
+      allow create: if writer() && request.resource.data.number == number
+        && request.resource.data.kind in ['BI','RE','SR','DR']
+        && number.matches(request.resource.data.kind + '[A-Z0-9_-]+')
+        && request.resource.data.total is int && request.resource.data.total > 0
+        && request.resource.data.rows is list && request.resource.data.allocations is map
+        && (request.resource.data.rows.size() > 0 ||
+           (request.resource.data.legacy == true && request.resource.data.kind in ['SR','DR'] && request.resource.data.note.size() > 0))
+        && (!(request.resource.data.kind in ['SR','DR']) || request.resource.data.reason.size() > 0);
+      allow read: if signedIn() && cap('editAmount');
+      allow create: if signedIn() && cap('edit') && cap('acceptBilling') && cap('editAmount')
+        && request.resource.data.number == number
+        && ((request.resource.data.kind == 'SOI' && number.matches('SOI[A-Z0-9_-]+')
+             && !('balance' in request.resource.data)
+             && getAfter(/databases/$(database)/documents/projects/$(request.resource.data.projectId)).data.soiNumber == number)
+          || (request.resource.data.kind == 'IV' && number.matches('IV[A-Z0-9_-]+')
+             && request.resource.data.balance is int && request.resource.data.balance > 0
+             && get(/databases/$(database)/documents/accountingDocuments/$(request.resource.data.sourceSOI)).data.kind == 'SOI'
+             && get(/databases/$(database)/documents/accountingDocuments/$(request.resource.data.sourceSOI)).data.projectId == request.resource.data.projectId
+             && getAfter(/databases/$(database)/documents/projects/$(request.resource.data.projectId)).data.stages.IV.docNumber == number));
+    }
+
     // ===== โครงการ/งาน =====
     match /projects/{projectId} {
       allow read:          if signedIn();
@@ -57,7 +96,10 @@ service cloud.firestore {
       //    黑名单标: 会计/财务/Paul 可改, 但只限 blacklist(+updatedAt) 这两个字段, 其他客户字段仍需 manageCustomers/edit
       allow update:        if cap('manageCustomers') || cap('edit')
                            || (isAcctFinOrPaul()
-                               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['blacklist', 'updatedAt']));
+                               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['blacklist', 'updatedAt']))
+                           // 🔢 生成客户 ERP 码: 会计/财务/Paul 可只改 erpCode 相关字段(其余客户字段仍需 manageCustomers/edit)
+                           || (isAcctFinOrPaul()
+                               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['erpCode', 'erpCodeBy', 'erpCodeAt', 'updatedAt']));
       allow delete:        if cap('manageCustomers') || cap('delete');
     }
 
@@ -80,7 +122,17 @@ service cloud.firestore {
       allow read:          if signedIn();
       // 🆕 任何登录员工可新增(生产部现场录入内部师傅收集, owner 2026-09-13); 改/删仍限权限
       allow create:        if signedIn();
-      allow update:        if cap('edit');
+      // 🔢 生成师傅 ERP 码(=厂商类型O): 任意登录员工可只改 erpCode 相关字段(其余字段仍需 edit), 同 subcontractors/products 的 hasOnly 写法; create 本就 signedIn, 不扩大暴露面
+      allow update:        if cap('edit')
+                           || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['erpCode', 'erpCodeBy', 'erpCodeAt', 'updatedAt']);
+      allow delete:        if cap('delete') || isAdmin();
+    }
+
+    // 📧 报价请求跟踪(外部客户邮件/LINE@要报价) — 登录可读+可建(手动登记), 改/删限权限 (owner 2026-12-01)
+    match /quoteRequests/{qrId} {
+      allow read:          if signedIn();
+      allow create:        if signedIn();
+      allow update:        if cap('edit') || isAdmin();
       allow delete:        if cap('delete') || isAdmin();
     }
 
@@ -88,7 +140,9 @@ service cloud.firestore {
     match /subcontractors/{subId} {
       allow read:          if signedIn();
       allow create:        if signedIn();
-      allow update:        if cap('edit') || isAdmin();
+      // 🔢 生成分包商 ERP 码: 任意登录员工可只改 erpCode 相关字段(其余字段仍需 edit/admin), 同 products imageUrl 的 hasOnly 写法; create 本就 signedIn, 不扩大暴露面
+      allow update:        if cap('edit') || isAdmin()
+                           || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['erpCode', 'erpCodeBy', 'erpCodeAt', 'updatedAt']);
       allow delete:        if cap('delete') || isAdmin();
     }
 
@@ -97,7 +151,10 @@ service cloud.firestore {
       // 🆕 新增产品(收集): 任何登录员工可建 stub(生产派工遇到新产品自动收集, owner 2026-09-13)
       allow create:        if signedIn();
       // 📦 改流程/删产品: admin 或有「manageProducts」打勾(给生产部)
-      allow update, delete: if isAdmin() || cap('manageProducts');
+      // 📷 任何登录员工可只改图片字段(给设计部放设计图); 改名/流程/价格/删仍限 admin/manageProducts
+      allow update: if isAdmin() || cap('manageProducts')
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['imageUrl', 'imageId', 'imageBy', 'imageAt', 'updatedAt']);
+      allow delete: if isAdmin() || cap('manageProducts');
     }
 
     // ===== 🛠 技术支持/报障 — 全员可报(create), 只有技术支持/admin 能处理(update) =====
@@ -365,6 +422,14 @@ service cloud.firestore {
     match /pettyConfig/{id} {
       allow read:  if signedIn();
       allow write: if pcPay() || (id == 'counter' && signedIn() && !isPending());
+    }
+
+    // ===== 🗑 回收站 deletedArchive — 删任何东西前先存这里 (Laconic 只读SA能看到=故意删非丢失; 见 memory hongta-deleted-archive) =====
+    // 全员可读; 登录(非待批)可写入归档(删除前自动存, 允许同id覆盖=重删场景); 归档只有 admin 能清
+    match /deletedArchive/{id} {
+      allow read:           if signedIn();
+      allow create, update: if signedIn() && !isPending();
+      allow delete:         if isAdmin();
     }
 
     // ข้อมูลอื่นปิดหมด

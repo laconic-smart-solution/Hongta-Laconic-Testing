@@ -30,4 +30,34 @@ const result=context._osPrintBatchItems(existing,[{idx:0,sid:'print',key:'print'
 assert.equal(result[0].prodSteps.print.osPrice,4.8);
 assert.equal(JSON.stringify(existing),snapshot,'no mutation of old records');
 assert.equal(result[1],existing[1],'unselected item remains unchanged');
+
+item.prodSteps.print = { osVendor: "ดีมอร์", osPw: 0.2, osPh: 0.2613, osQty: 4 };
+context.window._printOsSetUnit("test", 0, "print", "450");
+assert.equal(st().osPrice, 94);
+assert.equal(context._osAutoDiff(st()), "-0.07");
+context.window._printOsSetPh("test", 0, "print", "0.243");
+context.window._printOsSetQty("test", 0, "print", "3");
+assert.equal(st().osPrice, 66);
+assert.equal(context._osAutoDiff(st()), "+0.39");
+context.window._printOsSetDiff("test", 0, "print", "0");
+assert.equal(st().osPrice, 65.61);
+assert.equal(context._osAutoDiff(st()), "");
+context.window._printOsSetDiff("test", 0, "print", "");
+assert.equal(st().osPrice, 66);
+assert.equal(context._osAutoDiff({ ...st(), osPrice: 65.61 }), "", "legacy price is preserved until recalculated");
 console.log('PASS: small-piece total 2.40, fractional/integer prices, unit/quantity/both dimensions/difference edits, batch recalculation, existing record preservation');
+
+item.prodSteps.print = { osVendor: "ไดเวอร์เจ้น", osPw: 1.005, osPh: 3.25, osQty: 1 };
+context.window._printOsSetUnit("test", 0, "print", "50");
+assert.equal(st().osPrice, 163);
+assert.equal(context._osAutoDiff(st()), "-0.31");
+context.window._printOsSetDiff("test", 0, "print", "0.69");
+assert.equal(st().osPrice, 164);
+context.window._printOsSetDiff("test", 0, "print", "");
+assert.equal(st().osPrice, 163);
+context.window._printOsSetPw("test", 0, "print", ".4");
+context.window._printOsSetPh("test", 0, "print", "2.85");
+assert.equal(st().osPrice, 57);
+assert.equal(context._osAutoDiff(st()), "0.00");
+assert.equal(context._osAdjustedPrice({osVendor:"other"}, 12.34), 12.34);
+console.log("PASS: Divergent automatic rounding and explicit differences");

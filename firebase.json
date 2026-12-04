@@ -5,6 +5,7 @@
       "firebase.json",
       ".firebaserc",
       "firestore.rules",
+      "tests/fixtures/online-documents-preview.html",
       "**/.*",
       "**/node_modules/**",
       "**/README*",

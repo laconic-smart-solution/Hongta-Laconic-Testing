@@ -1,0 +1,27 @@
+<!doctype html><html lang="th"><meta charset="utf-8"><title>ทดสอบ QT / SO — ข้อมูลสมมติ</title>
+<style>body{font:16px Tahoma,sans-serif;background:#eef2ff;color:#0f172a;padding:30px}button{padding:10px;border:1px solid #94a3b8;border-radius:6px;background:#f8fafc;cursor:pointer}button:disabled{opacity:.5}#result{white-space:pre-wrap}#online-doc-modal input{font:14px Tahoma,sans-serif}</style>
+<h1>ทดสอบในเครื่อง — ข้อมูลสมมติเท่านั้น</h1><p>ไม่มีการเชื่อม Firebase / Express และไม่บันทึกข้อมูลจริง</p>
+<button id="open">เปิดหน้าจัดทำ QT / SO</button> <button id="approve">จำลองอนุมัติ QT + ขอเปิด SO + อนุมัติเปิด SO</button><pre id="result"></pre>
+<script type="module">
+import { installOnlineDocuments, onlineDocumentStore } from '../../shared/online-documents-ui.js?v=10';
+const company={name:'บริษัท ตัวอย่าง จำกัด',address:'ที่อยู่ตัวอย่าง สำหรับทดสอบในเครื่อง',taxId:'0000000000000'};
+let project={id:'test',orderType:'SO',customer:'ลูกค้าทดสอบ',customerCode:'TEST',primaryOwner:'ฝ่ายขายทดสอบ',title:'ป้ายตัวอย่าง',branch:'สาขาทดสอบ',qtItems:[{desc:'สติกเกอร์ทดสอบ',size:'4 × 4 ซม.',qty:5,unit:'ชิ้น',price:0.48,amount:2.4}],qtDiscount:0,qtAmount:2.57,noVat:false};
+let formItems=structuredClone(project.qtItems), dirty=false;
+let cfg={company,QT:{prefix:'QT69',last:0,from:'2026-01-01',to:'2026-12-31'},SO:{prefix:'SO69',last:0,from:'2026-01-01',to:'2026-12-31'}};
+let counts={};
+const data=()=>({'settings/onlineDocuments':cfg,'settings/counters':counts,'projects/test':project});
+const snapshot=key=>({exists:()=>!!data()[key],data:()=>structuredClone(data()[key])});
+const ops={db:{},doc:(_,c,id)=>c+'/'+id,collection:(_,c)=>c,getDoc:async key=>snapshot(key),query:(c,w)=>({collection:c,...w}),where:(field,op,value)=>({field,value}),limit:n=>n,getDocs:async q=>({docs:!q.field||q.field.split('.').reduce((a,k)=>a?.[k],project)===q.value?[{data:()=>structuredClone(project)}]:[]}),
+runTransaction:async(_,fn)=>fn({get:async key=>snapshot(key),set:(key,val,options)=>{if(key==='projects/test')project={...project,...val};else if(key==='settings/counters')counts={...counts,...val};else cfg=val;}}),serverTimestamp:()=>'',today:()=>'2026-11-21',actor:()=>'ผู้ทดสอบ',canIssue:()=>true,isAdmin:()=>true,checkSo:p=>{if(!p.qtApproved||!p.openSoApproved)throw Error('ยังไม่อนุมัติ');}};
+const store=onlineDocumentStore(ops);
+const PRODUCTS=[{code:'F8A0Z',name:'镀锌正面发光字',thaiName:'ป้ายซิงค์ ไฟออกหน้า',imageId:'FAKEDRIVEID123'},{code:'F5A6Z',name:'镀锌单面灯箱',thaiName:'กล่องไฟ ซิงค์ 1 หน้า'},{code:'FCB0Z',name:'不锈钢正面发光',thaiName:'ป้ายสแตนเลส ไฟออกหน้า',imageUrl:'https://drive.google.com/file/d/FAKEID2/view'},{code:'FDB2Z',name:'不锈钢贴纸',thaiName:'ป้ายสแตนเลส ไฟออกหน้า ติดสติกเกอร์'}];
+const CUSTOMERS=[{customerCode:'TEST',name:'ลูกค้าทดสอบ',branch:'สาขาทดสอบ',address:'ที่อยู่ลูกค้าทดสอบ 123/45 แขวงทดสอบ เขตทดสอบ กรุงเทพฯ 10xxx',taxId:'0105500000000'},{customerCode:'C001',name:'บริษัท เอบีซี จำกัด',branch:'สำนักงานใหญ่',address:'99 ถนนทดสอบ แขวงทดสอบ เขตทดสอบ กรุงเทพฯ 10110',taxId:'0105512345678'}];
+const show=()=>document.getElementById('result').textContent=JSON.stringify({qt:project.qtNumber,so:project.docNumber,counters:counts},null,2);
+installOnlineDocuments({...store,project:()=>project,canEdit:()=>true,canPrint:()=>true,canSeeAmount:()=>true,isAdmin:()=>true,canIssue:()=>true,products:()=>PRODUCTS,checkSo:ops.checkSo,formItems:()=>formItems,isSaved:()=>!dirty,customerOf:()=>({address:'ที่อยู่ลูกค้าทดสอบ 123/45 แขวงทดสอบ เขตทดสอบ กรุงเทพฯ 10xxx',taxId:'0105500000000'}),
+customers:()=>CUSTOMERS,customerHeader:()=>({code:project.customerCode,name:project.customer,branch:project.branch}),pickCustomer:rec=>{project.customer=rec.name;project.customerCode=rec.customerCode;project.branch=rec.branch||'';dirty=true;},setBranch:v=>{project.branch=v;},openIV:()=>{document.getElementById('result').textContent='→ JUMP TO IV STAGE (openIV ok)';},
+error:e=>console.warn(e.message),refresh:async()=>{formItems=structuredClone(project.qtItems);show();},
+apply:(t,terms,validity)=>{project={...project,qtItems:t.lines,qtDiscount:t.discount,qtAmount:t.total,onlineTerms:terms,onlineValidity:validity};formItems=structuredClone(t.lines);show();}});
+document.getElementById('open').onclick=()=>window._onlineDocOpen();
+document.getElementById('approve').onclick=()=>{Object.assign(project,{qtApproved:true,qtSentToOpenSO:true,openSoApproved:true});show();};
+show();
+</script></html>
