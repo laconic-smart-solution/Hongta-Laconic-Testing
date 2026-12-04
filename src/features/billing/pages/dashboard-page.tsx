@@ -6,6 +6,8 @@ import { CardProjectsTable } from "@/features/billing/components/card-projects-t
 import { DeptRow } from "@/features/billing/components/dept-row";
 import { TotalBanner } from "@/features/billing/components/total-banner";
 import { useDeptView } from "@/features/billing/lib/dept-view";
+import { DebtFollowupBanner } from "@/features/billing/components/debt-followup-banner";
+import { PrintReroutePendingBanner } from "@/features/jobs/components/print-reroute-pending-banner";
 import { useDashboard, useDashboardCardProjects } from "@/shared/queries/dashboard.query";
 
 export function DashboardPage() {
@@ -78,6 +80,9 @@ export function DashboardPage() {
           closedCount={overview.closedCount}
         />
       ) : null}
+
+      <PrintReroutePendingBanner />
+      <DebtFollowupBanner />
 
       <div className="mb-1.5 flex flex-col gap-[18px]">
         {overview.rows

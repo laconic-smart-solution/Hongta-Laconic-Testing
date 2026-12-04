@@ -52,7 +52,49 @@ export const jobFormSchema = z.object({
       qty: z.number(),
       unit: z.string(),
       price: z.number(),
-    }),
+      feeItem: z.boolean().optional(),
+      pickStock: z.boolean().optional(),
+      oldStock: z
+        .object({
+          use: z.boolean().optional(),
+          status: z.string().optional(),
+          mode: z.string().optional(),
+          no: z.string().optional(),
+        })
+        .optional(),
+      gfx: z
+        .object({
+          print: z.boolean().optional(),
+          diecut: z.boolean().optional(),
+        })
+        .optional(),
+      prodSteps: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+      outsource: z
+        .object({
+          active: z.boolean().optional(),
+          route: z.string().optional(),
+          subId: z.string().optional(),
+          subName: z.string().optional(),
+          sentToSub: z.boolean().optional(),
+          amount: z.number().optional(),
+          paid: z.boolean().optional(),
+          paidAmount: z.number().optional(),
+          paidAt: z.string().optional(),
+        })
+        .passthrough()
+        .optional(),
+      printReroute: z
+        .object({
+          active: z.boolean().optional(),
+          reason: z.string().optional(),
+          by: z.string().optional(),
+          at: z.string().optional(),
+          previousOutsource: z.record(z.string(), z.unknown()).optional(),
+        })
+        .passthrough()
+        .optional(),
+      variationId: z.string().optional(),
+    }).passthrough(),
   ),
   creditNote: z.string(),
   creditAmt: z.number(),

@@ -20,6 +20,8 @@ import { JobSelectField } from "@/features/jobs/components/job-select-field";
 import { JobSoFlags } from "@/features/jobs/components/job-so-flags";
 import { JobStagesSection } from "@/features/jobs/components/job-stages-section";
 import { JobTextField } from "@/features/jobs/components/job-text-field";
+import { JobInstallRounds } from "@/features/jobs/components/job-install-rounds";
+import { JobSoVariation } from "@/features/jobs/components/job-so-variation";
 import { JobVariations } from "@/features/jobs/components/job-variations";
 import { JobWorkpathSection } from "@/features/jobs/components/job-workpath-section";
 import { calcVat, NEW_JOB_ID } from "@/features/jobs/job-form-map";
@@ -408,6 +410,8 @@ export function JobInfoForm({ expanded, sectionPrefs }: JobInfoFormProps) {
         {/* 🧩 รายการเพิ่ม/ลด (always visible inside ข้อมูลงานหลัก, matching Testing) */}
         <div className="mb-2.5">
           <JobVariations />
+          <JobSoVariation />
+          <JobInstallRounds />
         </div>
 
         {/* 📄 SO + ปล่อยงาน */}
