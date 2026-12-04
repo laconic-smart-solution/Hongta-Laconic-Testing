@@ -8,12 +8,13 @@ import org.springframework.stereotype.Component;
 public class StoreValidator {
 
     public static final Set<String> COLLECTIONS = Set.of(
-            "projects", "customers", "groups", "installers", "subcontractors", "products",
+            "projects", "job-extras", "customers", "groups", "installers", "subcontractors", "products",
             "stockItems", "stockMovements", "stockJobs", "followups", "mailTracking", "creditNoteWait",
             "productKB", "productKBAsks", "priceItems", "activityLog", "supportTickets", "qrJobs",
             "osShots", "mobileUsage", "pettyCash", "pettyLedger", "pettyBatches", "pettyLinks",
-            "pettyConfig", "pettyShots",             "lumiKB", "lumiLog", "lumiAsks", "settings", "urgentQuota",
-            "userProfiles", "users", "loginStats");
+            "pettyConfig", "pettyShots", "lumiKB", "lumiLog", "lumiAsks", "settings", "urgentQuota",
+            "userProfiles", "users", "loginStats", "damageOrders", "accountingInvoices", "accountingSettlements",
+            "departmentWork", "departmentLayouts");
 
     public void requireCollection(String collection) {
         if (!COLLECTIONS.contains(collection)) {
