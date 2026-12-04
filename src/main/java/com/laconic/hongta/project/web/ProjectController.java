@@ -5,9 +5,11 @@ import com.laconic.hongta.common.PageResponse;
 import com.laconic.hongta.project.dto.request.CancelRequest;
 import com.laconic.hongta.project.dto.request.CloseRequest;
 import com.laconic.hongta.project.dto.request.PinRequest;
+import com.laconic.hongta.project.dto.request.PrintRerouteRequest;
 import com.laconic.hongta.project.dto.request.ProjectRequest;
 import com.laconic.hongta.project.dto.request.StageRequest;
 import com.laconic.hongta.project.dto.response.CommissionResponse;
+import com.laconic.hongta.project.dto.response.PrintReroutePendingResponse;
 import com.laconic.hongta.project.dto.response.ProjectResponse;
 import com.laconic.hongta.project.dto.response.WorkPathResponse;
 import com.laconic.hongta.project.model.OutstandingRow;
@@ -17,6 +19,7 @@ import com.laconic.hongta.project.service.ProjectService;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -75,8 +78,21 @@ public class ProjectController {
     @GetMapping("/work-path")
     public ApiResponse<List<WorkPathResponse>> workPath() { return ApiResponse.ok(projectService.workPath()); }
 
+    @GetMapping("/print-reroute-pending")
+    public ApiResponse<List<PrintReroutePendingResponse>> printReroutePending() {
+        return ApiResponse.ok(projectService.printReroutePending());
+    }
+
     @GetMapping("/{id}")
     public ApiResponse<ProjectResponse> get(@PathVariable long id) { return ApiResponse.ok(projectService.get(id)); }
+
+    @PostMapping("/{id}/qt-items/{itemId}/print-reroute")
+    public ApiResponse<Map<String, Object>> printReroute(
+            @PathVariable long id,
+            @PathVariable String itemId,
+            @Valid @RequestBody PrintRerouteRequest request) {
+        return ApiResponse.ok(projectService.printReroute(id, itemId, request));
+    }
 
     @PostMapping
     public ApiResponse<ProjectResponse> create(@RequestBody ProjectRequest request) { return ApiResponse.ok(projectService.create(request)); }

@@ -12,9 +12,11 @@ import com.laconic.hongta.common.PageResponse;
 import com.laconic.hongta.project.dto.request.CancelRequest;
 import com.laconic.hongta.project.dto.request.CloseRequest;
 import com.laconic.hongta.project.dto.request.PinRequest;
+import com.laconic.hongta.project.dto.request.PrintRerouteRequest;
 import com.laconic.hongta.project.dto.request.ProjectRequest;
 import com.laconic.hongta.project.dto.request.StageRequest;
 import com.laconic.hongta.project.dto.response.CommissionResponse;
+import com.laconic.hongta.project.dto.response.PrintReroutePendingResponse;
 import com.laconic.hongta.project.dto.response.ProjectResponse;
 import com.laconic.hongta.project.dto.response.StageResponse;
 import com.laconic.hongta.project.dto.response.WorkPathResponse;
@@ -22,29 +24,45 @@ import com.laconic.hongta.project.model.OutstandingRow;
 import com.laconic.hongta.project.model.Project;
 import com.laconic.hongta.project.model.RrCounts;
 import com.laconic.hongta.project.model.StageCount;
+import com.laconic.hongta.project.printreroute.PrintRerouteSupport;
 import com.laconic.hongta.project.repository.ProjectRepository;
 import com.laconic.hongta.project.service.ProjectService;
 import com.laconic.hongta.project.validation.ProjectValidator;
+import com.laconic.hongta.store.service.StoreService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ProjectServiceImpl implements ProjectService {
 
+    private static final String JOB_EXTRAS = "job-extras";
+    private static final String PROJECTS_STORE = "projects";
+
     private final ProjectRepository projects;
     private final ProjectValidator validator;
     private final AccessGuard access;
     private final ActivityService activity;
+    private final StoreService store;
 
-    public ProjectServiceImpl(ProjectRepository projects, ProjectValidator validator, AccessGuard access, ActivityService activity) {
+    public ProjectServiceImpl(
+            ProjectRepository projects,
+            ProjectValidator validator,
+            AccessGuard access,
+            ActivityService activity,
+            StoreService store) {
         this.projects = projects;
         this.validator = validator;
         this.access = access;
         this.activity = activity;
+        this.store = store;
     }
 
     @Override
@@ -204,6 +222,149 @@ public class ProjectServiceImpl implements ProjectService {
         return projects.workPath().stream()
                 .map(row -> WorkPathResponse.from(row, HongtaConstants.STAGE_SLA.get(row.stage())))
                 .toList();
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Object> printReroute(long projectId, String itemId, PrintRerouteRequest request) {
+        Project project = require(projectId);
+        assertCanEdit(project);
+        if (isCancelled(project)) {
+            throw new BusinessException("Cancelled jobs cannot be rerouted");
+        }
+
+        JobExtrasBundle extras = loadJobExtras(projectId);
+        List<Object> qtItems = PrintRerouteSupport.asList(extras.body().get("qtItems"));
+        int index = resolveItemIndex(qtItems, itemId);
+        if (index < 0 || index >= qtItems.size()) {
+            throw new NotFoundException("QT item not found");
+        }
+
+        Map<String, Object> item = PrintRerouteSupport.asMap(qtItems.get(index));
+        String stamp = PrintRerouteSupport.routingStamp(Map.of(
+                "outsource", item.get("outsource"),
+                "gfx", item.get("gfx"),
+                "prodSteps", item.get("prodSteps"),
+                "printReroute", item.get("printReroute")));
+        if (request.expectedStamp() != null
+                && !request.expectedStamp().isBlank()
+                && !request.expectedStamp().equals(stamp)) {
+            throw new BusinessException("รายการถูกแก้ไขโดยผู้อื่นแล้ว กรุณารีเฟรชแล้วลองใหม่");
+        }
+
+        Map<String, Object> patched = PrintRerouteSupport.reroutePrintItem(
+                item,
+                request.diecut(),
+                request.reason(),
+                access.current().email(),
+                Instant.now().toString());
+        qtItems.set(index, patched);
+
+        Map<String, Object> next = new LinkedHashMap<>(extras.body());
+        next.put("id", extras.docKey());
+        next.put("qtItems", qtItems);
+        next.put("updatedAt", Instant.now().toString());
+        Map<String, Object> saved = store.save(extras.collection(), extras.docKey(), next);
+        activity.record("print-reroute", "project", Long.toString(projectId), request.reason());
+        return saved;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PrintReroutePendingResponse> printReroutePending() {
+        access.requirePage("list");
+        List<PrintReroutePendingResponse> out = new ArrayList<>();
+        PageResponse<Map<String, Object>> page = store.list(JOB_EXTRAS, 1, 20000);
+        for (Map<String, Object> doc : page.items()) {
+            if (!PrintRerouteSupport.hasPendingPrintReroute(doc)) {
+                continue;
+            }
+            String projectId = String.valueOf(doc.getOrDefault("id", ""));
+            List<Map<String, Object>> pendingItems = new ArrayList<>();
+            for (Object row : PrintRerouteSupport.asList(doc.get("qtItems"))) {
+                Map<String, Object> item = PrintRerouteSupport.asMap(row);
+                if (PrintRerouteSupport.pendingPrintReroute(item)) {
+                    pendingItems.add(item);
+                }
+            }
+            if (pendingItems.isEmpty()) {
+                continue;
+            }
+            String eoNo = stringVal(doc.get("eoNo"));
+            String customerName = stringVal(doc.get("customerName"));
+            if (projectId.matches("\\d+")) {
+                var opt = projects.findById(Long.parseLong(projectId));
+                if (opt.isPresent()) {
+                    Project p = opt.get();
+                    if (isCancelled(p)) {
+                        continue;
+                    }
+                    out.add(new PrintReroutePendingResponse(
+                            projectId,
+                            eoNo.isEmpty() ? stringVal(p.eoNo()) : eoNo,
+                            customerName.isEmpty() ? stringVal(p.customerName()) : customerName,
+                            pendingItems));
+                    continue;
+                }
+            }
+            out.add(new PrintReroutePendingResponse(projectId, eoNo, customerName, pendingItems));
+        }
+        return out;
+    }
+
+    private JobExtrasBundle loadJobExtras(long projectId) {
+        String key = Long.toString(projectId);
+        try {
+            Map<String, Object> body = store.get(JOB_EXTRAS, key);
+            return new JobExtrasBundle(JOB_EXTRAS, key, new LinkedHashMap<>(body));
+        } catch (NotFoundException ignored) {
+            // fall through
+        }
+        try {
+            Map<String, Object> body = store.get(PROJECTS_STORE, key);
+            return new JobExtrasBundle(PROJECTS_STORE, key, new LinkedHashMap<>(body));
+        } catch (NotFoundException ignored) {
+            Map<String, Object> empty = new LinkedHashMap<>();
+            empty.put("id", key);
+            empty.put("qtItems", new ArrayList<>());
+            return new JobExtrasBundle(JOB_EXTRAS, key, empty);
+        }
+    }
+
+    private int resolveItemIndex(List<Object> qtItems, String itemId) {
+        if (itemId == null || itemId.isBlank()) {
+            return -1;
+        }
+        for (int i = 0; i < qtItems.size(); i++) {
+            Map<String, Object> item = PrintRerouteSupport.asMap(qtItems.get(i));
+            if (itemId.equals(String.valueOf(item.get("id")))) {
+                return i;
+            }
+        }
+        try {
+            int index = Integer.parseInt(itemId.trim());
+            if (index >= 0 && index < qtItems.size()) {
+                return index;
+            }
+        } catch (NumberFormatException ignored) {
+            // not an index
+        }
+        return -1;
+    }
+
+    private boolean isCancelled(Project project) {
+        String cancel = project.cancelStatus();
+        if (cancel != null && !cancel.isBlank() && !"N".equalsIgnoreCase(cancel) && !"none".equalsIgnoreCase(cancel)) {
+            return true;
+        }
+        return "cancelled".equalsIgnoreCase(stringVal(project.projectStatus()));
+    }
+
+    private static String stringVal(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private record JobExtrasBundle(String collection, String docKey, Map<String, Object> body) {
     }
 
     private ProjectResponse view(Project row) {
