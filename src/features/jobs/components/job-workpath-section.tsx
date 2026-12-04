@@ -8,12 +8,13 @@ import { JobPathToggles } from "@/features/jobs/components/job-path-toggles";
 import { NEW_JOB_ID } from "@/features/jobs/job-form-map";
 import type { JobFormValues } from "@/features/jobs/job-form-schema";
 import { useAddProdShot } from "@/shared/queries/rr.query";
+import { saveProjectQc } from "@/shared/services/phase2.service";
 import { useUiStore } from "@/shared/stores/ui-store";
 
 /** Testing `🛤️ เส้นทางงาน · ขั้นตอนของงานนี้ 工作路径` card: toggles, QC, photos, delivery, docs, Paul sign, email billing. */
 export function JobWorkpathSection() {
   const { t } = useTranslation("billing");
-  const { register, setValue, watch } = useFormContext<JobFormValues>();
+  const { register, setValue, watch, getValues } = useFormContext<JobFormValues>();
   const jobId = useUiStore((state) => state.openJobId);
   const addShot = useAddProdShot();
 
@@ -61,7 +62,18 @@ export function JobWorkpathSection() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setValue("qcPassed", !qcPassed)}
+            onClick={() => {
+              const next = !qcPassed;
+              setValue("qcPassed", next);
+              if (!jobId || jobId === NEW_JOB_ID) return;
+              void saveProjectQc(jobId, {
+                qcPassed: next,
+                prodNote: getValues("prodNote"),
+                qtItems: getValues("qtItems"),
+              })
+                .then(() => toast.success(next ? "QC saved" : "QC revoked"))
+                .catch((err) => toast.error(err instanceof Error ? err.message : "QC save failed"));
+            }}
             className="cursor-pointer rounded-md border border-[#16a34a] bg-[#16a34a] px-3 py-1.5 text-[12px] font-bold text-white hover:bg-[#15803d]"
           >
             {qcPassed ? "↩ ยกเลิก QC · 撤销QC" : "✅ QC ผ่าน · QC 通过"}

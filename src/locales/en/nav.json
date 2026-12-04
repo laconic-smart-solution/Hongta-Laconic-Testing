@@ -78,7 +78,15 @@
     "support": "Support",
     "support_zh": "技术支持",
     "integrations": "Integrations",
-    "integrations_zh": "集成"
+    "integrations_zh": "集成",
+    "online_docs": "Online QT/SO",
+    "online_docs_zh": "在线单号",
+    "erp_codes": "ERP codes",
+    "erp_codes_zh": "ERP编码",
+    "accounting": "Accounting",
+    "accounting_zh": "会计",
+    "department_work": "Dept work",
+    "department_work_zh": "部门作业"
   },
   "actions": {
     "report": "Report issue",

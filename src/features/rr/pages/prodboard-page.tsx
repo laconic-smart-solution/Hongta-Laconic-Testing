@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { PageHead } from "@/components/common/page-head";
 import { JobDocLink } from "@/features/jobs/components/job-doc-link";
+import { PrintReroutePendingBanner } from "@/features/jobs/components/print-reroute-pending-banner";
 import { useSession } from "@/shared/queries/auth.query";
 import { useRrCatalog } from "@/shared/queries/rr.query";
 import type { ProdStatus } from "@/shared/services/rr.service";
@@ -98,6 +99,7 @@ export function ProdboardPage() {
   return (
     <div>
       <PageHead crumb={t("prodboard.crumb")} title={t("prodboard.title")} subtitle={t("prodboard.sub")} />
+      <PrintReroutePendingBanner />
       {searchRow(true)}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {chip("todo-open", `🕐 ${t("prodboard.open")} ${nTodo + nDoing}`)}

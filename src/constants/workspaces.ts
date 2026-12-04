@@ -106,6 +106,10 @@ export const UTILITY_LINKS = [
   { id: "groups", path: "/groups", titleKey: "nav:utils.groups", zhKey: "nav:utils.groups_zh", icon: "🏷" },
   { id: "users", path: "/users", titleKey: "nav:utils.users", zhKey: "nav:utils.users_zh", icon: "🛡️" },
   { id: "support", path: "/support", titleKey: "nav:utils.support", zhKey: "nav:utils.support_zh", icon: "🛠" },
+  { id: "online-docs", path: "/online-docs", titleKey: "nav:utils.online_docs", zhKey: "nav:utils.online_docs_zh", icon: "📄" },
+  { id: "erp-codes", path: "/erp-codes", titleKey: "nav:utils.erp_codes", zhKey: "nav:utils.erp_codes_zh", icon: "🔢" },
+  { id: "accounting", path: "/accounting", titleKey: "nav:utils.accounting", zhKey: "nav:utils.accounting_zh", icon: "📒" },
+  { id: "department-work", path: "/department-work", titleKey: "nav:utils.department_work", zhKey: "nav:utils.department_work_zh", icon: "🏭" },
 ] as const;
 
 export function workspaceByPath(pathname: string): WorkspaceConfig | undefined {

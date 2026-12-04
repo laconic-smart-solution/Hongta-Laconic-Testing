@@ -10,6 +10,21 @@ export type CommissionState = "warn" | "overdue" | "ontrack" | "ok" | "late";
 export type WorkflowKind = "gr" | "capex" | "mail";
 export type WorkflowStatus = "active" | "done";
 
+export interface QtItemOutsource {
+  active?: boolean;
+  route?: string;
+  subId?: string;
+  subName?: string;
+  sentToSub?: boolean;
+  amount?: number;
+  paid?: boolean;
+  paidAmount?: number;
+  paidAt?: string;
+  lastPS?: unknown;
+  payments?: unknown[];
+  [key: string]: unknown;
+}
+
 export interface QtItem {
   id: string;
   desc: string;
@@ -17,6 +32,21 @@ export interface QtItem {
   qty: number;
   unit: string;
   price: number;
+  feeItem?: boolean;
+  pickStock?: boolean;
+  oldStock?: { use?: boolean; status?: string; mode?: string; no?: string };
+  gfx?: { print?: boolean; diecut?: boolean };
+  prodSteps?: Record<string, Record<string, unknown>>;
+  outsource?: QtItemOutsource;
+  printReroute?: {
+    active?: boolean;
+    reason?: string;
+    by?: string;
+    at?: string;
+    previousOutsource?: QtItemOutsource;
+  };
+  variationId?: string;
+  [key: string]: unknown;
 }
 
 export interface Job {
@@ -342,6 +372,12 @@ function extraPayload(job: Job): Record<string, unknown> {
     qtDiscount: job.qtDiscount ?? 0,
     qtVat: job.qtVat ?? 0,
     variations: job.variations ?? [],
+    soVariations: (job as Job & { soVariations?: unknown[] }).soVariations ?? [],
+    installRounds: (job as Job & { installRounds?: unknown[] }).installRounds ?? [],
+    installAssignments: (job as Job & { installAssignments?: unknown[] }).installAssignments ?? [],
+    debtNextDate: (job as Job & { debtNextDate?: string }).debtNextDate ?? "",
+    debtNextAt: (job as Job & { debtNextAt?: string }).debtNextAt ?? "",
+    debtFollowUps: (job as Job & { debtFollowUps?: unknown[] }).debtFollowUps ?? [],
     wiring: job.wiring ?? false,
     installMode: job.installMode ?? "",
     installTod: job.installTod ?? "",
