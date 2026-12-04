@@ -8,16 +8,17 @@ import { validateNumberConfig, type NumberConfig } from "@/features/jobs/lib/onl
 import { allocateOnlineDoc, getOnlineDocSettings, saveOnlineDocSettings } from "@/shared/services/phase2.service";
 
 const emptyCfg = (): NumberConfig => ({ prefix: "QT69", from: "2026-01-01", to: "2026-12-31", last: 0 });
+const emptySoCfg = (): NumberConfig => ({ ...emptyCfg(), prefix: "SO69" });
 
 export function OnlineDocSettingsPage() {
   const [qt, setQt] = useState<NumberConfig>(emptyCfg());
-  const [so, setSo] = useState<NumberConfig>({ ...emptyCfg(), prefix: "SO69" });
+  const [so, setSo] = useState<NumberConfig>(emptySoCfg());
 
   useEffect(() => {
     void (async () => {
       const data = (await getOnlineDocSettings()) as { QT?: NumberConfig; SO?: NumberConfig };
       if (data.QT) setQt({ ...emptyCfg(), ...data.QT });
-      if (data.SO) setSo({ ...emptyCfg(), prefix: "SO69", ...data.SO });
+      if (data.SO) setSo({ ...emptySoCfg(), ...data.SO });
     })();
   }, []);
 
@@ -38,7 +39,7 @@ export function OnlineDocSettingsPage() {
       toast.success(`Allocated ${kind}: ${result.number || ""}`);
       const data = (await getOnlineDocSettings()) as { QT?: NumberConfig; SO?: NumberConfig };
       if (data.QT) setQt({ ...emptyCfg(), ...data.QT });
-      if (data.SO) setSo({ ...emptyCfg(), prefix: "SO69", ...data.SO });
+      if (data.SO) setSo({ ...emptySoCfg(), ...data.SO });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Allocate failed");
     }
