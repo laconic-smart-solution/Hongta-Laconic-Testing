@@ -7,6 +7,7 @@ import { MODAL_FLOW_ORDER } from "./constants.js?v=5.1122.0";
 const $ = (id) => document.getElementById(id);
 
 const DRAFT_FIELDS = [
+  "f-online-terms","f-online-validity",
   "f-doc-number","f-branch","f-title","f-customer","f-customer-code","f-group",
   "f-phone","f-value","f-price-gross","f-price-discount","f-price-vat","f-price-final","f-qt-gross","f-qt-discount","f-qt-vat","f-qt-amount","f-start-date","f-install-date","f-install-map","f-doc-req-date","f-doc-req-type","f-primary-owner","f-close-status","f-closed-date",
   "f-status-select","f-status-text","f-notes","f-wf-type","f-po-number","f-sf-reason","f-site-date","f-brand-tag",

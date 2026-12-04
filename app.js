@@ -1,7 +1,21 @@
+import { openDepartmentEditor } from "./shared/department-editor.js";
+import { renderDepartmentWork } from "./shared/department-work.js";
+import { openSettlement } from "./shared/accounting-settlement-ui.js";
+import { openInvoicePage, invoiceBlockers } from "./shared/accounting-invoice-ui.js?v=iv2";
+import { validateSdDeduction, deductionPlan } from "./shared/damage-order.js";
+import { debtFollowupAlerts } from "./shared/debt-followup.js?v=5.1185.3";
+import { selectVariationRows, variationProductionPatch } from "./shared/variation-so.js?v=5.1185.6";
 // =============================================================
 // หงต๋าอินทีเรีย - ระบบติดตามงาน
 // QT → SO/SN → (Capex/GR) → IV → (BI) → รับเงิน
 // =============================================================
+
+import { printRerouteBlock, reroutePrintItem, pendingPrintReroute, hasPendingPrintReroute, routingStamp } from "./shared/print-reroute.js?v=1";
+import { installOnlineDocuments, onlineDocumentStore } from "./shared/online-documents-ui.js?v=10";
+import { CUST_PARENTS, CUST_SUBS, CUST_BASE } from "./shared/customer-code-registry.js?v=1";   // 📇 客户 ERP 码登记底本(222) — 生成器自动带码 + 防重复
+import { SUB_BASE } from "./shared/subcontractor-code-registry.js?v=1";   // 📦 分包商 ERP 码去重底本(旧表266) — 生成器防重复
+import { MAT_DEPT, MAT_CAT, MAT_MATL, MAT_BASE } from "./shared/material-code-registry.js?v=2";   // 🧱 材料 RW 码(③) 重建: 部門+種類+材質2+規格7(去廠商) + 2210历史码去重
+import { FG_FLOW, FG_MATL, FG_CRAFT, FG_SEG, FG_ACC, FG_SVC } from "./shared/fg-code-registry.js?v=3";   // 🏷 成品 FG 码(④): F+生產流程2+材質1+工藝1+商品識別4+配件1+服務1
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import {
@@ -16,7 +30,7 @@ import {
   getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, addDoc, setDoc, getDoc, deleteDoc, deleteField,
   onSnapshot, serverTimestamp, query, orderBy, limit, where,
-  writeBatch, getDocs, increment, runTransaction
+  writeBatch, getDocs, getDocsFromServer, increment, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 import { firebaseConfig, ALLOWED_EMAILS, DEPARTMENTS, SUPER_ADMINS } from "./firebase-config.js?v=5282";   // ⚠️ ?v= 防缓存卡旧config(2026-07-17 authDomain事故根源); 改config时手动+1
@@ -36,7 +50,7 @@ import { _printJob, _prodSheet, _deliveryTemplate, _rushFormPrint } from "./shar
 import { toast, _viewImg, _viewImgUrls, drivePreviewUrl, wireSafeBackdropClose, wireModalExpand } from "./shared/ui.js?v=5.1141.0";   // 🧩 重构批ui: 共享UI(toast + 看图弹窗 + Drive预览链接 + 通用弹窗助手); 本体搬出, window.* 桥接保留
 import { normTH, thBare, custName, _permEsc, _recNormSO, _normSO, _pcJs } from "./shared/text.js?v=5.1142.0";   // 🧩 重构批text: 纯文本/匹配工具搬独立模块; ?v= 跟版本一起升
 import { _sumCardsHTML, _deptStageCardsHTML } from "./shared/render-cards.js?v=5.1144.0";   // 🧩 重构批5a: 汇总/部门阶段展示卡渲染搬独立模块; ?v= 跟版本一起升
-import { computeStagesForCurrent, applyOrderTypeUI, captureModalDraft } from "./shared/form-helpers.js?v=5.1164.0";   // 🧩 重构批5b-1: 表单自洽助手(算阶段/换类型显隐/抓草稿)搬独立模块; ?v= 跟版本一起升
+import { computeStagesForCurrent, applyOrderTypeUI, captureModalDraft } from "./shared/form-helpers.js?v=5.1185.10";   // Include online QT terms in local form drafts.
 window.renderJobTimeline = renderJobTimeline; window.renderFileCenter = renderFileCenter;   // 🧩 批5b-1: 桥接给 form-helpers 的 applyOrderTypeUI(换类型后重画流程图+文件中心; 两者函数声明 hoisted, 顶部赋值安全)
 window._printJob = _printJob;                       // 🧩 重构批3.4: 保留原 window 挂载(供按钮/列表inline调用)
 window._prodSheet = _prodSheet;                     // 🧩 重构批3.4
@@ -68,6 +82,29 @@ function effectiveInstallDate(p) {
   const revs = p?.installRevisions;
   if (Array.isArray(revs) && revs.length) return revs[revs.length - 1].date || p?.installDate || "";
   return p?.installDate || "";
+}
+// QT ที่ยังไม่มี SO: เตือนก่อนวันติดตั้งฝ่ายขาย 15 วัน รวมใบเลยกำหนดด้วย
+function _qtInstallDays(p, today = _todayStr()) {
+  const dayNumber = value => {
+    const d = isoDate(value || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+    const t = Date.parse(d + "T00:00:00Z");
+    if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== d) return null;
+    return t / 86400000;
+  };
+  const due = dayNumber(p?.installDate), now = dayNumber(today);
+  return due == null || now == null ? null : due - now;
+}
+function _qtInstallDue(p, today = _todayStr()) {
+  if (!p || p.closeStatus || p.status === "cancelled" || p.cancelPending || p.cancelCollect
+      || !_ogIsSoSn(p) || _hasSoNo(p) || !p.stepNeeded || p.stages?.STEP?.installApproved) return false;
+  if (![p.qtNumber, p.stages?.QT?.docNumber, p.docNumber].some(n => /^QT\d/i.test(String(n || "").trim()))) return false;
+  const days = _qtInstallDays(p, today);
+  return days != null && days <= 15;
+}
+function _qtFollowItem(p) {
+  if (!p || p.closeStatus || p.status === "cancelled" || p.cancelPending || p.cancelCollect || !_ogIsSoSn(p) || _hasSoNo(p)) return false;
+  return _qtInstallDue(p) || (p.currentStage === "QT" && !!(p.qtDocUrl || p.stages?.QT?.docNumber) && daysInCurrentStage(p) >= QT_FOLLOW_DAYS);
 }
 // ⏰ 超期未标完成: 需安装的活单, 安装日(生效)已过但还没标「安装完成」→ 提醒去确认 (owner 2026-10-04)
 function _instOverdue(p) {
@@ -142,7 +179,8 @@ window._getGroups = () => groups;
 window._getEditingId = () => editingId;
 window._getCurrentUser = () => currentUser;   // 🧩 重构批3.5: live-getter(当前登录用户)
 let editingCustomerId = null;
-let allUsers = [];          // รายชื่อผู้ใช้ทั้งหมด (เฉพาะหน้าจัดการผู้ใช้)
+let allUsers = [];          // รายชื่อผู้ใช้ทั้งหมด
+let ownerUsersState = "loading";
 let unsubUsers = null;
 let editingPermUid = null;  // uid ที่กำลังตั้งสิทธิ์อยู่
 let editingGroupId = null;
@@ -1080,6 +1118,7 @@ window._whOpenItem = function (id) {
   $("wh-item-id").value = (it && it.id) || "";
   $("wh-item-name").value = (it && it.name) || "";
   if ($("wh-item-code")) $("wh-item-code").value = (it && it.code) || "";   // 🔢 料号(采购买料用)
+  if ($("wh-item-erpmat")) { $("wh-item-erpmat").value = (it && it.erpMatCode) || ""; if (typeof _mcPaintErp === "function") _mcPaintErp("wh-item-erpmat-disp", (it && it.erpMatCode) || ""); }   // 🧱 材料 RW 码回填
   $("wh-item-spec").value = (it && it.spec) || "";
   $("wh-item-cat").value = (it && it.category) || "";
   $("wh-item-unit").value = (it && it.unit) || "";
@@ -1101,6 +1140,13 @@ window._whSaveItem = async function () {
     minQty: Number($("wh-item-min").value) || 0, unitCost: Number($("wh-item-cost").value) || 0,
     updatedAt: serverTimestamp(), updatedBy: (currentUser && (currentUser.name || currentUser.email)) || ""
   };
+  // 🧱 材料 RW 码: 表单隐藏字段有值, 或原来就有码时一并保存
+  const _matErp = (($("wh-item-erpmat") && $("wh-item-erpmat").value) || "").trim().toUpperCase();
+  const _matHad = id ? !!((stockItems || []).find(x => x.id === id)?.erpMatCode) : false;
+  if (_matErp || _matHad) {
+    data.erpMatCode = _matErp;
+    if (_matErp) { data.erpMatCodeBy = (currentUser && (currentUser.name || currentUser.email)) || ""; data.erpMatCodeAt = serverTimestamp(); }
+  }
   try {
     if (id) { await setDoc(doc(db, "stockItems", id), data, { merge: true }); logActivity("update", "stockItem", name, "แก้สินค้าคลัง"); }
     else { data.createdAt = serverTimestamp(); data.createdBy = (currentUser && (currentUser.name || currentUser.email)) || ""; data.photos = []; await addDoc(collection(db, "stockItems"), data); logActivity("create", "stockItem", name, "เพิ่มสินค้าคลัง"); }
@@ -1739,20 +1785,39 @@ function setWorkGroup(code, fromCustomer) {
   const hasCustomer = !!($("f-customer")?.value || "").trim();
   const hint = $("f-group-auto-hint");
   const warn = $("f-group-nogroup");
-  if (hint) hint.style.display = (fromCustomer && code) ? "block" : "none";
+  if (hint) { hint.textContent = "✓ มาจากฐานลูกค้าอัตโนมัติ · 自动来自客户"; hint.style.display = (fromCustomer && code) ? "block" : "none"; }
   if (warn) warn.style.display = (hasCustomer && !code) ? "block" : "none";  // มีลูกค้าแต่ไม่มีกลุ่ม → เตือน
 }
 
-// 🔗 ลิงก์กลุ่มจากลูกค้า (อ่านอย่างเดียว) — หาจากรหัส/ชื่อลูกค้า แล้วใช้กลุ่มของลูกค้า
-function linkGroupFromCustomer(code, name, fallback) {
+// Existing order groups are snapshots, not fields to silently rewrite during QC.
+function _workGroupFromCustomer(customerGroup, savedGroup, preserveSaved = false) {
+  const master = String(customerGroup || "").trim(), saved = String(savedGroup || "").trim();
+  return preserveSaved && saved ? saved : (master || saved);
+}
+function _workGroupForSave(group, previous, code, name) {
+  const value = String(group || "").trim();
+  if (value || !previous) return value;
+  const oldCode = String(previous.customerCode || "").trim(), newCode = String(code || "").trim();
+  const oldName = String(previous.customer || "").trim(), newName = String(name || "").trim();
+  const sameCustomer = oldCode || newCode ? !!oldCode && oldCode === newCode : !!oldName && oldName === newName;
+  return sameCustomer ? String(previous.group || "").trim() : value;
+}
+// 🔗 Opening an existing order preserves its saved group; explicit customer relinking
+// may select a non-empty master group, but an empty master never clears the fallback.
+function linkGroupFromCustomer(code, name, fallback, { preserveSaved = false } = {}) {
   code = (code || "").trim(); name = (name || "").trim();
   let rec = null;
   if (code) rec = customers.find(c => (c.customerCode || c.id) === code);
   if (!rec && name && typeof findCustomersByName === "function") rec = findCustomersByName(name)[0] || null;
-  const grp = rec ? (rec.group || "") : (fallback || "");
+  const grp = _workGroupFromCustomer(rec?.group, fallback, preserveSaved);
   if ($("f-group")) refreshWorkGroupDropdown(grp);
-  const hint = $("f-group-auto-hint"); if (hint) hint.style.display = "none";
-  const warn = $("f-group-nogroup"); if (warn) warn.style.display = (name && !grp) ? "block" : "none";
+  const hint = $("f-group-auto-hint");
+  if (hint) {
+    const kept = !!grp && grp !== String(rec?.group || "").trim();
+    hint.textContent = kept ? "ใช้กลุ่มที่บันทึกไว้ในใบงาน · 保留工单已存组别" : "✓ มาจากฐานลูกค้าอัตโนมัติ · 自动来自客户";
+    hint.style.display = kept ? "block" : "none";
+  }
+  const warn = $("f-group-nogroup"); if (warn) warn.style.display = (name && rec && !String(rec.group || "").trim()) || (name && !grp) ? "block" : "none";
   return grp;
 }
 // re-link จากค่าปัจจุบันในฟอร์ม (ใช้หลังกลับจากแก้กลุ่มที่หน้าลูกค้า)
@@ -1958,7 +2023,7 @@ $("btn-group-delete").addEventListener("click", async () => {
   if (inUse > 0) msg = `⚠ กลุ่มนี้ถูกใช้ใน ${inUse} ลูกค้า — ลบแล้วลูกค้าจะกลายเป็น "ไม่มีกลุ่ม" · 此组别有 ${inUse} 客户在使用,删除后客户将变成"无组别"\n\nยืนยันลบ? · 确认删除?`;
   if (!confirm(msg)) return;
   try {
-    await deleteDoc(doc(db, "groups", editingGroupId));
+    await archiveThenDelete("groups", editingGroupId, { reason: "ลบกลุ่มลูกค้า·删除客户集团" });
     logActivity("delete", "group", g?.groupCode || editingGroupId, `ลบกลุ่ม: ${g?.groupName || "-"}`);
     toast("ลบแล้ว · 已删除", "success");
     closeGroupModal();
@@ -2361,6 +2426,7 @@ function openInstallerModal(id) {
   $("i-line").value = i?.line || "";
   $("i-notes").value = i?.notes || "";
   if ($("i-idcard-photos")) $("i-idcard-photos").value = (i?.idCardPhotos || []).join("\n");   // 📷 团队身份证照片
+  if ($("inst-f-erpcode")) { $("inst-f-erpcode").value = i?.erpCode || ""; if (typeof _scPaintErp === "function") _scPaintErp("inst-f-erpcode-disp", i?.erpCode || ""); }   // 🔢 ERP 师傅码回填
   _renderInstIdPhotos();
   $("inst-modal").classList.remove("hidden");
 }
@@ -2444,6 +2510,13 @@ async function saveInstaller() {
   const name = ($("i-name")?.value || "").trim();
   if (!name) { toast("กรอกชื่อช่าง · 请填师傅姓名", "error"); return; }
   const data = { type: ($("i-type")?.value || ""), name, phone: ($("i-phone")?.value || "").trim(), idCard: ($("i-idcard")?.value || "").trim(), teamSize: ($("i-team")?.value || "").trim(), zone: ($("i-zone")?.value || "").trim(), workTime: ($("i-worktime")?.value || "").trim(), line: ($("i-line")?.value || "").trim(), notes: ($("i-notes")?.value || "").trim(), idCardPhotos: _instIdPhotoList(), updatedAt: serverTimestamp(), updatedBy: currentUser?.name || "" };
+  // 🔢 ERP 师傅码(=厂商类型O): 表单隐藏字段有值, 或原来就有码时一并保存
+  const _instErp = ($("inst-f-erpcode")?.value || "").trim().toUpperCase();
+  const _instHadErp = editingInstallerId ? !!((installers || []).find(x => x.id === editingInstallerId)?.erpCode) : false;
+  if (_instErp || _instHadErp) {
+    data.erpCode = _instErp;
+    if (_instErp) { data.erpCodeBy = currentUser?.name || currentUser?.email || ""; data.erpCodeAt = serverTimestamp(); }
+  }
   try {
     if (editingInstallerId) { await setDoc(doc(db, "installers", editingInstallerId), data, { merge: true }); logActivity("update", "installer", name, "แก้ไขช่าง"); }
     else { data.createdAt = serverTimestamp(); await addDoc(collection(db, "installers"), data); logActivity("create", "installer", name, "เพิ่มช่าง"); }
@@ -2454,13 +2527,14 @@ async function deleteInstaller() {
   if (!editingInstallerId || !canManageInstallers()) return;
   const i = installers.find(x => x.id === editingInstallerId);
   if (!confirm(`ลบช่าง「${i?.name || ""}」? · 删除师傅?`)) return;
-  try { await deleteDoc(doc(db, "installers", editingInstallerId)); logActivity("delete", "installer", i?.name || "", "ลบช่าง"); toast("ลบแล้ว · 已删除", "success"); closeInstallerModal(); }
+  try { await archiveThenDelete("installers", editingInstallerId, { reason: "ลบช่างติดตั้ง·删除安装师傅", label: i?.name }); logActivity("delete", "installer", i?.name || "", "ลบช่าง"); toast("ลบแล้ว · 已删除", "success"); closeInstallerModal(); }
   catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
 }
 $("btn-new-installer")?.addEventListener("click", () => openInstallerModal());
 $("inst-modal-close")?.addEventListener("click", closeInstallerModal);
 $("inst-cancel")?.addEventListener("click", closeInstallerModal);
 $("inst-save")?.addEventListener("click", saveInstaller);
+$("btn-inst-gencode")?.addEventListener("click", () => window._instCodeGenModal());   // 🔢 师傅表单内生成 ERP 码
 $("btn-inst-delete")?.addEventListener("click", deleteInstaller);
 $("inst-search")?.addEventListener("input", renderInstallers);
 
@@ -2493,6 +2567,9 @@ function openSubcontractorModal(id) {
   if ($("sub-f-phone")) $("sub-f-phone").value = s?.phone || "";
   if ($("sub-f-type")) $("sub-f-type").value = s?.type || "";
   if ($("sub-f-notes")) $("sub-f-notes").value = s?.notes || "";
+  if ($("sub-f-ennm")) $("sub-f-ennm").value = s?.englishName || "";   // 🔤 英文名(拼简称用)
+  if ($("sub-f-taxid")) $("sub-f-taxid").value = s?.taxId || "";       // 🧾 税号/身份证
+  if ($("sub-f-erpcode")) { $("sub-f-erpcode").value = s?.erpCode || ""; if (typeof _scPaintErp === "function") _scPaintErp("sub-f-erpcode-disp", s?.erpCode || ""); }   // 🔢 ERP 分包商码回填
   $("subcontractor-modal")?.classList.remove("hidden");
 }
 function closeSubcontractorModal() { $("subcontractor-modal")?.classList.add("hidden"); }
@@ -2500,7 +2577,14 @@ async function saveSubcontractor() {
   if (!canManageSubcontractors()) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
   const name = ($("sub-f-name")?.value || "").trim();
   if (!name) { toast("กรอกชื่อ · 请填名字", "error"); return; }
-  const data = { name, phone: ($("sub-f-phone")?.value || "").trim(), type: ($("sub-f-type")?.value || "").trim(), notes: ($("sub-f-notes")?.value || "").trim(), updatedAt: serverTimestamp(), updatedBy: currentUser?.name || "" };
+  const data = { name, englishName: ($("sub-f-ennm")?.value || "").trim(), taxId: ($("sub-f-taxid")?.value || "").trim().replace(/\s/g, ""), phone: ($("sub-f-phone")?.value || "").trim(), type: ($("sub-f-type")?.value || "").trim(), notes: ($("sub-f-notes")?.value || "").trim(), updatedAt: serverTimestamp(), updatedBy: currentUser?.name || "" };
+  // 🔢 ERP 分包商码: 表单隐藏字段有值, 或原来就有码时一并保存(生成人/时间仅在有新码时写)
+  const _subErp = ($("sub-f-erpcode")?.value || "").trim().toUpperCase();
+  const _subHadErp = editingSubId ? !!((subcontractors || []).find(x => x.id === editingSubId)?.erpCode) : false;
+  if (_subErp || _subHadErp) {
+    data.erpCode = _subErp;
+    if (_subErp) { data.erpCodeBy = currentUser?.name || currentUser?.email || ""; data.erpCodeAt = serverTimestamp(); }
+  }
   try {
     if (editingSubId) { await setDoc(doc(db, "subcontractors", editingSubId), data, { merge: true }); logActivity("update", "subcontractor", name, "แก้ไขผู้รับเหมา"); }
     else { data.createdAt = serverTimestamp(); data.createdBy = currentUser?.name || ""; await addDoc(collection(db, "subcontractors"), data); logActivity("create", "subcontractor", name, "เพิ่มผู้รับเหมา"); }
@@ -2511,7 +2595,7 @@ async function deleteSubcontractor() {
   if (!editingSubId || !canManageSubcontractors()) return;
   const s = (subcontractors || []).find(x => x.id === editingSubId);
   if (!confirm(`ลบผู้รับเหมา「${s?.name || ""}」? · 删除分包商 「${s?.name || ""}」?`)) return;
-  try { await deleteDoc(doc(db, "subcontractors", editingSubId)); logActivity("delete", "subcontractor", s?.name || "", "ลบผู้รับเหมา"); toast("ลบแล้ว · 已删除", "success"); closeSubcontractorModal(); }
+  try { await archiveThenDelete("subcontractors", editingSubId, { reason: "ลบผู้รับเหมา·删除分包商", label: s?.name }); logActivity("delete", "subcontractor", s?.name || "", "ลบผู้รับเหมา"); toast("ลบแล้ว · 已删除", "success"); closeSubcontractorModal(); }
   catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
 }
 $("btn-new-sub")?.addEventListener("click", () => openSubcontractorModal());
@@ -2519,7 +2603,123 @@ $("sub-modal-close")?.addEventListener("click", closeSubcontractorModal);
 $("sub-modal-cancel")?.addEventListener("click", closeSubcontractorModal);
 $("btn-sub-save")?.addEventListener("click", saveSubcontractor);
 $("btn-sub-delete")?.addEventListener("click", deleteSubcontractor);
+$("btn-sub-gencode")?.addEventListener("click", () => window._subCodeGenModal());   // 🔢 表单内生成 ERP 分包商码
 $("sub-search")?.addEventListener("input", renderSubcontractors);
+
+// ============ 📧 报价请求跟踪 (外部客户 邮件/LINE@ 要报价) — owner 2026-12-01 ============
+//   手动登记: 来信日期/渠道(LINE@·邮件)/品牌/分店/需求/备注/负责人; 状态 未报价↔已报价(填QT号+日期)
+let quoteReqs = [];
+let unsubQuoteReq = null;
+let editingQrId = null, _qrFilter = "all";   // all | pending | quoted
+function canManageQuoteReq() { return permIsAdmin() || permCan("edit") || (typeof _inAnyDept === "function" && _inAnyDept(["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน"])); }
+function subscribeQuoteReq() {
+  if (unsubQuoteReq) return;   // 🐢 懒订阅一次(省额度)
+  unsubQuoteReq = onSnapshot(collection(db, "quoteRequests"), (snap) => {
+    quoteReqs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    quoteReqs.sort((a, b) => String(b.reqDate || "").localeCompare(String(a.reqDate || "")) || (Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0)));
+    if (currentTab === "quotereq") { try { renderQuoteReq(); } catch (e) {} }
+  }, (err) => { console.warn("quoteRequests subscribe:", err); });
+}
+window._qrSetFilter = (f) => { _qrFilter = f; renderQuoteReq(); };
+function _qrChannelBadge(ch) {
+  if (ch === "line") return `<span style="background:#dcfce7;color:#166534;font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap;">LINE@</span>`;
+  if (ch === "email") return `<span style="background:#dbeafe;color:#1e40af;font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap;">📧 เมล·邮件</span>`;
+  return `<span style="color:#cbd5e1;">—</span>`;
+}
+function _qrStatusBadge(s) {
+  return s === "quoted"
+    ? `<span style="background:#dcfce7;color:#166534;font-size:11px;font-weight:800;padding:2px 8px;border-radius:6px;white-space:nowrap;">✅ เปิด QT·已报价</span>`
+    : `<span style="background:#fef3c7;color:#92400e;font-size:11px;font-weight:800;padding:2px 8px;border-radius:6px;white-space:nowrap;">⏳ ยังไม่เปิด·未报价</span>`;
+}
+function renderQuoteReq() {
+  const tb = $("qreq-tbody"); if (!tb) return;
+  const kw = ($("qreq-search")?.value || "").trim().toLowerCase();
+  const canManage = canManageQuoteReq();
+  const _add = $("btn-new-qr"); if (_add) _add.style.display = canManage ? "" : "none";
+  const pend = (quoteReqs || []).filter(q => (q.status || "pending") !== "quoted").length;
+  const quoted = (quoteReqs || []).filter(q => (q.status || "pending") === "quoted").length;
+  if ($("qr-count-pending")) $("qr-count-pending").textContent = pend;
+  if ($("qr-count-quoted")) $("qr-count-quoted").textContent = quoted;
+  ["all", "pending", "quoted"].forEach(f => { const b = $("qr-filter-" + f); if (b) b.classList.toggle("active", _qrFilter === f); });
+  let list = (quoteReqs || []).filter(q => _qrFilter === "all" || (q.status || "pending") === _qrFilter);
+  if (kw) list = list.filter(q => [q.brand, q.branch, q.info, q.note, q.qtNo, q.assignee].join(" ").toLowerCase().includes(kw));
+  if ($("qreq-empty")) $("qreq-empty").style.display = list.length ? "none" : "";
+  tb.innerHTML = list.map((q, i) => {
+    const quotedY = (q.status || "pending") === "quoted";
+    return `<tr${quotedY ? "" : ` style="background:#fffdf5;"`}>
+      <td class="num">${i + 1}</td>
+      <td style="white-space:nowrap;">${escapeHTML(q.reqDate || "—")}</td>
+      <td style="text-align:center;">${_qrChannelBadge(q.channel)}</td>
+      <td><b>${escapeHTML(q.brand || "")}</b></td>
+      <td>${escapeHTML(q.branch || "")}</td>
+      <td style="font-size:12px;color:#475569;">${escapeHTML(q.info || "")}</td>
+      <td style="text-align:center;">${_qrStatusBadge(q.status)}</td>
+      <td style="white-space:nowrap;font-family:Consolas,monospace;font-weight:700;color:#4f46e5;">${q.qtNo ? escapeHTML(q.qtNo) : '<span style="color:#cbd5e1;font-family:inherit;font-weight:400;">—</span>'}</td>
+      <td style="white-space:nowrap;">${q.qtDate ? escapeHTML(q.qtDate) : '<span style="color:#cbd5e1;">—</span>'}</td>
+      <td style="font-size:12px;">${escapeHTML(q.assignee || "")}</td>
+      <td style="white-space:nowrap;">${canManage ? `<button class="btn-secondary" style="font-size:12px;padding:4px 9px;" onclick="window._editQr('${q.id}')">✏️ แก้·编辑</button>` : `<span style="color:#cbd5e1;">—</span>`}</td>
+    </tr>`;
+  }).join("");
+}
+window._editQr = (id) => openQuoteReqModal(id);
+function openQuoteReqModal(id) {
+  if (!canManageQuoteReq()) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
+  editingQrId = id || null;
+  const q = id ? (quoteReqs || []).find(x => x.id === id) : null;
+  if ($("qr-modal-title")) $("qr-modal-title").innerHTML = q ? "แก้ไขคำขอ <span class=\"zh\">编辑报价请求</span>" : "เพิ่มคำขอใหม่ <span class=\"zh\">新增报价请求</span>";
+  if ($("btn-qr-delete")) $("btn-qr-delete").classList.toggle("hidden", !q);
+  const today = new Date().toISOString().slice(0, 10);
+  if ($("qr-f-date")) $("qr-f-date").value = q?.reqDate || today;
+  if ($("qr-f-channel")) $("qr-f-channel").value = q?.channel || "";
+  if ($("qr-f-brand")) $("qr-f-brand").value = q?.brand || "";
+  if ($("qr-f-branch")) $("qr-f-branch").value = q?.branch || "";
+  if ($("qr-f-info")) $("qr-f-info").value = q?.info || "";
+  if ($("qr-f-note")) $("qr-f-note").value = q?.note || "";
+  if ($("qr-f-assignee")) $("qr-f-assignee").value = q?.assignee || "";
+  if ($("qr-f-status")) $("qr-f-status").value = q?.status || "pending";
+  if ($("qr-f-qtno")) $("qr-f-qtno").value = q?.qtNo || "";
+  if ($("qr-f-qtdate")) $("qr-f-qtdate").value = q?.qtDate || "";
+  if (typeof window._qrStatusToggle === "function") window._qrStatusToggle();
+  $("quotereq-modal")?.classList.remove("hidden");
+}
+window._qrStatusToggle = () => {
+  const quoted = ($("qr-f-status")?.value === "quoted");
+  const box = $("qr-quoted-box"); if (box) box.style.display = quoted ? "" : "none";
+  if (quoted && $("qr-f-qtdate") && !$("qr-f-qtdate").value) $("qr-f-qtdate").value = new Date().toISOString().slice(0, 10);
+};
+function closeQuoteReqModal() { $("quotereq-modal")?.classList.add("hidden"); }
+async function saveQuoteReq() {
+  if (!canManageQuoteReq()) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
+  const brand = ($("qr-f-brand")?.value || "").trim(), branch = ($("qr-f-branch")?.value || "").trim();
+  if (!brand && !branch) { toast("กรอกแบรนด์หรือสาขา · 请填品牌或分店", "error"); return; }
+  const status = $("qr-f-status")?.value || "pending";
+  const data = {
+    reqDate: ($("qr-f-date")?.value || "").trim(), channel: $("qr-f-channel")?.value || "",
+    brand, branch, info: ($("qr-f-info")?.value || "").trim(), note: ($("qr-f-note")?.value || "").trim(),
+    assignee: ($("qr-f-assignee")?.value || "").trim(), status,
+    qtNo: status === "quoted" ? ($("qr-f-qtno")?.value || "").trim() : "",
+    qtDate: status === "quoted" ? ($("qr-f-qtdate")?.value || "").trim() : "",
+    updatedAt: serverTimestamp(), updatedBy: currentUser?.name || currentUser?.email || ""
+  };
+  try {
+    if (editingQrId) { await setDoc(doc(db, "quoteRequests", editingQrId), data, { merge: true }); logActivity("update", "quoteRequest", brand || branch, "แก้ไขคำขอใบเสนอราคา"); }
+    else { data.createdAt = serverTimestamp(); data.createdAtMs = Date.now(); data.createdBy = currentUser?.name || currentUser?.email || ""; await addDoc(collection(db, "quoteRequests"), data); logActivity("create", "quoteRequest", brand || branch, "เพิ่มคำขอใบเสนอราคา"); }
+    toast("บันทึกแล้ว · 已保存", "success"); closeQuoteReqModal();
+  } catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
+}
+async function deleteQuoteReq() {
+  if (!editingQrId || !canManageQuoteReq()) return;
+  const q = (quoteReqs || []).find(x => x.id === editingQrId);
+  if (!confirm(`ลบคำขอนี้? · 删除这条报价请求?\n${q?.brand || ""} ${q?.branch || ""}`)) return;
+  try { await archiveThenDelete("quoteRequests", editingQrId, { reason: "ลบคำขอใบเสนอราคา·删除报价请求", label: q?.brand || q?.branch }); logActivity("delete", "quoteRequest", q?.brand || q?.branch || "", "ลบคำขอ"); toast("ลบแล้ว · 已删除", "success"); closeQuoteReqModal(); }
+  catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
+}
+$("btn-new-qr")?.addEventListener("click", () => openQuoteReqModal());
+$("qr-modal-close")?.addEventListener("click", closeQuoteReqModal);
+$("qr-modal-cancel")?.addEventListener("click", closeQuoteReqModal);
+$("btn-qr-save")?.addEventListener("click", saveQuoteReq);
+$("btn-qr-delete")?.addEventListener("click", deleteQuoteReq);
+$("qreq-search")?.addEventListener("input", renderQuoteReq);
 
 // ============ 📦 产品库 (产品名+生产流程) — 老板管理, 读QT自动累计 ============
 // 🧩 重构批2: PRODUCTION_STEPS (工序/部门 = owner ERP A–G + 外包 + 收尾) 已搬到 shared/constants.js — 顶部 import 引入
@@ -2565,6 +2765,7 @@ function _gfxDefault(it, prod) {
 }
 function _gfxOf(it, prod) { const g = it && it.gfx; return (g && typeof g === "object") ? { diecut: !!g.diecut, print: !!g.print } : _gfxDefault(it, prod); }
 function _itemFlow(it, prod) {
+  if (it?.printReroute?.active && !it.outsource?.active) return ["print", ...(it.gfx?.diecut ? ["diecut"] : [])].map(_gfxStepOf);
   const base = (prod && Array.isArray(prod.flow)) ? _normFlow(prod.flow) : [];
   const extra = (it && Array.isArray(it.extraSteps)) ? _normFlow(it.extraSteps) : [];
   let flow = base.concat(extra);
@@ -2645,17 +2846,20 @@ function _dsgViewBtn(urlsStr, title, styleCss, emptyHtml, labelBase) {
 function _pbCollectUnits() {
   const units = [];
   (projects || []).forEach(p => {
-    if (p.status === "cancelled" || p.closeStatus) return;         // 只看活单
-    if (p.productionDone) return;                                   // 生产已交回业务→不在看板
-    if (!p.productionArranged) return;                              // 🛠 主管在「已接收待生产」点「安排/派工」后, 工序才派给各部门显示 (owner 2026-09-13)
+    if (p.status === "cancelled" || p.cancelPending) return;
+    const correctionOnly = !!(p.closeStatus || p.productionDone || !p.productionArranged);
+    if (correctionOnly && !hasPendingPrintReroute(p)) return;         // 只看活单
+    if (p.productionDone && !hasPendingPrintReroute(p)) return;                                   // 生产已交回业务→不在看板
+    if (!p.productionArranged && !hasPendingPrintReroute(p)) return;                              // 🛠 主管在「已接收待生产」点「安排/派工」后, 工序才派给各部门显示 (owner 2026-09-13)
     const items = Array.isArray(p.qtItems) ? p.qtItems : [];
     items.forEach((it, idx) => {
+      if (correctionOnly && !pendingPrintReroute(it)) return;
       if (it.outsource && it.outsource.active) return;               // 📦 整项外包的 → 不进内部生产工序(走设计/采购外包流程) (owner 2026-10-06)
       if (it.oldStock && it.oldStock.use) { if (it.oldStock.status !== "approved" || it.oldStock.mode === "nowork") return; }   // 📦 用旧库存(owner 2026-10-20): 没经Paul批不派下来; Ⓑ不用生产=不出工序
       const prod = (it.oldStock && it.oldStock.use) ? null : (it.prodId ? (products || []).find(x => x.id === it.prodId) : _prodByName(it.desc));   // 🎯 优先用每项手选的对应产品(prodId); 📦旧库存不认产品
       if (!(it.oldStock && it.oldStock.use) && (it.feeItem || it.pickStock || _isFeeItem(it.productName || it.desc) || _isServiceCat(prod))) return;   // 💰 收款/服务项(费用名 / 类别=服务 / 手动标feeItem / 领料pickStock)不派送、不拆工序 (owner 2026-10-09→类别双保险10-11→手动标·领料10-24)
       let flow = (it.oldStock && it.oldStock.use) ? _normFlow(Array.isArray(it.extraSteps) ? it.extraSteps : []) : _itemFlow(it, prod);   // 产品流程+临时工序; 📦旧库存Ⓐ只走自己加的工序(extraSteps)
-      if (p.designStageOnly) flow = flow.filter(s => s.key === "design" || /设计|ออกแบบ/.test(String(s.dept || "")));   // 🎨 这几单先只停在「设计」, 其他工序(laser/围边/亚克力/CNC…)先不显示; 去掉 designStageOnly 旗标即全部回来 (owner 2026-10-19「留在设计那边,其他环节不要」)
+      if (p.designStageOnly && !it.printReroute?.active) flow = flow.filter(s => s.key === "design" || /设计|ออกแบบ/.test(String(s.dept || "")));   // 🎨 这几单先只停在「设计」, 其他工序(laser/围边/亚克力/CNC…)先不显示; 去掉 designStageOnly 旗标即全部回来 (owner 2026-10-19「留在设计那边,其他环节不要」)
       // 🎨 งานที่ฝ่ายผลิตส่งมาให้ **ฝ่ายออกแบบเลือกสินค้า/工序เอง** (貼紙/車貼: 生产只选大类, 具体产品设计选 — owner 2026-10-18)
       //    ⚠️ เดิมตกหล่นเงียบตรงนี้: prodId ว่าง → ไม่มี flow → ไม่มี unit ⇒ คอลัมน์「设计」ว่าง ทั้งที่งานถูกส่งมาแล้ว
       //       (ไม่มีที่ไหนโผล่: 生产โชว์แค่「待选工序」, 设计ไม่เห็นอะไรเลย, กดซ้ำก็ไม่มีทางเลือก)
@@ -2862,7 +3066,7 @@ function _osPrintBatchItems(items, rows, vendor, who, now) {
     }
     const base = _osBasePrice(step);
     if (base != null && (step.osPw !== previous.osPw || step.osPh !== previous.osPh || step.osQty !== previous.osQty)) {
-      step.osPrice = _osRoundMoney(base + (Number(step.osDiff) || 0));
+      step.osPrice = _osAdjustedPrice(step, base);
     }
     steps[key] = step;
     updated[row.idx] = { ...item, prodSteps: steps };
@@ -2926,7 +3130,7 @@ window._pbOutsourceDesign = (pid, idx, sid) => {
       <output id="_os-print-total" style="color:#0d9488;font-weight:700;"></output>
     </div>
     <datalist id="_os-mat-list"><option value="Photo Paper"></option><option value="สติกเกอร์ PVC · PVC贴"></option><option value="สติกเกอร์ใส · 透明贴"></option><option value="สติกเกอร์ 3M"></option><option value="Backlit"></option><option value="สติ๊กเกอร์รถ · 车贴"></option></datalist>
-    <datalist id="_os-machine-list"><option value="1440"></option><option value="Indoor"></option><option value="UV"></option><option value="Outdoor"></option></datalist>
+    <datalist id="_os-machine-list"><option value="1440"></option><option value="Indoor"></option><option value="UV"></option><option value="Outdoor"></option><option value="Latex"></option><option value="Epson"></option></datalist>
     <label style="${_lbl}">สลิปอีเมลที่ส่งผู้รับเหมา · 发给分包商的 email 截图(必附)</label>
     <div style="display:flex;align-items:center;gap:9px;">
       <button id="_os-shot-btn" type="button" style="padding:7px 13px;border:1.5px solid #7dd3fc;background:#f0f9ff;color:#0369a1;border-radius:8px;cursor:pointer;font-weight:700;font-size:13px;white-space:nowrap;">📷 เลือกรูป·选截图</button>
@@ -3114,9 +3318,20 @@ window._printOsSetPrice = (pid, idx, sid, val) => { const v = (String(val).trim(
 // Round the complete print total to satang; keep fractional per-piece prices.
 function _osRoundMoney(value) { return Math.round((value + Number.EPSILON * Math.max(1, Math.abs(value))) * 100) / 100; }
 function _osBasePrice(c) { const area = (Number(c.osPw) || 0) * (Number(c.osPh) || 0); const unit = Number(c.osUnit) || 0; const qty = Math.max(1, Number(c.osQty) || 1); return (unit > 0 && area > 0) ? _osRoundMoney(area * unit * qty) : null; }
+function _osAdjustedPrice(step, base) {
+  if (step.osDiff != null && step.osDiff !== "") return _osRoundMoney(base + (Number(step.osDiff) || 0));
+  return ["ดีมอร์", "ไดเวอร์เจ้น"].includes((step.osVendor || "").trim()) ? Math.round(base) : (base ?? 0);
+}
+function _osAutoDiff(step, fallbackQty) {
+  if (!["ดีมอร์", "ไดเวอร์เจ้น"].includes((step.osVendor || "").trim()) || (step.osDiff != null && step.osDiff !== "")) return "";
+  const base = _osBasePrice({ ...step, osQty: Number(step.osQty) || fallbackQty });
+  if (base == null || step.osPrice == null || step.osPrice === "" || Number(step.osPrice) !== Math.round(base)) return "";
+  const diff = _osRoundMoney(Number(step.osPrice) - base);
+  return (diff > 0 ? "+" : "") + diff.toFixed(2);
+}
 window._printOsSetDiff = (pid, idx, sid, val, el) => {
   const d = (String(val).trim() === "" ? "" : (Number(val) || 0));
-  _pbPatch(pid, idx, sid, ps => { const c = { ...(ps[sid] || {}) }; c.osDiff = d; const base = _osBasePrice(c); if (base != null) c.osPrice = _osRoundMoney(base + (Number(d) || 0)); ps[sid] = c; });
+  _pbPatch(pid, idx, sid, ps => { const c = { ...(ps[sid] || {}) }; c.osDiff = d; const base = _osBasePrice({ ...c, osQty: Number(c.osQty) || projects.find(p => p.id === pid)?.qtItems?.[idx]?.qty }); if (base != null) c.osPrice = _osAdjustedPrice(c, base); ps[sid] = c; });
   _osSyncRowDOM(el, pid, idx, sid);
 };
 // 📤 采购填 RR号; 填单价(฿/㎡) → 总价自动 = 面积(宽×长,米) × 件数 × 单价 (+差价) (owner 2026-10-23)
@@ -3209,6 +3424,7 @@ function _osSyncRowDOM(el, pid, idx, sid) {
     const p = (projects || []).find(x => x.id === pid); const it = p && Array.isArray(p.qtItems) ? p.qtItems[idx] : null;
     const st = it && it.prodSteps ? it.prodSteps[sid] : null; if (!st) return;
     const pw = Number(st.osPw) || 0, ph = Number(st.osPh) || 0, area = pw * ph, qty = Math.max(1, Number(st.osQty) || 1), price = Number(st.osPrice) || 0;
+    const diffInput = tr.querySelector(".os-diff-input"); if (diffInput) diffInput.placeholder = _osAutoDiff(st, it.qty) || "±";
     const tc = tr.querySelector(".os-total-cell"); if (tc) tc.innerHTML = `<b style="color:${price ? "#166534" : "#94a3b8"};">${price ? ("฿" + price.toLocaleString()) : "—"}</b>`;
     const sc = tr.querySelector(".os-size-txt"); if (sc) sc.innerHTML = area > 0 ? `${pw}×${ph}ม = <b>${area.toFixed(5)}㎡</b>${qty > 1 ? ` ×${qty}件` : ""}` : `<span style="color:#dc2626;">⚠ ออกแบบยังไม่กรอกขนาด·设计没填尺寸</span>`;
   } catch (e) {}
@@ -3216,19 +3432,19 @@ function _osSyncRowDOM(el, pid, idx, sid) {
 window._printOsSetUnit = (pid, idx, sid, val, el) => {
   const unit = (String(val).trim() === "" ? "" : Math.max(0, Number(val) || 0));
   const proj = projects.find(x => x.id === pid); const it = proj && Array.isArray(proj.qtItems) ? proj.qtItems[idx] : null;
-  _pbPatch(pid, idx, sid, ps => { const c = ps[sid] || {}; const area = (Number(c.osPw) || 0) * (Number(c.osPh) || 0); const qty = Math.max(1, Number(c.osQty) || Number(it && it.qty) || 1); const price = (unit === "" || !(area > 0)) ? "" : _osRoundMoney(_osBasePrice({ ...c, osUnit: unit, osQty: qty }) + (Number(c.osDiff) || 0)); ps[sid] = { ...c, osUnit: unit, osPrice: price }; });   // 💰 面积×单价×件数后保留2位小数 (+差价) (round total after multiplying quantity)
+  _pbPatch(pid, idx, sid, ps => { const c = ps[sid] || {}; const area = (Number(c.osPw) || 0) * (Number(c.osPh) || 0); const qty = Math.max(1, Number(c.osQty) || Number(it && it.qty) || 1); const price = (unit === "" || !(area > 0)) ? "" : _osAdjustedPrice(c, _osBasePrice({ ...c, osUnit: unit, osQty: qty })); ps[sid] = { ...c, osUnit: unit, osPrice: price }; });   // 💰 面积×单价×件数后保留2位小数 (+差价) (round total after multiplying quantity)
   _osSyncRowDOM(el, pid, idx, sid);
 };
 // 📐 采购改数量 → 存 osQty + 重算总价(面积×数量×单价) owner 2026-10-24: 老单设计把数量写在SO文字里(如"=3"), 采购在这里补填
 window._printOsSetQty = (pid, idx, sid, val, el) => {
   const qty = (String(val).trim() === "" ? 1 : Math.max(1, Math.floor(Number(val) || 1)));
-  _pbPatch(pid, idx, sid, ps => { const c = ps[sid] || {}; const area = (Number(c.osPw) || 0) * (Number(c.osPh) || 0); const unit = Number(c.osUnit) || 0; const price = (unit > 0 && area > 0) ? _osRoundMoney(_osBasePrice({ ...c, osUnit: unit, osQty: qty }) + (Number(c.osDiff) || 0)) : (c.osPrice != null ? c.osPrice : ""); ps[sid] = { ...c, osQty: qty, osPrice: price }; });   // 💰 面积×单价×件数后保留2位小数 (+差价) (owner 2026-10-24)
+  _pbPatch(pid, idx, sid, ps => { const c = ps[sid] || {}; const area = (Number(c.osPw) || 0) * (Number(c.osPh) || 0); const unit = Number(c.osUnit) || 0; const price = (unit > 0 && area > 0) ? _osAdjustedPrice(c, _osBasePrice({ ...c, osUnit: unit, osQty: qty })) : (c.osPrice != null ? c.osPrice : ""); ps[sid] = { ...c, osQty: qty, osPrice: price }; });   // 💰 面积×单价×件数后保留2位小数 (+差价) (owner 2026-10-24)
   _osSyncRowDOM(el, pid, idx, sid);
 };
 // 📐 采购补填/改 长宽(米) → 重算面积+总价 (owner 2026-10-24: 想要和数量一样的输入框, 也能补设计没填的尺寸)
 function _osSetDimRecalc(pid, idx, sid, field, val, el) {
   const v = (String(val).trim() === "" ? "" : Math.max(0, Number(val) || 0));
-  _pbPatch(pid, idx, sid, ps => { const c = { ...(ps[sid] || {}) }; c[field] = v; const area = (Number(c.osPw) || 0) * (Number(c.osPh) || 0); const unit = Number(c.osUnit) || 0; const qty = Math.max(1, Number(c.osQty) || 1); c.osPrice = (unit > 0 && area > 0) ? _osRoundMoney(_osBasePrice({ ...c, osUnit: unit, osQty: qty }) + (Number(c.osDiff) || 0)) : ""; ps[sid] = c; });   // 💰 面积×单价×件数后保留2位小数 (+差价) (owner 2026-10-24)
+  _pbPatch(pid, idx, sid, ps => { const c = { ...(ps[sid] || {}) }; c[field] = v; const area = (Number(c.osPw) || 0) * (Number(c.osPh) || 0); const unit = Number(c.osUnit) || 0; const qty = Math.max(1, Number(c.osQty) || Number(projects.find(p => p.id === pid)?.qtItems?.[idx]?.qty) || 1); c.osPrice = (unit > 0 && area > 0) ? _osAdjustedPrice(c, _osBasePrice({ ...c, osUnit: unit, osQty: qty })) : ""; ps[sid] = c; });   // 💰 面积×单价×件数后保留2位小数 (+差价) (owner 2026-10-24)
   _osSyncRowDOM(el, pid, idx, sid);
 }
 window._printOsSetPw = (pid, idx, sid, val, el) => _osSetDimRecalc(pid, idx, sid, "osPw", val, el);
@@ -4020,6 +4236,14 @@ function renderProdBoard() {
   </div>`;
   box.innerHTML = bar + window._listSearchBox('prodboard', '🔍 ค้นหา SO/ลูกค้า/ขั้นตอน/ผู้ทำ · 搜 SO/客户/工序/负责人') + cards + kpiBlock;
 }
+// 📇 产品名「泰文 · 中文」拆两行显示 (owner 2026-12-02「泰文一行中文一行」) — 以第一个「·」为界, 泰文(粗)在上·中文在下; 没「·」就整条显示
+function _prodName2Lines(nm) {
+  const s = String(nm || "");
+  const i = s.indexOf("·");
+  if (i < 0) return `<b>${escapeHTML(s.trim())}</b>`;
+  const th = s.slice(0, i).trim(), zh = s.slice(i + 1).trim();
+  return `<b>${escapeHTML(th)}</b>${zh ? `<div style="font-weight:500;color:#334155;margin-top:2px;">${escapeHTML(zh)}</div>` : ""}`;
+}
 function renderProducts() {
   const tb = $("prod-tbody"); if (!tb) return;
   const kw = ($("prod-search")?.value || "").trim().toLowerCase();
@@ -4030,9 +4254,13 @@ function renderProducts() {
   tb.innerHTML = list.map((p, i) => `<tr ${canEdit ? `style="cursor:pointer;" onclick="window._editProduct('${p.id}')"` : ""}>
     <td class="num">${i + 1}</td>
     <td style="white-space:nowrap;">${p.code ? `<span style="font-size:12px;color:#7c3aed;font-weight:800;" title="รหัสสินค้า·产品编号">🔖 ${escapeHTML(p.code)}</span>` : `<span style="color:#cbd5e1;">—</span>`}</td>
-    <td><b>${escapeHTML(p.name || "")}</b></td>
+    <td style="min-width:190px;white-space:normal;"><div style="overflow-wrap:anywhere;line-height:1.4;">${_prodName2Lines(p.name)}</div></td>
+    <td style="text-align:center;white-space:nowrap;vertical-align:middle;" onclick="event.stopPropagation();">${_prodImgCell(p)}</td>
     <td>${escapeHTML(p.category || "")}</td>
-    <td style="font-size:11.5px;">${(Array.isArray(p.flow) && p.flow.length) ? _flowLabels(p.flow).map(l => escapeHTML(_zhOnly(l))).join(" → ") : `<span style="color:#dc2626;">⚠ 未定流程</span>`}</td>
+    <td style="font-size:11.5px;white-space:normal;min-width:240px;line-height:1.3;">${(Array.isArray(p.flow) && p.flow.length) ? _flowLabels(p.flow).map(l => {
+      const i = String(l).indexOf("·"); const th = (i < 0 ? l : String(l).slice(0, i)).trim(); const zh = (i < 0 ? "" : String(l).slice(i + 1)).trim();
+      return `<span style="display:inline-block;white-space:nowrap;vertical-align:middle;text-align:center;margin:3px 0;"><span style="display:block;font-weight:600;">${escapeHTML(th)}</span>${zh ? `<span style="display:block;color:#475569;">${escapeHTML(zh)}</span>` : ""}</span>`;
+    }).join(`<span style="color:#94a3b8;vertical-align:middle;padding:0 5px;">→</span>`) : `<span style="color:#dc2626;">⚠ ยังไม่ตั้งขั้นตอน<br>未定流程</span>`}</td>
     <td class="js-qt-money" style="text-align:right;">${p.unitPrice ? "฿" + Number(p.unitPrice).toLocaleString() : "—"}</td>
     <td>${escapeHTML(p.unit || "")}</td>
     <td>${escapeHTML((p.notes || "").slice(0, 22))}</td>
@@ -4040,6 +4268,40 @@ function renderProducts() {
   </tr>`).join("");
 }
 window._editProduct = (id) => openProductModal(id);
+// 📐 产品设计图 (owner 2026-11-30「产品料号要有设计图, 让设计部加」): 设计部/老板/manageProducts 可上传; 其他人只看
+//    图走现有 Google Drive 上传(_doUpload), 存 products.imageUrl/imageId; Firestore规则允许"只改图片字段"任何登录员工写
+function canEditProdImg() { return permIsAdmin() || (typeof permCan === "function" && permCan("manageProducts")) || (typeof _inDept === "function" && _inDept("ฝ่ายออกแบบ")); }
+function _prodImgId(p) { const u = String(p?.imageUrl || ""); return p?.imageId || (u.match(/\/d\/([^/]+)/) || [])[1] || (u.match(/[?&]id=([^&]+)/) || [])[1] || ""; }
+function _prodImgCell(p) {
+  const id = _prodImgId(p), canEd = canEditProdImg();
+  const thumb = id
+    ? `<a href="${escapeAttr(p.imageUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation();" title="ดูแบบเต็ม · 看大图"><img src="https://drive.google.com/thumbnail?id=${escapeAttr(id)}&sz=w160" loading="lazy" style="max-width:58px;max-height:44px;border-radius:5px;border:1px solid #e2e8f0;display:block;margin:0 auto;object-fit:cover;" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('span'),{textContent:'🖼 ดูแบบ·看图',style:'font-size:10px;color:#2563eb;text-decoration:underline;'}));" /></a>`
+    : `<span style="font-size:10px;color:#cbd5e1;">— ยังไม่มีแบบ·无 —</span>`;
+  const btn = canEd
+    ? `<div style="margin-top:3px;"><button onclick="event.stopPropagation();window._prodImgUpload('${p.id}')" title="อัปโหลด/เปลี่ยนแบบสินค้า · 上传/更换设计图" style="font-size:10.5px;font-weight:700;padding:2px 8px;border:1px solid #a7f3d0;background:#ecfdf5;color:#047857;border-radius:6px;cursor:pointer;white-space:nowrap;">📷 ${id ? "เปลี่ยน·换图" : "ใส่แบบ·传图"}</button></div>`
+    : "";
+  return thumb + btn;
+}
+window._prodImgUpload = (id) => {
+  if (!canEditProdImg()) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
+  const p = (products || []).find(x => x.id === id); if (!p) return;
+  const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/*";
+  inp.onchange = () => {
+    const file = inp.files && inp.files[0]; if (!file) return;
+    _doUpload(file, "__prodimg_" + id, false, "design", async (link) => {
+      const driveId = (String(link).match(/\/d\/([^/]+)/) || [])[1] || "";
+      const patch = { imageUrl: link, imageId: driveId, imageBy: currentUser?.name || currentUser?.email || "", imageAt: new Date().toISOString(), updatedAt: serverTimestamp() };
+      try {
+        await setDoc(doc(db, "products", id), patch, { merge: true });
+        Object.assign(p, patch);
+        try { logActivity("update", "product", p.name || id, "📐 ใส่แบบสินค้า · 产品设计图"); } catch (e) {}
+        toast("✅ บันทึกแบบแล้ว · 设计图已保存", "success");
+        try { renderProducts(); } catch (e) {}
+      } catch (e) { toast("บันทึกไม่สำเร็จ · 保存失败: " + (e.message || e), "error"); }
+    });
+  };
+  inp.click();
+};
 let _prodFlowState = [];   // 编辑中的流程 (有序 {sid,key,label,dept,note})
 function _renderProdFlowBuilder() {
   // 填标准步骤下拉
@@ -4113,6 +4375,7 @@ function openProductModal(id, presetName) {
   const p = id ? products.find(x => x.id === id) : null;
   if ($("p-name")) $("p-name").value = p?.name || presetName || "";
   if ($("p-code")) $("p-code").value = p?.code || "";   // 🔖 产品编号(=料号)
+  if ($("p-fgcode")) { $("p-fgcode").value = p?.erpFgCode || ""; if (typeof _fgPaint === "function") _fgPaint("p-fgcode-disp", p?.erpFgCode || ""); }   // 🏷 成品FG码回填
   _renderProductCategoryOptions(p?.category || "");
   if ($("p-unit")) $("p-unit").value = p?.unit || "";
   if ($("p-price")) $("p-price").value = p?.unitPrice || "";
@@ -4134,6 +4397,12 @@ async function saveProduct() {
   const flow = _prodFlowState.filter(s => s.key || (s.label || "").trim()).map(s => ({ sid: s.sid || (s.key || _flowSid()), key: s.key || null, label: (s.label || "").trim() || (s.key ? _stepLabel(s.key) : ""), dept: (s.dept || "").trim(), note: (s.note || "").trim(), parallel: !!s.parallel }));
   const matchKeys = ($("p-match")?.value || "").split(/[,，\n]+/).map(s => s.trim().toLowerCase()).filter(Boolean);   // 🔑 匹配关键词(逗号/换行分隔, 保留多词短语, 小写存)
   const data = { name, nameLower: name.toLowerCase(), code: ($("p-code")?.value || "").trim(), matchKeys, category: ($("p-category")?.value || "").trim(), unit: ($("p-unit")?.value || "").trim(), unitPrice: Number($("p-price")?.value) || 0, flow, notes: ($("p-notes")?.value || "").trim(), updatedAt: serverTimestamp(), updatedBy: currentUser?.name || "" };
+  // 🏷 成品 FG 码: 表单隐藏字段有值, 或原来就有码时一并保存
+  {
+    const _fg = ($("p-fgcode")?.value || "").trim().toUpperCase();
+    const _hadFg = editingProductId ? !!(products.find(x => x.id === editingProductId)?.erpFgCode) : false;
+    if (_fg || _hadFg) { data.erpFgCode = _fg; if (_fg) { data.erpFgCodeBy = currentUser?.name || currentUser?.email || ""; data.erpFgCodeAt = serverTimestamp(); } }
+  }
   try {
     if (editingProductId) { await setDoc(doc(db, "products", editingProductId), data, { merge: true }); logActivity("update", "product", name, "แก้ไขสินค้า"); }
     else { data.createdAt = serverTimestamp(); await addDoc(collection(db, "products"), data); logActivity("create", "product", name, "เพิ่มสินค้า"); }
@@ -4144,7 +4413,7 @@ async function deleteProduct() {
   if (!editingProductId || !canManageProducts()) return;
   const p = products.find(x => x.id === editingProductId);
   if (!confirm(`ลบสินค้า「${p?.name || ""}」? · 删除产品?`)) return;
-  try { await deleteDoc(doc(db, "products", editingProductId)); logActivity("delete", "product", p?.name || "", "ลบสินค้า"); toast("ลบแล้ว · 已删除", "success"); closeProductModal(); }
+  try { await archiveThenDelete("products", editingProductId, { reason: "ลบสินค้า·删除产品", label: p?.name }); logActivity("delete", "product", p?.name || "", "ลบสินค้า"); toast("ลบแล้ว · 已删除", "success"); closeProductModal(); }
   catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
 }
 // 🆕 读QT累计: QT里出现、产品库还没有的产品名 → 提示老板去建流程
@@ -4162,6 +4431,147 @@ $("product-save")?.addEventListener("click", saveProduct);
 $("p-category-add")?.addEventListener("click", _addProductCategory);
 $("p-flow-add-std")?.addEventListener("change", function () { window._pfAddStd(this.value); this.value = ""; });
 $("p-flow-add-custom")?.addEventListener("click", () => window._pfAddCustom());
+$("btn-p-fggencode")?.addEventListener("click", () => window._fgCodeGenModal());   // 🏷 产品表单内生成 FG 码
+
+// ══════════════ 🏷 成品 FG 码生成器 (系统④, owner 2026-12-01「你做吧·有问题再改」) ══════════════
+//   产品弹窗「🏷生成码」→ 生產流程/材質/工藝/配件/服務(可搜索下拉) + 商品識別(号段下拉+顺序自动) → 拼11位
+//   F + 生產流程(2) + 材質(1) + 工藝(1) + 商品識別(号段2+顺序2) + 配件(1) + 服務(1); 顺序号系统自动给段内下一个
+//   ★生產流程分组/归段=料号草案, Jessie+Paul 测试时调数据即可(改 registry 不改结构)
+function _canGenFgCode() { return (typeof canManageProducts === "function") ? canManageProducts() : permIsAdmin(); }
+function _fgRegistry() {
+  const codes = new Map();   // code -> {name, id}
+  (Array.isArray(products) ? products : []).forEach(p => { const c = String(p.erpFgCode || "").trim().toUpperCase(); if (c.length >= 11) codes.set(c, { name: p.name || "", id: p.id }); });
+  return { codes };
+}
+function _fgNextSeq(seg, reg, excludeId) {
+  let max = 0;
+  reg.codes.forEach((v, c) => { if (v.id === excludeId) return; if (c.length >= 9 && c.slice(5, 7) === seg) { const n = parseInt(c.slice(7, 9), 36); if (!isNaN(n) && n > max) max = n; } });
+  return (max + 1).toString(36).toUpperCase().padStart(2, "0").slice(-2);
+}
+let _fgReg = null, _fgGenId = null, _fgExCode = "";
+window._fgCodeGenModal = () => {
+  if (!_canGenFgCode()) { toast("ไม่มีสิทธิ์สร้างรหัส · 无权生成成品码", "error"); return; }
+  const id = editingProductId || "";
+  const p = id ? (products || []).find(x => x.id === id) : null;
+  _fgOpen({ id, name: ($("p-name")?.value || "").trim() || (p?.name || ""), erpFgCode: ($("p-fgcode")?.value || "").trim() }, id || "");
+};
+const _fgOpen = (m, excludeId) => {
+  if (!m) return;
+  _fgGenId = excludeId || ""; _fgReg = _fgRegistry();
+  const ex = String(m.erpFgCode || "").trim().toUpperCase(); _fgExCode = ex;
+  let dFlow = "", dMatl = "", dCraft = "", dSeg = "", dAcc = "Z", dSvc = "Z";
+  if (ex.length >= 11 && ex[0] === "F") { dFlow = ex.slice(1, 3); dMatl = ex[3]; dCraft = ex[4]; dSeg = ex.slice(5, 7); dAcc = ex[9]; dSvc = ex[10]; }
+  const ov = document.createElement("div");
+  ov.id = "fg-gen-ov";
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(10,12,20,.55);display:grid;place-items:center;z-index:9000;padding:16px;";
+  const inp = "padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;width:100%;box-sizing:border-box;";
+  const combo = (pfx, lbl, selCode, tbl) => `<div style="position:relative;">
+      <label style="font-size:12px;color:#64748b;font-weight:600;">${lbl}</label>
+      <input id="${pfx}-input" type="text" autocomplete="off" placeholder="พิมพ์ค้นหา·打字搜索" value="${escapeAttr(selCode && tbl[selCode] ? selCode + " · " + tbl[selCode] : "")}" style="${inp}margin-top:3px;">
+      <input id="${pfx}" type="hidden" value="${escapeAttr(selCode || "")}">
+      <div id="${pfx}-list" style="display:none;position:absolute;z-index:20;top:100%;left:0;right:0;max-height:180px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);margin-top:2px;"></div>
+    </div>`;
+  ov.innerHTML = `
+  <div style="background:#fff;border-radius:14px;max-width:580px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3);max-height:92vh;overflow:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #e5e7eb;">
+      <div style="font-weight:800;font-size:15px;color:#0f172a;">🏷 สร้างรหัส FG · 生成成品码</div>
+      <button onclick="window._fgClose()" style="border:none;background:none;font-size:22px;cursor:pointer;color:#94a3b8;line-height:1;">×</button>
+    </div>
+    <div style="padding:16px 18px;">
+      <div style="font-size:12.5px;color:#475569;margin-bottom:6px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 11px;"><b style="color:#0f172a;">${escapeHTML(m.name || "-")}</b></div>
+      <div style="font-size:10.5px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:7px;padding:5px 9px;margin-bottom:10px;">⚠ 生產流程分组/归段是草案, 你和 Paul 测试时可调</div>
+      <div style="margin-bottom:10px;">${combo("fg-flow", "生產流程·ขั้นตอน (2)", dFlow, FG_FLOW)}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        ${combo("fg-matl", "材質·วัสดุ (1)", dMatl, FG_MATL)}
+        ${combo("fg-craft", "工藝·เทคนิค (1)", dCraft, FG_CRAFT)}
+      </div>
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:10px;margin-top:10px;align-items:end;">
+        ${combo("fg-seg", "商品識別·号段 (2)", dSeg, FG_SEG)}
+        <div><label style="font-size:12px;color:#64748b;font-weight:600;">顺序·ลำดับ (自动)</label><input id="fg-seq" type="text" readonly value="${escapeAttr(ex.length >= 9 ? ex.slice(7, 9) : "")}" style="${inp}margin-top:3px;background:#f1f5f9;font-family:Consolas,monospace;font-weight:700;text-align:center;"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
+        ${combo("fg-acc", "配件·อะไหล่ (1)", dAcc, FG_ACC)}
+        ${combo("fg-svc", "服務·บริการ (1)", dSvc, FG_SVC)}
+      </div>
+      <div style="margin-top:16px;background:#f1f5f9;border-radius:10px;padding:12px;">
+        <div id="fg-preview" style="display:flex;gap:3px;justify-content:center;align-items:flex-end;flex-wrap:wrap;"></div>
+        <div id="fg-status" style="margin-top:9px;font-size:12.5px;text-align:center;font-weight:600;"></div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end;">
+        <button onclick="window._fgClose()" style="padding:9px 16px;border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:8px;cursor:pointer;font-size:13px;">ยกเลิก·取消</button>
+        <button id="fg-save" onclick="window._fgGenSave()" style="padding:9px 18px;border:none;background:#4f46e5;color:#fff;border-radius:8px;cursor:pointer;font-size:13px;font-weight:700;">💾 สร้าง+บันทึก·生成并保存</button>
+      </div>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener("click", e => { if (e.target === ov) window._fgClose(); });
+  [["fg-flow", FG_FLOW], ["fg-matl", FG_MATL], ["fg-craft", FG_CRAFT], ["fg-seg", FG_SEG], ["fg-acc", FG_ACC], ["fg-svc", FG_SVC]].forEach(([pfx, tbl]) => {
+    const ipt = ov.querySelector("#" + pfx + "-input"), hid = ov.querySelector("#" + pfx), list = ov.querySelector("#" + pfx + "-list");
+    if (!ipt || !hid || !list) return;
+    const render = () => {
+      const q = ipt.value.trim().toLowerCase();
+      const keys = Object.keys(tbl).filter(k => (k + " " + tbl[k]).toLowerCase().includes(q));
+      list.innerHTML = keys.length ? keys.map(k => `<div data-code="${escapeAttr(k)}" style="padding:7px 10px;cursor:pointer;font-size:12.5px;border-bottom:1px solid #f1f5f9;"><b style="font-family:Consolas,monospace;color:#4f46e5;">${escapeHTML(k)}</b> · ${escapeHTML(tbl[k])}</div>`).join("") : `<div style="padding:8px 10px;color:#94a3b8;font-size:12px;">ไม่พบ·没找到</div>`;
+      list.style.display = "";
+    };
+    ipt.addEventListener("focus", render);
+    ipt.addEventListener("input", () => { hid.value = ""; render(); _fgRefresh(); });
+    list.addEventListener("mousedown", e => { const it = e.target.closest("[data-code]"); if (!it) return; e.preventDefault(); const code = it.getAttribute("data-code"); hid.value = code; ipt.value = code + " · " + tbl[code]; list.style.display = "none"; _fgRefresh(); });
+    ipt.addEventListener("blur", () => { setTimeout(() => { list.style.display = "none"; }, 160); });
+  });
+  _fgRefresh();
+};
+window._fgClose = () => { const ov = document.getElementById("fg-gen-ov"); if (ov) ov.remove(); _fgGenId = null; };
+function _fgCompose() {
+  const ov = document.getElementById("fg-gen-ov"); if (!ov) return null;
+  const flow = ov.querySelector("#fg-flow").value, matl = ov.querySelector("#fg-matl").value, craft = ov.querySelector("#fg-craft").value;
+  const seg = ov.querySelector("#fg-seg").value, acc = ov.querySelector("#fg-acc").value || "Z", svc = ov.querySelector("#fg-svc").value || "Z";
+  let seq = "";
+  if (seg) { seq = (_fgExCode.length >= 9 && _fgExCode.slice(5, 7) === seg) ? _fgExCode.slice(7, 9) : _fgNextSeq(seg, _fgReg, _fgGenId); }
+  const code = seg ? ("F" + flow + matl + craft + seg + seq + acc + svc) : "";
+  return { flow, matl, craft, seg, seq, acc, svc, code };
+}
+function _fgRefresh() {
+  const ov = document.getElementById("fg-gen-ov"); if (!ov) return;
+  const r = _fgCompose(); if (!r) return;
+  const { flow, matl, craft, seg, seq, acc, svc, code } = r;
+  const seqEl = ov.querySelector("#fg-seq"); if (seqEl) seqEl.value = seq;
+  const SEG = [["F", "F", "#64748b", "#e2e8f0"], ["流程", flow, "#4f46e5", "#ecebfb"], ["材質", matl, "#0d9488", "#dcf4f1"], ["工藝", craft, "#7c3aed", "#eee9fb"], ["商品段+序", seg + seq, "#b45309", "#fbecd6"], ["配件", acc, "#be185d", "#fbe3ee"], ["服務", svc, "#0369a1", "#dbeafe"]];
+  ov.querySelector("#fg-preview").innerHTML = SEG.map(([lbl, val, col, bg]) => `<div style="text-align:center;"><div style="font-family:Consolas,monospace;font-size:${String(val).length > 2 ? 15 : 22}px;font-weight:700;color:${col};background:${bg};border-radius:6px;padding:4px 7px;min-width:22px;">${escapeHTML(val || "·")}</div><div style="font-size:8.5px;color:#64748b;margin-top:2px;">${lbl}</div></div>`).join("");
+  const st = ov.querySelector("#fg-status"), btn = ov.querySelector("#fg-save");
+  const complete = !!flow && !!matl && !!craft && !!seg && !!acc && !!svc;
+  const fmtOk = /^[A-Z0-9]{2}$/.test(flow) && /^[A-Z0-9]$/.test(matl) && /^[A-Z0-9]$/.test(craft) && /^[0-9]{2}$/.test(seg) && /^[A-Z0-9]{2}$/.test(seq) && /^[A-Z0-9]$/.test(acc) && /^[A-Z0-9]$/.test(svc);
+  const dupE = _fgReg.codes.get(code);
+  const isDup = !!dupE && dupE.id !== _fgGenId;
+  let ok = true, msg = "", col = "#166534";
+  if (!complete) { ok = false; msg = "ข้อมูลไม่ครบ · 资料不全(六段都要选)"; col = "#b45309"; }
+  else if (!fmtOk) { ok = false; msg = "รูปแบบไม่ถูกต้อง · 格式不符"; col = "#b45309"; }
+  else if (isDup) { ok = false; msg = `รหัสนี้มีอยู่แล้ว · 此码已存在 (${escapeHTML(String(dupE.name || "").slice(0, 20))})`; col = "#b91c1c"; }
+  else { msg = `✓ ใช้ได้ · 可用: ${code}`; col = "#166534"; }
+  st.textContent = msg; st.style.color = col;
+  btn.disabled = !ok; btn.style.opacity = ok ? "1" : ".45"; btn.style.cursor = ok ? "pointer" : "not-allowed";
+}
+window._fgGenSave = () => {
+  const ov = document.getElementById("fg-gen-ov"); if (!ov) return;
+  const r = _fgCompose(); if (!r) return;
+  const { flow, matl, craft, seg, acc, svc, code } = r;
+  if (!(flow && matl && craft && seg && acc && svc) || code.length !== 11) { toast("ข้อมูลไม่ครบ/ผิด · 资料不全或格式不符", "error"); return; }
+  const dupE = _fgReg.codes.get(code);
+  if (dupE && dupE.id !== _fgGenId) { toast("รหัสนี้มีอยู่แล้ว · 号码已存在", "error"); return; }
+  if ($("p-fgcode")) $("p-fgcode").value = code;
+  _fgPaint("p-fgcode-disp", code);
+  window._fgClose();
+  toast(`✅ FG: ${code} — กด「บันทึก」สินค้า · 已填入, 按产品「保存」才生效`, "success");
+};
+function _fgPaint(elId, code) {
+  const el = document.getElementById(elId); if (!el) return;
+  code = String(code || "").trim().toUpperCase();
+  if (!code) { el.innerHTML = `<span style="color:#94a3b8;font-weight:400;font-family:inherit;">ยังไม่มีรหัส · 尚无成品码</span>`; return; }
+  const seg = code.length >= 11
+    ? `<span style="color:#64748b;">${escapeHTML(code[0])}</span><span style="color:#4f46e5;">${escapeHTML(code.slice(1, 3))}</span><span style="color:#0d9488;">${escapeHTML(code[3])}</span><span style="color:#7c3aed;">${escapeHTML(code[4])}</span><span style="color:#b45309;">${escapeHTML(code.slice(5, 9))}</span><span style="color:#be185d;">${escapeHTML(code[9])}</span><span style="color:#0369a1;">${escapeHTML(code[10])}</span>`
+    : escapeHTML(code);
+  el.innerHTML = seg;
+}
 $("product-delete")?.addEventListener("click", deleteProduct);
 $("prod-search")?.addEventListener("input", renderProducts);
 $("btn-export-installers")?.addEventListener("click", () => {
@@ -4369,7 +4779,7 @@ async function deleteFollowup() {
   if (!editingFollowupId || !canManageFollowups()) return;
   const t = followups.find(x => x.id === editingFollowupId);
   if (!confirm(`ลบงานติดตามข้อ ${t?.no || ""}? · 删除此跟进任务?`)) return;
-  try { await deleteDoc(doc(db, "followups", editingFollowupId)); logActivity("delete", "followup", String(t?.no || ""), "ลบงานติดตาม"); toast("ลบแล้ว · 已删除", "success"); closeFollowupModal(); }
+  try { await archiveThenDelete("followups", editingFollowupId, { reason: "ลบงานติดตาม·删除跟进任务", label: String(t?.no || "") }); logActivity("delete", "followup", String(t?.no || ""), "ลบงานติดตาม"); toast("ลบแล้ว · 已删除", "success"); closeFollowupModal(); }
   catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
 }
 $("btn-new-followup")?.addEventListener("click", () => openFollowupModal());
@@ -4511,6 +4921,7 @@ window._openTutorials = () => {
   ];
   // 🧩 业务其它操作(支线手册, 真截图版 2026-11-05)
   const extras = [
+    { no: "💰", zh: "Capex 开票前资料交接", th: "CAPEX ส่งเอกสารก่อนออก IV", who: "ฝ่ายขายและบัญชี · 业务及会计", url: "tutorials/capex.html?v=20261120", ready: true },
     { no: "🔍", zh: "看现场（SS）", th: "ดูหน้างาน SS", who: "业务员 · ฝ่ายขาย", url: "tutorials/ss-sitevisit.html?v=20261105a", ready: true },
     { no: "🔌", zh: "需先留电线（安装两次）", th: "ต้องร้อยสายไฟก่อนติดตั้ง", who: "业务员 · ฝ่ายขาย", url: "tutorials/wiring.html?v=20261109a", ready: true },
     { no: "🆓", zh: "免费单（SF）", th: "งานฟรี SF", who: "业务员 · ฝ่ายขาย", url: "tutorials/sf-free.html?v=20261105a", ready: true },
@@ -4637,7 +5048,7 @@ async function savePkb() {
 async function deletePkb() {
   if (!editingPkbId || !canManageProductKB()) return;
   if (!confirm("ลบความรู้นี้? · 删除这条知识?")) return;
-  try { await deleteDoc(doc(db, "productKB", editingPkbId)); logActivity("delete", "productKB", editingPkbId, "ลบความรู้"); toast("ลบแล้ว · 已删除", "success"); closePkbModal(); }
+  try { await archiveThenDelete("productKB", editingPkbId, { reason: "ลบความรู้สินค้า·删除产品知识" }); logActivity("delete", "productKB", editingPkbId, "ลบความรู้"); toast("ลบแล้ว · 已删除", "success"); closePkbModal(); }
   catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
 }
 $("btn-new-pkb")?.addEventListener("click", () => openPkbModal());
@@ -4737,7 +5148,7 @@ async function savePrice() {
 async function deletePrice() {
   if (!editingPriceId || !canManagePrices()) return;
   if (!confirm("ลบรายการราคานี้? · 删除这条价目?")) return;
-  try { await deleteDoc(doc(db, "priceItems", editingPriceId)); logActivity("delete", "priceItem", editingPriceId, "删价目"); toast("ลบแล้ว · 已删除", "success"); closePriceModal(); }
+  try { await archiveThenDelete("priceItems", editingPriceId, { reason: "ลบรายการราคา·删除价目" }); logActivity("delete", "priceItem", editingPriceId, "删价目"); toast("ลบแล้ว · 已删除", "success"); closePriceModal(); }
   catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
 }
 $("btn-new-price")?.addEventListener("click", () => openPriceModal());
@@ -4999,14 +5410,204 @@ $("f-install-price")?.addEventListener("input", () => { try { renderInstallerSec
 
 // ===== 🔁 安装/整改轮次 (采购: 一个SO多次进场, 每次收/不收费) — Phase 1 记录; Phase 2 接周结算 =====
 function _installRounds(p) { return Array.isArray(p?.installRounds) ? p.installRounds : []; }
-// 🔌 这笔安装款可否进周结算: 留电线轮次 = 这趟做完(round.done)就能付(不等正式安装); 其他(首装/整改) = 等正式安装确认(installApproved) (owner 2026-11-09)
-function _instAsgReady(p, a) {
-  if (a && a.roundSeq != null) {
-    const r = _installRounds(p).find(x => x.seq === a.roundSeq);
-    if (r && r.type === "wiring") return !!r.done;
+// Firestore map field order is not significant. Keep array order and all values
+// significant so a real concurrent edit still blocks an outdated dialog.
+function _instSnapshot(value) {
+  return JSON.stringify(value ?? [], (_key, item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
+  });
+}
+// seq is an immutable link, displayNo is the chronological visit number.
+function _visitTimeline(p) {
+  const main = { seq: 1, type: p.installMainType || "install", date: effectiveInstallDate(p) || "", installerId: p.installerId || "", installerName: p.installerName || "", done: !!p.stages?.STEP?.installApproved, mainVisit: true };
+  const entries = [main, ..._installRounds(p).filter(r => Number(r.seq) !== 1)].map((r, i) => ({ ...r, sourceIndex: i }));
+  const dateKey = r => /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || "")) ? r.date : "9999-99-99";
+  return entries.sort((a, b) => dateKey(a).localeCompare(dateKey(b)) || a.sourceIndex - b.sourceIndex).map((r, i) => ({ ...r, displayNo: dateKey(r) === "9999-99-99" ? "ยังไม่ระบุวัน" : i + 1 }));
+}
+function _visitNumber(p, seq) {
+  return _visitTimeline(p).find(r => Number(r.seq) === Number(seq))?.displayNo || "—";
+}
+function _visitTypeLabel(type) { return _ROUND_TYPE_LBL[type] || type || "—"; }
+window._setMainVisitType = async (id, input) => {
+  const p = projects.find(x => x.id === id); if (!p) return;
+  const prior = p.installMainType || "install", type = input.value;
+  if (!canAssignInstaller() || !Object.hasOwn(_ROUND_TYPE_LBL, type)) { input.value = prior; toast("ไม่มีสิทธิ์หรือประเภทไม่ถูกต้อง", "error"); return; }
+  input.disabled = true;
+  try {
+    await setDoc(doc(db, "projects", id), { installMainType: type, updatedAt: serverTimestamp() }, { merge: true });
+    p.installMainType = type; renderInstallRounds();
+  } catch (e) { input.value = prior; toast("บันทึกไม่สำเร็จ: " + e.message, "error"); }
+  finally { input.disabled = false; }
+};
+
+// Purchasing queues follow the visit, including old visits created before awaitingInstaller.
+function _purchRoundAssigns(p, r) {
+  return _instAssigns(p).filter(a => _assignmentRoundSeq(a) === Number(r.seq));
+}
+function _purchRoundQueue(p, key) {
+  if (p.status === "cancelled") return [];
+  return _visitTimeline(p).filter(r => !r.mainVisit).filter(r => {
+    if (!Number.isFinite(Number(r.seq)) || Number(r.seq) <= 1 || r.crewType === "inhouse") return false;
+    const asg = _purchRoundAssigns(p, r);
+    // Old visits may lack done even after payment. Payment is authoritative
+    // for this visit only; an unpaid/new visit of the same SO stays visible.
+    const feeRows = asg.filter(a => a.installerId);
+    const fullyPaid = feeRows.length > 0 && feeRows.every(a => a.paid || (_instAsgAmt(a) > 0 && _instRemain(a) <= 0));
+    if (fullyPaid) return false;
+    const assigned = !!r.installerId || asg.some(a => a.installerId);
+    if (key === "pu-toassign") return !r.done && !assigned && !!r.awaitingInstaller;
+    if (key === "pu-assigned") return !r.done && assigned;
+    if (key === "pu-fill") return !!r.done && assigned && !asg.some(a => _instPayable(a));
+    return false;
+  });
+}
+function _assignmentVisitDate(p, a) {
+  const seq = _assignmentRoundSeq(a);
+  return seq === 1 ? effectiveInstallDate(p) : (_installRounds(p).find(r => Number(r.seq) === seq)?.date || "");
+}
+function _purchRoundRowHTML(p, r, key, canAssign, keyword = "") {
+  const asg = _purchRoundAssigns(p, r);
+  const name = asg.map(a => a.installerName || _installerById(a.installerId)?.name || "").filter(Boolean).join(", ") || r.installerName || _installerById(r.installerId)?.name || "";
+  const hay = [docLabel(p), "รอบ " + _visitNumber(p, r.seq), p.customer, p.primaryOwner, r.note, name].filter(Boolean).join(" ");
+  const pics = _assignmentPhotos(p, { forRound: r.seq });
+  const status = key === "pu-toassign" ? "รอจัดช่าง·待排师傅" : key === "pu-fill" ? "เสร็จแล้ว รอกรอกค่าจ้าง·待填费" : "รอติดตั้ง·待安装";
+  return `<tr data-visit-so="${escapeAttr(p.id)}" data-visit-no="${_visitNumber(p, r.seq)}" data-lk="instlist" data-hay="${escapeAttr(hay)}" ${key === "pu-fill" ? `data-fill-id="${escapeAttr(p.id)}-round-${Number(r.seq)}" data-fill-hay="${escapeAttr(hay)}"` : ""} style="border-top:1px solid #ffedd5;${keyword && !hay.toLowerCase().includes(keyword) ? "display:none;" : ""}">
+    <td style="padding:6px 9px;"><b>${escapeHTML(docLabel(p))} · รอบ ${_visitNumber(p, r.seq)}</b><div>${escapeHTML(r.note || "")}</div></td>
+    <td>${escapeHTML(p.customer || "")}</td><td>${escapeHTML(p.primaryOwner || "")}</td>
+    <td>${escapeHTML(name || "รอจัด·待排")}${canAssign ? `<br><button type="button" onclick="window._openInstTechs('${escapeAttr(p.id)}','${key}',{roundSeq:${Number(r.seq)}})">✏️ เพิ่ม/แก้ช่าง·加改师傅</button>` : ""}</td>
+    <td>${escapeHTML(_installerById(r.installerId || asg[0]?.installerId)?.phone || "")}</td>
+    <td>${escapeHTML(r.date ? displayDate(r.date) : "—")}</td>
+    <td>${status}${key === "pu-assigned" && canAssign ? asg.filter(a => !a.paid && !a.free && _instAsgAmt(a) > 0).map(a => `<br><button type="button" onclick="window._payInstallerOne('${escapeAttr(p.id)}','${escapeAttr(a.id || "0")}')">💰 มัดจำ·订金 (≤50%)</button><span> เหลือ ฿${_instRemain(a).toLocaleString()}</span>`).join("") : ""}${key === "pu-assigned" ? `<br><label><input type="checkbox" data-round-seq="${Number(r.seq)}" ${_canMarkInstall() ? "" : "disabled"} onchange="window._setRoundCompletion('${escapeAttr(p.id)}',this)"> เสร็จรอบนี้·本次完成</label>` : ""}<br>${pics.length ? `<button type="button" data-pics="${escapeAttr(pics.join("\n"))}" onclick="window._viewImg(this.dataset.pics,'รูปของรอบนี้')">📸 ${pics.length}</button>` : "ยังไม่มีรูป"}</td>
+  </tr>`;
+}
+function _needsWiringRound(p) {
+  return !!p.needWiring && !_installRounds(p).some(r => r.type === "wiring");
+}
+function _hasPendingWiring(p) {
+  return _needsWiringRound(p) || _installRounds(p).some(r => r.type === "wiring" && !r.done);
+}
+function _roundCompletionHTML(p) {
+  const rounds = _visitTimeline(p).filter(r => !r.mainVisit);
+  const rows = _needsWiringRound(p) ? [{ seq: null, type: "wiring", done: false }, ...rounds] : rounds;
+  const canMark = _canMarkInstall();
+  return rows.map(r => {
+    const wiring = r.type === "wiring";
+    const label = _visitTypeLabel(r.type);
+    const round = r.seq == null ? "" : ` ${_visitNumber(p, r.seq)}`;
+    const status = r.done ? "เสร็จแล้ว·已完成" : "รอทำ·待完成";
+    const seq = escapeAttr(String(r.seq ?? ""));
+    const control = canMark ? `<input type="checkbox" data-round-seq="${seq}" ${r.done ? "checked" : ""} onchange="window._setRoundCompletion('${escapeAttr(p.id)}', this)"> ` : "";
+    return `<label style="display:block;white-space:nowrap;color:${r.done ? "#166534" : "#64748b"};" onclick="event.stopPropagation()">${control}${label}${round} · ${status}</label>`;
+  }).join("");
+}
+window._setRoundCompletion = async (id, input) => {
+  const done = input.checked;
+  const seq = input.dataset.roundSeq;
+  input.checked = !done;
+  if (!_canMarkInstall()) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
+  const p = projects.find(x => x.id === id);
+  if (!p) return;
+  input.disabled = true;
+  try {
+    const ref = doc(db, "projects", id);
+    const rounds = await runTransaction(db, async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error("ไม่พบใบงาน · 找不到工单");
+      const latest = snap.data();
+      const next = [..._installRounds(latest)];
+      if (seq === "") {
+        if (!done || !_needsWiringRound(latest)) return next;
+        const newSeq = Math.max(1, ...next.map(r => Number(r.seq) || 0)) + 1;
+        next.push({ seq: newSeq, type: "wiring", done: true, charge: false, fee: 0 });
+      } else {
+        const index = next.findIndex(r => String(r.seq) === seq);
+        if (index < 0) throw new Error("ไม่พบรอบเข้าหน้างาน · 找不到进场轮次");
+        if (!!next[index].done === done) return next;
+        next[index] = { ...next[index], done };
+      }
+      tx.update(ref, { installRounds: next, updatedAt: serverTimestamp() });
+      return next;
+    });
+    p.installRounds = rounds;
+    input.checked = !!rounds.find(r => seq === "" ? r.type === "wiring" : String(r.seq) === seq)?.done;
+    renderHomeTodos();
+    if (window._curTodoKey) window._showTodo(window._curTodoKey);
+    toast("อัปเดตรอบเข้าหน้างานแล้ว · 已更新进场轮次", "success");
+  } catch (e) {
+    toast("บันทึกไม่สำเร็จ · 保存失败: " + e.message, "error");
+  } finally {
+    input.disabled = false;
   }
+};
+// Linked visits require their own completion. Main installation retains its existing confirmation.
+function _instAsgReady(p, a) {
+  if (_assignmentRoundSeq(a || {}) > 1) {
+    const round = _installRounds(p).find(r => Number(r.seq) === _assignmentRoundSeq(a));
+    return !!round?.done;
+  }
+  if (_asgLegacyWiring(a) && _wiringDone(p)) return true;   // แถวเก่าที่ยังไม่เคยเลือกรอบ แต่หมายเหตุเขียนว่าร้อยสายไฟ
   return !!(p && p.stages && p.stages.STEP && p.stages.STEP.installApproved);
 }
+// 🔁 ค่าช่างแต่ละแถวผูกกับ「ครั้งเข้าหน้างาน」ได้ (อัง 2026-11-24: ช่างเข้าหลายรอบ แต่ละรอบคนละงาน เก็บเงินบ้างไม่เก็บบ้าง)
+//    forRound = seq ของรอบใน installRounds · null = ติดตั้งหลัก (รอบ 1) · ไม่มีฟิลด์ = แถวเก่าที่ยังไม่เคยเลือก
+//    ⚠ ใช้ฟิลด์ใหม่ forRound ไม่ใช้ roundSeq — roundSeq เป็นของแถวที่ระบบสร้างจากรอบเก็บเงิน (_reconcileRoundAssigns จะลบทิ้งถ้ารอบไม่เก็บเงิน)
+//    เดิม: ค่าร้อยสายไฟที่จัดซื้อใส่เป็นแถวช่างธรรมดา ไม่ผูกรอบ → รอติดตั้งเสร็จทั้งงานถึงจ่ายได้ ไม่ไปการ์ดสรุปจ่าย
+const _WIRING_NOTE_RE = /ร้อยสาย|留电线|穿线/;
+function _asgRound(p, a) {
+  if (!a || a.fromRound || a.forRound == null) return null;
+  return _installRounds(p).find(r => r && r.seq === a.forRound) || null;
+}
+function _asgLegacyWiring(a) { return !!a && !a.fromRound && a.forRound === undefined && _WIRING_NOTE_RE.test(String(a.note || "")); }
+function _isWiringAsg(p, a) {
+  if (!a) return false;
+  if (a.roundSeq != null) { const r = _installRounds(p).find(x => x.seq === a.roundSeq); if (r) return r.type === "wiring"; }
+  const fr = _asgRound(p, a); if (fr) return fr.type === "wiring";
+  return _asgLegacyWiring(a);
+}
+function _wiringDone(p) { return _installRounds(p).some(r => r && r.type === "wiring" && r.done); }
+const _ROUND_TYPE_LBL = { demolition: "รื้อถอน·拆除", additional: "งานเพิ่ม·增项", downtime: "ค่าเสียเวลา·误工", wiring: "🔌 ร้อยสายไฟ·留电线", install: "🔧 ติดตั้งหลัก·主要安装", rework: "🛠 แก้งาน·整改" };
+// 🔁 ตัวเลือก「ค่านี้ของรอบไหน」ในหน้าต่างจัดช่าง · 这笔费用属于哪一次进场
+//    รอบที่ตั้งเก็บเงินในตารางรอบไว้แล้ว ไม่ให้เลือก (มีแถวค่าช่างของรอบนั้นอยู่แล้ว เลือกซ้ำ = จ่ายซ้ำ)
+//    ต้องร้อยสายไฟแต่ยังไม่มีรอบ → มีตัวเลือก「ร้อยสายไฟ (สร้างรอบใหม่)」บันทึกแล้วสร้างรอบให้
+function _asgRoundOptions(p, a) {
+  const rounds = _visitTimeline(p).filter(r => !r.mainVisit && r.seq != null && !(r.charge && Number(r.fee) > 0 && r.installerId));
+  let sel = a.forRound === undefined ? undefined : (a.forRound == null ? "" : String(a.forRound));
+  if (sel === undefined && (a.pickWiring || _asgLegacyWiring(a))) {   // เดาให้ก่อน: หมายเหตุมีคำร้อยสายไฟ / เปิดจากกล่องเตือนร้อยสายไฟ
+    const w = rounds.find(r => r.type === "wiring" && !r.done) || rounds.find(r => r.type === "wiring");
+    sel = w ? String(w.seq) : (_needsWiringRound(p) ? "wiring-new" : "");
+  }
+  if (sel === undefined) sel = "";
+  const o = (v, t) => `<option value="${escapeAttr(v)}"${sel === v ? " selected" : ""}>${t}</option>`;
+  return o("", `รอบ ${_visitNumber(p, 1)} · ${_visitTypeLabel(p.installMainType || "install")}`)
+    + rounds.map(r => o(String(r.seq), `รอบ ${_visitNumber(p, r.seq)} · ${_ROUND_TYPE_LBL[r.type] || r.type}${r.date ? " · " + escapeHTML(displayDate(r.date)) : ""}${r.done ? " · ✅เสร็จ" : ""}`)).join("")
+    + (_needsWiringRound(p) || sel === "wiring-new" ? o("wiring-new", "🔌 ร้อยสายไฟ (สร้างรอบใหม่)·新建留电线") : "");
+}
+// 🔌 กล่องเตือนบนการ์ด「รอจัดช่าง」: ฝ่ายขายติ๊กร้อยสายไฟแล้ว แต่ยังไม่มีค่าช่างร้อยสายไฟ (ไม่เพิ่มการ์ดใหม่ — คุณเจสซี่ไม่เอาการ์ดเพิ่ม)
+//    ออกจากกล่องเมื่อ: มีแถวค่าช่างที่เลือกรอบร้อยสายไฟ · กด「ร้อยเอง ไม่มีค่า」(wiringNoFee) · ช่างบริษัท · ไม่มีค่าติดตั้ง · ติดตั้งเสร็จแล้ว · ถูกตีกลับ
+//    业务勾了留电线但还没有留电线师傅费 → 在「待排师傅」卡顶部提醒采购
+function _hasWiringJob(p) { return !!p?.needWiring || _installRounds(p).some(r => r && r.type === "wiring"); }
+function _wiringFeePending(p) {
+  if (!_hasWiringJob(p) || p.wiringNoFee || p.installNoFee) return false;
+  if (!(p.soReleased || p.productionReceived || p.skipProduction)) return false;   // ยังเป็นใบเสนอราคา ยังไม่ต้องจัดช่าง
+  if (p.stages?.STEP?.installApproved) return false;
+  if (_crewIsInhouse(p) || _retAway(p)) return false;
+  if (typeof _ogPending === "function" && _ogPending(p)) return false;   // รอคุณพอลอนุมัติ จัดช่างไม่ได้อยู่แล้ว
+  return !_instAssigns(p).some(a => _isWiringAsg(p, a));
+}
+window._wiringNoFee = async (id) => {
+  if (!canAssignInstaller()) { toast("เฉพาะฝ่ายจัดซื้อ · 仅采购", "error"); return; }
+  const p = projects.find(x => x.id === id); if (!p) return;
+  if (!confirm(`${docLabel(p)}: ร้อยสายไฟใช้คนของเราเอง ไม่มีค่าช่างใช่ไหม? · 留电线用自己人,没有师傅费?`)) return;
+  const patch = { wiringNoFee: true, wiringNoFeeBy: currentUser?.name || currentUser?.email || "", wiringNoFeeAt: new Date().toISOString(), updatedAt: serverTimestamp() };
+  try {
+    await setDoc(doc(db, "projects", id), patch, { merge: true });
+    Object.assign(p, patch);
+    logActivity("update", "project", p.docNumber || id, "🔌 留电线: 自己人做·无师傅费");
+    toast("✓ บันทึกแล้ว · 已保存", "success");
+    renderHomeTodos(); if (window._curTodoKey) window._showTodo(window._curTodoKey);
+  } catch (e) { toast("บันทึกไม่สำเร็จ · 保存失败: " + e.message, "error"); }
+};
 // 💵 让「收费的安装/整改轮次」= 一笔要付给师傅的钱, 自动接进采购付款流(installAssignments) (owner 2026-09-26「输入了第二次费用为什么采购看不到」)
 // 每个收费轮次(charge=true,fee>0,有师傅)→ 对应一条 installAssignments{roundSeq链接}; 采购结算/付款/PS 全走现成逻辑。不收费/删轮次→移除(已付/已交则保留)。
 function _reconcileRoundAssigns(p, roundsArr) {
@@ -5018,28 +5619,29 @@ function _reconcileRoundAssigns(p, roundsArr) {
   for (const r of rounds) {
     if (!r || r.seq == null) continue;
     const idx = base.findIndex(a => a && a.roundSeq === r.seq);
-    if (r.charge && Number(r.fee) > 0 && r.installerId) {
+    const _manual = base.some(a => a && !a.fromRound && a.forRound === r.seq);   // 🔁 จัดซื้อผูกแถวค่าช่างกับรอบนี้ไว้แล้ว (forRound) → ไม่สร้างแถวซ้ำ กันจ่ายสองรอบ
+    if (r.charge && Number(r.fee) > 0 && r.installerId && !_manual) {
       if (idx >= 0) {
         const cur = base[idx];
-        if (cur.paid) base[idx] = { ...cur, roundNote: r.note || cur.roundNote || "" };   // 已付: 金额不动, 只更新备注
+        if (cur.paid || cur.settled || Number(cur.paidAmount) > 0) base[idx] = { ...cur, roundNote: r.note || cur.roundNote || "" };   // 已付: 金额不动, 只更新备注
         else base[idx] = { ...cur, installerId: r.installerId, installerName: r.installerName || "", price: Number(r.fee) || 0, free: false, roundSeq: r.seq, roundNote: r.note || "", fromRound: true };
       } else {
         base.push({ id: "round" + r.seq, installerId: r.installerId, installerName: r.installerName || "", price: Number(r.fee) || 0, extraCost: 0, costItems: [], free: false, settled: false, paid: false, roundSeq: r.seq, roundNote: r.note || "", fromRound: true });
       }
-    } else if (idx >= 0 && !base[idx].paid && !base[idx].settled) {
+    } else if (idx >= 0 && !base[idx].paid && !base[idx].settled && !(Number(base[idx].paidAmount) > 0)) {
       base.splice(idx, 1);   // 改成不收费 → 撤掉待付项(未付未交才撤)
     }
   }
   // 轮次被删 → 撤掉其付款项(未付未交才撤)
-  for (let i = base.length - 1; i >= 0; i--) { const a = base[i]; if (a && a.fromRound && a.roundSeq != null && !rounds.some(r => r.seq === a.roundSeq) && !a.paid && !a.settled) base.splice(i, 1); }
+  for (let i = base.length - 1; i >= 0; i--) { const a = base[i]; if (a && a.fromRound && a.roundSeq != null && !rounds.some(r => r.seq === a.roundSeq) && !a.paid && !a.settled && !(Number(a.paidAmount) > 0)) base.splice(i, 1); }
   return base;
 }
 // 🔁 第二次+安装日期 — 采购/安装列表里显示每次进场(整改/补装)的日期 (owner 2026-09-22「有第二次安装也要显示日期」)
 function _instDatesHTML(p) {
-  const rounds = _installRounds(p).filter(r => r && r.date);
+  const rounds = _visitTimeline(p).filter(r => !r.mainVisit && r.date);
   if (!rounds.length) return "";
   return rounds.map(r => {
-    const n = r.seq || "";
+    const n = _visitNumber(p, r.seq);
     const tip = [r.note || "", r.installerName || ""].filter(Boolean).join(" · ");
     const lbl = r.type === "wiring" ? "🔌 ร้อยสายไฟ·留电线" : ("🔁 " + (n ? ("ครั้งที่ " + n + "·第" + n + "次") : "เพิ่ม·加装"));
     return `<div style="font-size:10px;color:${r.type === "wiring" ? "#0d9488" : "#7c3aed"};font-weight:700;white-space:nowrap;" title="${escapeAttr(tip)}">${lbl}: ${displayDate(r.date)}${r.installerName ? ` <span style="font-weight:400;color:#64748b;">${escapeHTML(String(r.installerName).slice(0, 12))}</span>` : ""}</div>`;
@@ -5052,19 +5654,18 @@ function renderInstallRounds() {
   if (!p) { box.innerHTML = ""; return; }
   const canAssign = canAssignInstaller(), canPrice = canSeeInstallMgmt();
   // 🆕 业务主负责人/同队也能「加一次进场+备注」(报障许愿 เจ 2026-07-16); 改/删/收费仍只有采购
-  const canAddRound = canAssign || permIsAdmin() || _ownerIsMe(p.primaryOwner || "") || _isMyTeamOrder(p);
-  const rounds = _installRounds(p);
-  const r1name = p.installerName || (_installerById(p.installerId)?.name) || "";
-  const r1 = (r1name || Number(p.installPrice) > 0)   // 第1次 = 现有首次安装
-    ? `<tr><td style="padding:3px 6px;">1</td><td style="padding:3px 6px;">🔧首装</td><td style="padding:3px 6px;">${escapeHTML(r1name || "—")}</td><td style="padding:3px 6px;">${escapeHTML(displayDate(p.installDate) || "")}</td><td style="padding:3px 6px;color:#b45309;">${canPrice ? (Number(p.installPrice) > 0 ? "💵฿" + Number(p.installPrice).toLocaleString() : "—") : ""}</td><td style="padding:3px 6px;">${p.stages?.STEP?.installApproved ? "✅" : "⏳"}</td><td></td></tr>`
-    : "";
+  const canAddRound = isProductionStaff() || canAssign || permIsAdmin() || _ownerIsMe(p.primaryOwner || "") || _isMyTeamOrder(p);
+  const rounds = _visitTimeline(p);
+  const r1 = "";
+  const _linked = _instAssigns(p).filter(a => a && !a.fromRound && a.forRound != null);   // 🔁 แถวค่าช่างที่จัดซื้อผูกกับรอบ (หน้าต่างจัดช่าง)
   const rows = rounds.map(r => {
-    const chg = r.charge ? `<span style="color:#b45309;">💵${canPrice ? "฿" + Number(r.fee || 0).toLocaleString() : "เก็บ·收"}</span>` : `<span style="color:#0369a1;">🆓ไม่เก็บ·不收</span>`;
-    const act = canAssign ? `<td style="white-space:nowrap;"><button onclick="window._roundOpen('${p.id}',${r.seq})" style="font-size:10px;padding:2px 6px;border:1px solid #cbd5e1;background:#fff;border-radius:5px;cursor:pointer;">✎</button> <button onclick="window._roundDel('${p.id}',${r.seq})" style="font-size:10px;padding:2px 6px;border:1px solid #fca5a5;background:#fff;color:#b91c1c;border-radius:5px;cursor:pointer;">🗑</button></td>` : "<td></td>";
-    return `<tr><td style="padding:3px 6px;">${r.seq}</td><td style="padding:3px 6px;">${r.type === "wiring" ? "🔌ร้อยสายไฟ·留电线" : r.type === "install" ? "🔧ติดตั้ง·安装" : "🛠แก้งาน·整改"}${r.source ? "<span style='font-size:9px;color:#0d9488;'>·หลังขาย售后</span>" : ""}</td><td style="padding:3px 6px;">${escapeHTML(r.installerName || (r.type === "wiring" ? "👷คนเราเอง·自己工人" : "—"))}</td><td style="padding:3px 6px;">${escapeHTML(displayDate(r.date) || "")}</td><td style="padding:3px 6px;">${chg}</td><td style="padding:3px 6px;">${r.done ? "✅" : "⏳"}</td>${act}</tr>`;
+    const _lk = _instAssigns(p).filter(a => _assignmentRoundSeq(a) === Number(r.seq));
+    const chg = _lk.length ? `<span style="color:#b45309;" title="${escapeAttr(_lk.map(a => a.installerName || "").join(", "))}">💵${canPrice ? "฿" + _lk.reduce((s, a) => s + _instAsgAmt(a), 0).toLocaleString() : "เก็บ·收"} <span style="font-size:9px;color:#64748b;">จากหน้าจัดช่าง·排师傅</span></span>` : r.charge ? `<span style="color:#b45309;">💵${canPrice ? "฿" + Number(r.fee || 0).toLocaleString() : "เก็บ·收"}</span>` : `<span style="color:#0369a1;">🆓ไม่เก็บ·不收</span>`;
+    const act = r.mainVisit ? "<td></td>" : canAssign ? `<td style="white-space:nowrap;"><button onclick="window._roundOpen('${p.id}',${r.seq})" style="font-size:10px;padding:2px 6px;border:1px solid #cbd5e1;background:#fff;border-radius:5px;cursor:pointer;">✎</button> <button onclick="window._roundDel('${p.id}',${r.seq})" style="font-size:10px;padding:2px 6px;border:1px solid #fca5a5;background:#fff;color:#b91c1c;border-radius:5px;cursor:pointer;">🗑</button></td>` : "<td></td>";
+    return `<tr><td style="padding:3px 6px;">${r.displayNo}</td><td style="padding:3px 6px;">${r.mainVisit && canAssign ? `<select onchange="window._setMainVisitType('${escapeAttr(p.id)}',this)">${Object.entries(_ROUND_TYPE_LBL).map(([key, label]) => `<option value="${key}" ${key === r.type ? "selected" : ""}>${escapeHTML(label)}</option>`).join("")}</select>` : escapeHTML(_visitTypeLabel(r.type))}${r.source ? "<span style='font-size:9px;color:#0d9488;'>·หลังขาย售后</span>" : ""}</td><td style="padding:3px 6px;">${escapeHTML(r.installerName || (r.type === "wiring" ? "👷คนเราเอง·自己工人" : "—"))}</td><td style="padding:3px 6px;">${escapeHTML(displayDate(r.date) || "")}</td><td style="padding:3px 6px;">${chg}</td><td style="padding:3px 6px;">${r.done ? "✅" : "⏳"}</td>${act}</tr>`;
   }).join("");
   if (!r1 && !rounds.length && !canAddRound) { box.innerHTML = ""; return; }
-  const addBtn = canAddRound ? `<button type="button" onclick="window._roundOpen('${p.id}',null)" style="margin-top:6px;font-size:12px;padding:5px 11px;border:1px solid #fcd34d;background:#fffbeb;color:#b45309;border-radius:7px;cursor:pointer;font-weight:700;">➕ เพิ่มครั้งติดตั้ง/แก้ · 加一次安装/整改</button>` : "";
+  const addBtn = canAddRound ? `<button type="button" onclick="window._roundOpen('${p.id}',null)" style="margin-top:6px;font-size:12px;padding:5px 11px;border:1px solid #fcd34d;background:#fffbeb;color:#b45309;border-radius:7px;cursor:pointer;font-weight:700;">➕ เพิ่มงานรอบใหม่ (ติดตั้ง/แก้) · 加一次安装/整改</button>` : "";
   box.innerHTML = `<div style="font-size:12px;font-weight:700;color:#166534;margin-bottom:3px;">🔁 ครั้งเข้าหน้างาน · 进场次数(安装/整改/留电线) <span style="font-weight:400;color:#94a3b8;">(แต่ละครั้งเก็บ/ไม่เก็บเงินได้ · 每次可收/不收费)</span></div>
     <div style="overflow:auto;"><table cellspacing="0" style="width:100%;border-collapse:collapse;font-size:11.5px;background:#fff;border-radius:6px;">
     <thead><tr style="background:#f0fdf4;color:#166534;"><th style="padding:3px 6px;text-align:left;">#</th><th style="padding:3px 6px;text-align:left;">ประเภท·类型</th><th style="padding:3px 6px;text-align:left;">ช่าง·师傅</th><th style="padding:3px 6px;text-align:left;">วันที่·日期</th><th style="padding:3px 6px;text-align:left;">เก็บเงิน·收费</th><th style="padding:3px 6px;text-align:left;">เสร็จ·完成</th><th></th></tr></thead>
@@ -5073,13 +5674,15 @@ function renderInstallRounds() {
 window._roundOpen = (id, seq) => {
   const p = projects.find(x => x.id === id); if (!p) return;
   const _isOwnerTeam = _ownerIsMe(p.primaryOwner || "") || _isMyTeamOrder(p);
-  if (!(canAssignInstaller() || permIsAdmin() || _isOwnerTeam)) { toast("เฉพาะฝ่ายจัดซื้อ/เจ้าของงาน · 仅采购/负责人可加", "error"); return; }
+  if (!(canAssignInstaller() || isProductionStaff() || permIsAdmin() || _isOwnerTeam)) { toast("เฉพาะฝ่ายจัดซื้อ/เจ้าของงาน · 仅采购/负责人可加", "error"); return; }
   // ✏ แก้ไข/ตั้งค่าเก็บเงิน ยังจำกัดจัดซื้อ: ขายแก้รอบเดิมไม่ได้ (กันแก้ค่าติดตั้ง)
   if (seq != null && !(canAssignInstaller() || permIsAdmin())) { toast("แก้ไขรอบเดิม เฉพาะฝ่ายจัดซื้อ · 改已有轮次仅采购", "error"); return; }
   _roundTargetId = id; _roundEditSeq = seq;
   // 💵 ส่วนเก็บเงิน: ขายมองไม่เห็น (ขายเพิ่มรอบ = ไม่เก็บเงินเสมอ, จัดซื้อมาตั้งทีหลัง)
   { const cb = $("round-charge-block"); if (cb) cb.style.display = canSeeInstallMgmt() ? "" : "none"; }
   const r = seq != null ? _installRounds(p).find(x => x.seq === seq) : null;
+  $("round-installer-wrap").style.display = canAssignInstaller() ? "" : "none";
+  $("round-crew-type").value = r?.crewType || (r?.installerId ? "outside" : "");
   const sel = $("round-installer");
   if (sel) sel.innerHTML = `<option value="">— เลือกช่าง · 选师傅 —</option>` + (installers || []).map(i => `<option value="${i.id}"${r && r.installerId === i.id ? " selected" : ""}>${_instLabel(i)}</option>`).join("");
   if ($("round-date")) $("round-date").value = r?.date || "";
@@ -5088,7 +5691,7 @@ window._roundOpen = (id, seq) => {
   if ($("round-fee")) $("round-fee").value = r?.fee || "";
   if ($("round-note")) $("round-note").value = r?.note || "";
   if ($("round-done")) $("round-done").checked = !!r?.done;
-  if ($("round-title")) $("round-title").textContent = seq != null ? `🔁 แก้ครั้งที่ ${seq} · 改第${seq}次` : "🔁 เพิ่มครั้งใหม่ · 加一次";
+  if ($("round-title")) $("round-title").textContent = seq != null ? `🔁 แก้ครั้งที่ ${_visitNumber(p, seq)} · 改进场` : "🔁 เพิ่มครั้งใหม่ · 加一次";
   _roundChargeUI();
   $("round-modal")?.classList.remove("hidden");
 };
@@ -5097,30 +5700,59 @@ function closeRoundModal() { $("round-modal")?.classList.add("hidden"); }
 window._roundSave = async () => {
   const id = _roundTargetId; if (!id) return;
   const p = projects.find(x => x.id === id); if (!p) return;
-  const installerId = $("round-installer")?.value || "";
+  const canAssign = canAssignInstaller();
+  const crewType = $("round-crew-type")?.value || "";
+  if (!crewType) { toast("เลือกช่างในบริษัทหรือช่างนอกบริษัทก่อน", "error"); return; }
+  const installerId = canAssign ? ($("round-installer")?.value || "") : "";
   const type = $("round-type")?.value || "rework";
-  const charge = !!$("round-charge")?.checked;
-  if (!installerId && (type !== "wiring" || charge)) { toast("เลือกช่างก่อน · 请先选师傅(留电线用自己工人可不选, 收费则必选)", "error"); return; }
+  const charge = canAssign && crewType === "outside" && !!$("round-charge")?.checked;
+  if (!installerId && charge) { toast("เลือกช่างก่อน · 请先选师傅(留电线用自己工人可不选, 收费则必选)", "error"); return; }
   const inst = (installers || []).find(x => x.id === installerId);
-  const rec = { installerId, installerName: inst?.name || "", date: $("round-date")?.value || "", type, charge, fee: charge ? (Number($("round-fee")?.value) || 0) : 0, note: ($("round-note")?.value || "").trim(), done: !!$("round-done")?.checked };
-  const arr = [..._installRounds(p)];
-  if (_roundEditSeq != null) { const i = arr.findIndex(x => x.seq === _roundEditSeq); if (i >= 0) arr[i] = { ...arr[i], ...rec }; }
-  else { const seq = arr.length ? Math.max(...arr.map(x => x.seq || 1)) + 1 : 2; arr.push({ seq, ...rec, by: currentUser?.name || currentUser?.email || "", at: new Date().toISOString() }); }
-  const newAsg = _reconcileRoundAssigns(p, arr);   // 💵 收费轮次 → 同步进采购付款流
+  const rec = { crewType, installerId, installerName: inst?.name || "", date: $("round-date")?.value || "", type, charge, fee: charge ? (Number($("round-fee")?.value) || 0) : 0, note: ($("round-note")?.value || "").trim(), done: !!$("round-done")?.checked };
+  const pendingAssignment = crewType === "outside" && !installerId;
+  if (!canAssign && (!rec.date || !rec.note)) { toast("กรุณาระบุวันนัดและรายละเอียดงานรอบใหม่", "error"); return; }
+  rec.awaitingInstaller = pendingAssignment;
+  const editSeq = _roundEditSeq;
+  const submit = $("round-submit");
+  if (submit?.disabled) return;
+  if (submit) submit.disabled = true;
   try {
-    await setDoc(doc(db, "projects", id), { installRounds: arr, installAssignments: newAsg, updatedAt: serverTimestamp() }, { merge: true });
-    p.installRounds = arr; p.installAssignments = newAsg;
+    const ref = doc(db, "projects", id);
+    const result = await runTransaction(db, async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error("ไม่พบ SO");
+      const latest = snap.data();
+      const arr = [..._installRounds(latest)];
+      const highest = Math.max(1, Number(latest.lastInstallRoundSeq) || 0, ...arr.map(r => Number(r.seq) || 0));
+      let lastInstallRoundSeq = highest;
+      if (editSeq != null) {
+        const index = arr.findIndex(r => r.seq === editSeq);
+        if (index < 0) throw new Error("ไม่พบรอบที่เลือก");
+        arr[index] = { ...arr[index], ...rec };
+      } else {
+        lastInstallRoundSeq++;
+        arr.push({ ...rec, seq: lastInstallRoundSeq, additionalWork: true, by: currentUser?.name || currentUser?.email || "", at: new Date().toISOString() });
+      }
+      const assignments = _reconcileRoundAssigns(latest, arr);
+      tx.update(ref, { installRounds: arr, installAssignments: assignments, lastInstallRoundSeq, updatedAt: serverTimestamp() });
+      return { arr, assignments };
+    });
+    const { arr, assignments } = result;
+    p.installRounds = arr;
+    p.installAssignments = assignments;
     logActivity("update", "project", p.docNumber || id, `🔁 安装/整改次数(${arr.length}次+首装)`);
     toast(charge && Number(rec.fee) > 0 ? "✓ บันทึกแล้ว + ส่งค่าจ่ายช่างให้จัดซื้อ · 已保存(收费已进采购付款)" : "✓ บันทึกแล้ว · 已保存", "success");
     closeRoundModal(); try { renderInstallRounds(); } catch (e) {} try { renderHomeTodos(); } catch (e) {}
   } catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
+  finally { if (submit) submit.disabled = false; }
 };
 window._roundDel = async (id, seq) => {
   const p = projects.find(x => x.id === id); if (!p) return;
   if (!(canAssignInstaller() || permIsAdmin())) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
   if (!confirm(`ลบครั้งที่ ${seq}? · 删除第${seq}次?`)) return;
   const arr = _installRounds(p).filter(x => x.seq !== seq);
-  const newAsg = _reconcileRoundAssigns(p, arr);   // 💵 删收费轮次 → 撤掉未付的付款项
+  const newAsg = _reconcileRoundAssigns(p, arr)   // 💵 删收费轮次 → 撤掉未付的付款项
+    .map(a => (a && !a.fromRound && a.forRound === seq && !a.paid && !a.settled) ? { ...a, forRound: null } : a);   // 🔁 แถวค่าช่างที่ผูกรอบนี้ → กลับไปเป็นติดตั้งหลัก (กันเลขรอบใหม่มาชนทีหลัง)
   try { await setDoc(doc(db, "projects", id), { installRounds: arr, installAssignments: newAsg, updatedAt: serverTimestamp() }, { merge: true }); p.installRounds = arr; p.installAssignments = newAsg; logActivity("update", "project", p.docNumber || id, `🔁 删除安装次数#${seq}`); toast("✓ ลบแล้ว · 已删", "success"); try { renderInstallRounds(); } catch (e) {} }
   catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
 };
@@ -5175,12 +5807,14 @@ function refreshBranchDatalist() {
 // 💳 开单时显示该客户的信用要求提示 (owner 2026-09-02, 数据来自Jessie填的表格→客户档案)
 function _showCustCreditBanner(rec) {
   const el = $("f-cust-credit-banner"); if (!el) return;
-  const hasData = rec && (_blRec(rec) || rec.creditUpdatedAt || rec.hasCredit !== undefined || rec.requirePO !== undefined || String(rec.orderNote || "").trim() || rec.requireDeposit !== undefined);
+  const _credData = rec && (rec.creditUpdatedAt || rec.hasCredit !== undefined || rec.requirePO !== undefined || String(rec.orderNote || "").trim() || rec.requireDeposit !== undefined);
+  const hasData = rec && (_blRec(rec) || _credData || rec.payFullFirst);
   if (!rec || !hasData) { el.style.display = "none"; el.innerHTML = ""; return; }
   const chip = (txt, col, bg, bd) => `<span style="display:inline-block;font-size:11.5px;font-weight:800;color:${col};background:${bg};border:1px solid ${bd};border-radius:7px;padding:2px 9px;white-space:nowrap;">${txt}</span>`;
   const parts = [];
   if (_blRec(rec)) parts.push(chip("🚫 แบล็คลิสต์ ไม่จ่ายเงิน เปิดงานใหม่ไม่ได้·黑名单不能开新单", "#fff", "#dc2626", "#b91c1c"));
-  parts.push(rec.hasCredit ? chip("✅ มีเครดิต·有信用", "#166534", "#f0fdf4", "#86efac") : chip("🚫 ไม่มีเครดิต·无信用", "#b91c1c", "#fef2f2", "#fca5a5"));
+  if (rec.payFullFirst) parts.push(chip("💰 ต้องจ่าย 100% ก่อนออกติดตั้ง·安装前须付清全款", "#9a3412", "#ffedd5", "#fb923c"));
+  if (_credData || _blRec(rec)) parts.push(rec.hasCredit ? chip("✅ มีเครดิต·有信用", "#166534", "#f0fdf4", "#86efac") : chip("🚫 ไม่มีเครดิต·无信用", "#b91c1c", "#fef2f2", "#fca5a5"));
   if (rec.requirePO) parts.push(chip("📄 ต้องมี PO·下单要PO", "#b45309", "#fffbeb", "#fcd34d"));
   if (Number(rec.creditLimit) > 0) parts.push(chip("💳 วงเงิน·信用额度 ฿" + Number(rec.creditLimit).toLocaleString(), "#0369a1", "#f0f9ff", "#7dd3fc"));
   if (rec.requireDeposit) parts.push(chip("💰 ต้องมัดจำ·要押金" + (String(rec.depositNote || "").trim() ? " " + escapeHTML(String(rec.depositNote).trim()) : ""), "#9a3412", "#ffedd5", "#fdba74"));
@@ -5468,13 +6102,39 @@ function _ensureDocPrefix(val, prefix) {
 }
 // 单号是否合规: 前缀(2-3字母) + 5~9位数字 + 可选拆单后缀 .1/.2 (不许乱点/空格/杂字符)
 function _docNoValid(v) { return /^[A-Z]{2,3}\d{5,9}(\.\d{1,2})?$/.test(String(v || "").trim()); }
-$("f-qt-number")?.addEventListener("change", () => { const e = $("f-qt-number"); if (!e) return; const raw = e.value; e.value = _ensureDocPrefix(e.value, "QT"); if (raw.trim() && e.value !== raw.trim().toUpperCase() && _docNoValid(e.value)) toast("🔧 QT号已自动整理为 " + e.value + " (去掉空格/点/杂字符)", ""); if (e.value && !_docNoValid(e.value)) toast("⚠ QT号格式怪(应为 QT+数字), 请核对: " + e.value, "error"); try { _soFieldQtHint(); } catch (e2) {} });
+$("f-qt-number")?.addEventListener("change", () => { const e = $("f-qt-number"); if (!e) return; const raw = e.value; e.value = _ensureDocPrefix(e.value, "QT"); if (raw.trim() && e.value !== raw.trim().toUpperCase() && _docNoValid(e.value)) toast("🔧 QT号已自动整理为 " + e.value + " (去掉空格/点/杂字符)", ""); if (e.value && !_docNoValid(e.value)) toast("⚠ QT号格式怪(应为 QT+数字), 请核对: " + e.value, "error"); try { _qtDupHint(); } catch (e3) {} try { _soFieldQtHint(); } catch (e2) {} });
 // 🔢 上方SO/SN栏为空但已有QT号 → 栏内灰字显示QT号(只显示,不写docNumber) — 阿Ang PR#211 2026-09-05
 // 🧩 重构批2余量: _SO_FIELD_PH_DEFAULT 已搬到 shared/constants.js
 function _soFieldQtHint() {
   const so = $("f-doc-number"); if (!so) return;
   const qt = ($("f-qt-number")?.value || "").trim();
   so.placeholder = (!so.value.trim() && qt) ? `${qt} · ยังไม่มีเลข SO ใช้เลข QT ไปก่อน · 还没SO号,先用QT号` : _SO_FIELD_PH_DEFAULT;
+}
+// 🔢 QT号撞号提醒 (owner 2026-11-30「手填QT号, 填了已有的号有没有提示」): 查别的单有没有用过这个QT号 → 红字提醒(不拦, 老数据有些也撞号, 照SO查重口径)
+function _qtNumDup(qtNo) {
+  const n = String(qtNo || "").trim().toLowerCase(); if (!n || !/^qt\d/.test(n)) return "";
+  const hit = (projects || []).find(p => p.id !== editingId && [p.qtNumber, p.stages?.QT?.docNumber].some(x => String(x || "").trim().toLowerCase() === n));
+  return hit ? (docLabel(hit) || hit.docNumber || hit.id) : "";
+}
+function _qtDupHint() {
+  const inp = $("f-qt-number"); if (!inp) return;
+  let hint = document.getElementById("f-qt-dup-hint");
+  if (!hint) { hint = document.createElement("div"); hint.id = "f-qt-dup-hint"; hint.style.cssText = "font-size:11.5px;font-weight:700;margin-top:3px;"; inp.insertAdjacentElement("afterend", hint); }
+  const dup = _qtNumDup(inp.value);
+  hint.innerHTML = dup ? `<span style="display:inline-block;background:#fef2f2;border:1px solid #fca5a5;color:#b91c1c;border-radius:6px;padding:3px 8px;">⚠ เลข QT นี้มีใบอื่นใช้แล้ว: ${escapeHTML(dup)} · 这个 QT 号另一单已用了,不能重复</span>` : "";
+}
+// 🔢 单号(SO/SN/SS/SF/SX)撞号查重 (owner 2026-11-30「QT SO 都不可以重复」): 别单已用这个号 → 返回那单标签
+function _docNumDup(docNo) {
+  const n = String(docNo || "").trim().toLowerCase(); if (!n || !/^(so|sn|ss|sf|sx)\d/i.test(n)) return "";
+  const hit = (projects || []).find(p => p.id !== editingId && [p.docNumber, p.stages?.SO?.docNumber].some(x => String(x || "").trim().toLowerCase() === n));
+  return hit ? (docLabel(hit) || hit.docNumber || hit.id) : "";
+}
+function _docDupHint() {
+  const inp = $("f-doc-number"); if (!inp) return;
+  let hint = document.getElementById("f-doc-dup-hint");
+  if (!hint) { hint = document.createElement("div"); hint.id = "f-doc-dup-hint"; hint.style.cssText = "font-size:11.5px;font-weight:700;margin-top:3px;"; inp.insertAdjacentElement("afterend", hint); }
+  const dup = _docNumDup(inp.value);
+  hint.innerHTML = dup ? `<span style="display:inline-block;background:#fef2f2;border:1px solid #fca5a5;color:#b91c1c;border-radius:6px;padding:3px 8px;">⚠ เลขเอกสารนี้มีใบอื่นใช้แล้ว: ${escapeHTML(dup)} · 这个单号另一单已用了,不能重复</span>` : "";
 }
 // 🔢 SO号只在上方一处填; 阶段表SO行(已隐藏)只是镜像 — 上方改/清空则行同步, 不残留旧号致「单号重复」误报(SO6901058↔QT6901455)
 function _soRowMirrorOn() { const t = String($("f-order-type")?.value || "SO"); return t === "SO" || t === "SN"; }
@@ -5486,8 +6146,8 @@ function _soRowMirror() {
   inp.readOnly = true;
   inp.title = "ดึงจากช่องเลขที่เอกสาร (SO) ด้านบน — แก้/ลบที่ช่องบน · 取自上方SO单号, 请在上方修改";
 }
-$("f-qt-number")?.addEventListener("input", () => { try { _soFieldQtHint(); } catch (e) {} });
-$("f-doc-number")?.addEventListener("input", () => { try { _soRowMirror(); } catch (e) {} try { _soFieldQtHint(); } catch (e) {} });
+$("f-qt-number")?.addEventListener("input", () => { try { _soFieldQtHint(); } catch (e) {} try { _qtDupHint(); } catch (e) {} });
+$("f-doc-number")?.addEventListener("input", () => { try { _soRowMirror(); } catch (e) {} try { _soFieldQtHint(); } catch (e) {} try { _docDupHint(); } catch (e) {} });
 // 📦 库存领用: 填「用于哪个SO」→ 自动带出那张SO的客户+分店 (owner 2026-09-12)
 function _stockUsedSoLookup() {
   const soEl = $("f-stock-used-so"); if (!soEl) return;
@@ -5544,7 +6204,7 @@ $("f-doc-number")?.addEventListener("change", () => {
 
 // 🔧 订单类型 SO/SX — SX 维修单时显示「维修类型」并提示单号格式
 // 🧩 批5b-1: applyOrderTypeUI 已搬到 shared/form-helpers.js(见顶部 import)
-$("f-order-type")?.addEventListener("change", () => { applyOrderTypeUI(); applyFieldLocks(); try { _soRowMirror(); } catch (e) {} });   // 🔢 换类型→SO行随上方/解锁 (PR#211)
+$("f-order-type")?.addEventListener("change", () => { applyOrderTypeUI(); applyFieldLocks(); try { _soRowMirror(); } catch (e) {} try { _sfEnsureItemRow(); } catch (e) {} });   // 🔢 换类型→SO行随上方/解锁 (PR#211) + 🆓切到SF自动留一空行
 
 function renderCustomers() {
   const kw = ($("cust-search").value || "").trim().toLowerCase();
@@ -5608,6 +6268,7 @@ function renderCustomers() {
     <tr data-id="${c.id}">
       <td class="num"><small style="color:var(--text-muted);">${idx + 1}</small></td>
       <td><code style="font-family:Consolas,monospace;background:var(--bg);padding:3px 8px;border-radius:4px;font-size:11.5px;font-weight:600;">${escapeHTML(c.customerCode || "-")}</code></td>
+      <td>${_custErpCell(c)}</td>
       <td><b>${escapeHTML(c.customerName || "-")}</b></td>
       <td>${trunc(c.branch, 20)}</td>
       <td>${renderGroupTag(c.group)}</td>
@@ -5680,6 +6341,541 @@ function renderGroupTag(groupCode) {
     : false;
   const textColor = dark ? "#fff" : "#444";
   return `<span style="background:${color};color:${textColor};font-size:11px;padding:2px 8px;border-radius:4px;font-weight:600;">${escapeHTML(name)}</span>`;
+}
+
+// ══════════════ 🔢 客户 ERP 码生成器 (owner Jessie 铁规则 2026-11-30) ══════════════
+//   客户数据库页每行「🔢 生成号码」→ 弹窗选 母公司/子公司/分店/类型 → 自动拼11位 + 实时校验 + 防重复 → 存 erpCode (旧码不动)
+//   铁规则: ①不可越规(段长/格式/全大写A-Z0-9) ②资料不全不可建(母/子/类型齐·生成钮禁用) ③不可重复(全系统唯一) + 同税号前6位一致红字; 每条选项/提示带泰文
+function _canGenCustCode() {
+  return permIsAdmin() || permCan("manageCustomers") || permCan("edit")
+    || (typeof _inAnyDept === "function" && _inAnyDept(["ฝ่ายบัญชี", "ฝ่ายการเงิน"]))
+    || (typeof isPaulApprover === "function" && isPaulApprover());
+}
+function _ccPad3(v) { v = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3); while (v.length < 3) v += "0"; return v; }
+function _ccPadBranch(v) { v = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); while (v.length < 4) v = "0" + v; return v; }
+function _ccCleanNm(n) { return String(n || "").replace(/^\(ห้ามใช้\)\s*/, "").trim(); }
+function _custErpCell(c) {
+  const code = String(c.erpCode || "").trim().toUpperCase();
+  if (!code) return `<span style="color:#cbd5e1;">—</span>`;
+  const seg = code.length >= 11
+    ? `<span style="color:#4f46e5;">${escapeHTML(code.slice(0, 3))}</span><span style="color:#0d9488;">${escapeHTML(code.slice(3, 6))}</span><span style="color:#b45309;">${escapeHTML(code.slice(6, 10))}</span><span style="color:#be185d;">${escapeHTML(code.slice(10))}</span>`
+    : escapeHTML(code);
+  return `<code style="font-family:Consolas,monospace;font-weight:700;font-size:11.5px;letter-spacing:.02em;">${seg}</code>`;   // 🔢 只读显示; 生成在「添加/编辑客户」表单里
+}
+// 实时登记表: 222底本(customer-code-registry) + 系统已有 erpCode 并入 (母/子下拉 + 防重复)
+function _ccRegistry() {
+  const parents = { ...CUST_PARENTS }, subs = {};
+  for (const p in CUST_SUBS) subs[p] = { ...CUST_SUBS[p] };
+  const codes = new Map();   // code -> {th, tax, id}
+  CUST_BASE.forEach(b => { if (b.code) codes.set(String(b.code).toUpperCase(), { th: b.th, tax: String(b.tax || "").replace(/\D/g, ""), id: "" }); });
+  (Array.isArray(customers) ? customers : []).forEach(c => {
+    const code = String(c.erpCode || "").trim().toUpperCase();
+    if (code.length >= 6) {
+      const p = code.slice(0, 3), s = code.slice(3, 6), nm = _ccCleanNm(c.customerName);
+      if (!subs[p]) subs[p] = {};
+      if (s === "ALL") { if (!parents[p]) parents[p] = nm; } else if (!subs[p][s]) subs[p][s] = nm;
+      if (!parents[p]) parents[p] = nm;
+    }
+    if (code.length >= 11) codes.set(code, { th: _ccCleanNm(c.customerName), tax: String(c.taxId || "").replace(/\D/g, ""), id: c.id });
+  });
+  return { parents, subs, codes };
+}
+let _ccReg = null, _ccGenId = null, _ccTax = "";
+// 🔢 从「添加/编辑客户」表单打开生成器 (生成后填进表单的隐藏字段, 按「保存」客户才落库; 列表不再有按钮)
+window._custCodeGenModal = () => {
+  if (!_canGenCustCode()) { toast("ไม่มีสิทธิ์สร้างรหัส · 无权生成客户号码", "error"); return; }
+  const editing = editingCustomerId ? (customers || []).find(x => x.id === editingCustomerId) : null;
+  _ccOpen({
+    id: editingCustomerId || "",
+    customerName: ($("c-name")?.value || "").trim() || (editing?.customerName || ""),
+    customerCode: ($("c-code")?.value || "").trim() || (editing?.customerCode || ""),
+    branch: ($("c-branch")?.value || "").trim() || (editing?.branch || ""),
+    taxId: ($("c-taxid")?.value || "").trim() || (editing?.taxId || ""),
+    erpCode: ($("c-erpcode")?.value || "").trim(),
+  }, editingCustomerId || "");
+};
+const _ccOpen = (c, excludeId) => {
+  if (!c) return;
+  _ccGenId = excludeId || ""; _ccReg = _ccRegistry();
+  _ccTax = String(c.taxId || "").replace(/\D/g, "");   // 🧾 本次税号(新客户用表单填的·老客户用已存的)→ 同公司前6位判定
+  const ex = String(c.erpCode || "").trim().toUpperCase();
+  let defBranch = "0000";
+  if (ex.length >= 10) defBranch = ex.slice(6, 10);
+  else { const bm = String(c.branch || "").match(/(\d{1,5})/); if (bm) defBranch = bm[0].padStart(5, "0").slice(-4); }
+  const defType = (ex.slice(10, 11) === "P") || /^(นาย|นาง|นางสาว|น\.ส\.|ด\.ช\.|ด\.ญ\.|คุณ)/.test(String(c.customerName || "").trim()) ? "P" : "C";
+  const exP = ex.slice(0, 3), exS = ex.slice(3, 6);
+  const pOpts = Object.keys(_ccReg.parents).sort().map(p => `<option value="${escapeAttr(p)}" ${p === exP ? "selected" : ""}>${escapeHTML(p)} · ${escapeHTML(_ccCleanNm(_ccReg.parents[p]).slice(0, 30))}</option>`).join("");
+  const ov = document.createElement("div");
+  ov.id = "cc-gen-ov";
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(10,12,20,.55);display:grid;place-items:center;z-index:9000;padding:16px;";
+  const inp = "padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;width:100%;";
+  ov.innerHTML = `
+  <div style="background:#fff;border-radius:14px;max-width:560px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3);max-height:92vh;overflow:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #e5e7eb;">
+      <div style="font-weight:800;font-size:15px;color:#0f172a;">🔢 สร้างรหัสลูกค้า · 生成客户号码</div>
+      <button onclick="window._ccClose()" style="border:none;background:none;font-size:22px;cursor:pointer;color:#94a3b8;line-height:1;">×</button>
+    </div>
+    <div style="padding:16px 18px;">
+      <div style="font-size:12.5px;color:#475569;margin-bottom:12px;line-height:1.6;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 11px;">
+        <b style="color:#0f172a;">${escapeHTML(_ccCleanNm(c.customerName) || "-")}</b><br>
+        รหัสเดิม·旧码: <code>${escapeHTML(c.customerCode || "-")}</code> · เลขภาษี·税号: ${escapeHTML(c.taxId || "—")} · สาขา·分店: ${escapeHTML(c.branch || "—")}
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div>
+          <label style="font-size:12px;color:#64748b;font-weight:600;">บริษัทแม่ · 母公司</label>
+          <select id="cc-parent" style="${inp}margin-top:3px;"><option value="">— เลือก·选择 —</option><option value="__new">➕ สร้างใหม่·新建母公司</option>${pOpts}</select>
+          <div id="cc-parent-new" style="display:none;gap:6px;margin-top:5px;grid-template-columns:2fr 1fr;">
+            <input id="cc-pname" type="text" placeholder="ชื่อ·名称" style="${inp}">
+            <input id="cc-pcode" type="text" maxlength="3" placeholder="3位码" style="${inp}text-transform:uppercase;font-family:Consolas,monospace;">
+          </div>
+        </div>
+        <div>
+          <label style="font-size:12px;color:#64748b;font-weight:600;">บริษัทย่อย · 子公司</label>
+          <select id="cc-sub" style="${inp}margin-top:3px;"></select>
+          <div id="cc-sub-new" style="display:none;gap:6px;margin-top:5px;grid-template-columns:2fr 1fr;">
+            <input id="cc-sname" type="text" placeholder="ชื่อ·名称" style="${inp}">
+            <input id="cc-scode" type="text" maxlength="3" placeholder="3位码" style="${inp}text-transform:uppercase;font-family:Consolas,monospace;">
+          </div>
+        </div>
+        <div>
+          <label style="font-size:12px;color:#64748b;font-weight:600;">สาขา · 分店号 (4)</label>
+          <input id="cc-branch" type="text" maxlength="4" value="${escapeAttr(defBranch)}" inputmode="numeric" style="${inp}margin-top:3px;font-family:Consolas,monospace;">
+          <div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">总部/无分店=0000</div>
+        </div>
+        <div>
+          <label style="font-size:12px;color:#64748b;font-weight:600;">ประเภท · 类型</label>
+          <div style="display:flex;gap:6px;margin-top:3px;">
+            <label style="flex:1;text-align:center;border:1px solid #cbd5e1;border-radius:8px;padding:7px;cursor:pointer;font-size:12px;"><input type="radio" name="cc-ctype" value="C" ${defType === "C" ? "checked" : ""} style="margin-right:3px;">C·公司</label>
+            <label style="flex:1;text-align:center;border:1px solid #cbd5e1;border-radius:8px;padding:7px;cursor:pointer;font-size:12px;"><input type="radio" name="cc-ctype" value="P" ${defType === "P" ? "checked" : ""} style="margin-right:3px;">P·个人</label>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:16px;background:#f1f5f9;border-radius:10px;padding:14px;">
+        <div id="cc-preview" style="display:flex;gap:5px;justify-content:center;align-items:flex-end;flex-wrap:wrap;"></div>
+        <div id="cc-status" style="margin-top:10px;font-size:12.5px;text-align:center;font-weight:600;"></div>
+        <div id="cc-warn" style="margin-top:6px;font-size:11.5px;text-align:center;color:#b91c1c;"></div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end;">
+        <button onclick="window._ccClose()" style="padding:9px 16px;border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:8px;cursor:pointer;font-size:13px;">ยกเลิก·取消</button>
+        <button id="cc-save" onclick="window._ccGenSave()" style="padding:9px 18px;border:none;background:#4f46e5;color:#fff;border-radius:8px;cursor:pointer;font-size:13px;font-weight:700;">💾 สร้าง+บันทึก·生成并保存</button>
+      </div>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener("click", e => { if (e.target === ov) window._ccClose(); });
+  const q = s => ov.querySelector(s);
+  q("#cc-parent").addEventListener("change", () => { _ccFillSubs(exS); _ccRefresh(); });
+  q("#cc-sub").addEventListener("change", _ccRefresh);
+  ["#cc-branch", "#cc-pname", "#cc-pcode", "#cc-sname", "#cc-scode"].forEach(sel => { const el = q(sel); if (el) el.addEventListener("input", _ccRefresh); });
+  ov.querySelectorAll('input[name="cc-ctype"]').forEach(r => r.addEventListener("change", _ccRefresh));
+  _ccFillSubs(exS);
+  _ccRefresh();
+};
+window._ccClose = () => { const ov = document.getElementById("cc-gen-ov"); if (ov) ov.remove(); _ccGenId = null; };
+function _ccFillSubs(presel) {
+  const ov = document.getElementById("cc-gen-ov"); if (!ov) return;
+  const psel = ov.querySelector("#cc-parent"), ssel = ov.querySelector("#cc-sub");
+  ov.querySelector("#cc-parent-new").style.display = (psel.value === "__new") ? "grid" : "none";
+  const p = (psel.value === "__new") ? _ccPad3(ov.querySelector("#cc-pcode").value) : psel.value;
+  let html = `<option value="ALL">ALL · 母公司本身</option><option value="__new">➕ สร้างใหม่·新建子公司</option>`;
+  if (p && _ccReg.subs[p]) Object.keys(_ccReg.subs[p]).sort().forEach(s => { html += `<option value="${escapeAttr(s)}" ${s === presel ? "selected" : ""}>${escapeHTML(s)} · ${escapeHTML(_ccCleanNm(_ccReg.subs[p][s]).slice(0, 26))}</option>`; });
+  const cur = ssel.value;
+  ssel.innerHTML = html;
+  if (presel && [...ssel.options].some(o => o.value === presel)) ssel.value = presel;
+  else if (cur && [...ssel.options].some(o => o.value === cur)) ssel.value = cur;
+  ov.querySelector("#cc-sub-new").style.display = (ssel.value === "__new") ? "grid" : "none";
+}
+function _ccCompose() {
+  const ov = document.getElementById("cc-gen-ov"); if (!ov) return null;
+  const psv = ov.querySelector("#cc-parent").value, ssv = ov.querySelector("#cc-sub").value;
+  const p = (psv === "__new") ? _ccPad3(ov.querySelector("#cc-pcode").value) : psv;
+  const s = (ssv === "__new") ? _ccPad3(ov.querySelector("#cc-scode").value) : ssv;
+  const b = _ccPadBranch(ov.querySelector("#cc-branch").value);
+  const t = (ov.querySelector('input[name="cc-ctype"]:checked') || {}).value || "";
+  return { psv, ssv, p, s, b, t, code: p + s + b + t };
+}
+function _ccRefresh() {
+  const ov = document.getElementById("cc-gen-ov"); if (!ov) return;
+  ov.querySelector("#cc-parent-new").style.display = (ov.querySelector("#cc-parent").value === "__new") ? "grid" : "none";
+  ov.querySelector("#cc-sub-new").style.display = (ov.querySelector("#cc-sub").value === "__new") ? "grid" : "none";
+  const r = _ccCompose(); if (!r) return;
+  const { psv, ssv, p, s, b, t, code } = r;
+  const SEG = [["母·แม่", p, "#4f46e5", "#ecebfb"], ["子·ย่อย", s, "#0d9488", "#dcf4f1"], ["分店·สาขา", b, "#b45309", "#fbecd6"], ["类型·ประเภท", t, "#be185d", "#fbe3ee"]];
+  ov.querySelector("#cc-preview").innerHTML = SEG.map(([lbl, val, col, bg]) => `<div style="text-align:center;"><div style="font-family:Consolas,monospace;font-size:26px;font-weight:700;color:${col};background:${bg};border-radius:7px;padding:5px 9px;min-width:30px;">${escapeHTML(val || "·")}</div><div style="font-size:9.5px;color:#64748b;margin-top:3px;">${lbl}</div></div>`).join("");
+  const st = ov.querySelector("#cc-status"), wn = ov.querySelector("#cc-warn"), btn = ov.querySelector("#cc-save");
+  const pNewOk = psv === "__new" ? (ov.querySelector("#cc-pcode").value.replace(/[^A-Za-z0-9]/g, "").length >= 2) : true;
+  const sNewOk = ssv === "__new" ? (ov.querySelector("#cc-scode").value.replace(/[^A-Za-z0-9]/g, "").length >= 2) : true;
+  const complete = !!psv && !!ssv && !!t && pNewOk && sNewOk;   // 铁规则②资料不全不可建
+  const fmtOk = /^[A-Z0-9]{3}$/.test(p) && (s === "ALL" || /^[A-Z0-9]{3}$/.test(s)) && /^[A-Z0-9]{4}$/.test(b) && (t === "C" || t === "P");   // 铁规则①不可越规
+  const dupE = _ccReg.codes.get(code);
+  const isDup = !!dupE && dupE.id !== _ccGenId;   // 铁规则③不可重复
+  const taxNorm = _ccTax || "";
+  let taxWarn = "";
+  if (taxNorm.length >= 13 && /^[A-Z0-9]{6}$/.test(p + (s === "ALL" ? "ALL" : s).slice(0, 3))) {
+    for (const [cd, info] of _ccReg.codes) { if (info.id && info.id !== _ccGenId && info.tax === taxNorm && cd.slice(0, 6) !== (p + s)) { taxWarn = `⚠ บริษัทเดียวกัน(เลขภาษีเดียวกัน) 6 หลักแรกต้องตรงกัน — มี ${cd.slice(0, 6)} อยู่แล้ว · 同公司前6位须一致`; break; } }
+  }
+  let ok = true, msg = "", col = "#166534";
+  if (!complete) { ok = false; msg = "ข้อมูลไม่ครบ ยังสร้างรหัสไม่ได้ · 资料不全,暂不能生成"; col = "#b45309"; }
+  else if (!fmtOk) { ok = false; msg = "รูปแบบไม่ถูกต้อง · 格式不符,不能生成"; col = "#b45309"; }
+  else if (isDup) { ok = false; msg = `รหัสนี้มีอยู่แล้ว · 此号码已存在,不能重复 (${escapeHTML(_ccCleanNm(dupE.th).slice(0, 18))})`; col = "#b91c1c"; }
+  else { msg = `✓ ใช้ได้ · 可用: ${code}`; col = "#166534"; }
+  st.textContent = msg; st.style.color = col;
+  wn.textContent = taxWarn;
+  btn.disabled = !ok;
+  btn.style.opacity = ok ? "1" : ".45";
+  btn.style.cursor = ok ? "pointer" : "not-allowed";
+}
+window._ccGenSave = () => {
+  const ov = document.getElementById("cc-gen-ov"); if (!ov) return;
+  const r = _ccCompose(); if (!r) return;
+  const { p, s, b, t, code } = r;
+  const fmtOk = /^[A-Z0-9]{3}$/.test(p) && (s === "ALL" || /^[A-Z0-9]{3}$/.test(s)) && /^[A-Z0-9]{4}$/.test(b) && (t === "C" || t === "P");
+  if (!fmtOk) { toast("รูปแบบไม่ถูกต้อง · 格式不符", "error"); return; }
+  const dupE = _ccReg.codes.get(code);
+  if (dupE && dupE.id !== _ccGenId) { toast("รหัสนี้มีอยู่แล้ว · 号码已存在,不能重复", "error"); return; }
+  // 同税号前6位一致警告 (编辑现有客户时才有税号)
+  const taxNorm = _ccTax || "";
+  if (taxNorm.length >= 13) {
+    for (const [cd, info] of _ccReg.codes) { if (info.id && info.id !== _ccGenId && info.tax === taxNorm && cd.slice(0, 6) !== (p + s)) {
+      if (!confirm(`⚠ บริษัทเดียวกัน(เลขภาษี ${taxNorm}) มีรหัสขึ้นต้น ${cd.slice(0, 6)} แต่อันนี้ ${p + s}\n同公司已有前6位 ${cd.slice(0, 6)}, 这个是 ${p + s} — 确定继续?`)) return;
+      break;
+    } }
+  }
+  // 🔢 填进「添加/编辑客户」表单的隐藏字段 — 按客户「保存」时才真正写库
+  if ($("c-erpcode")) $("c-erpcode").value = code;
+  _ccUpdateModalErpDisplay(code);
+  window._ccClose();
+  toast(`✅ รหัส: ${code} — กด「บันทึก」ลูกค้าเพื่อบันทึก · 已填入, 按客户「保存」才生效`, "success");
+};
+// 🔢 更新客户表单里 ERP 码的彩色显示
+function _ccUpdateModalErpDisplay(code) {
+  const el = document.getElementById("c-erpcode-disp"); if (!el) return;
+  code = String(code || "").trim().toUpperCase();
+  if (!code) { el.innerHTML = `<span style="color:#94a3b8;font-weight:400;font-family:inherit;">ยังไม่มีรหัส · 尚无 ERP 码</span>`; return; }
+  const seg = code.length >= 11
+    ? `<span style="color:#4f46e5;">${escapeHTML(code.slice(0, 3))}</span><span style="color:#0d9488;">${escapeHTML(code.slice(3, 6))}</span><span style="color:#b45309;">${escapeHTML(code.slice(6, 10))}</span><span style="color:#be185d;">${escapeHTML(code.slice(10))}</span>`
+    : escapeHTML(code);
+  el.innerHTML = seg;
+}
+
+// ══════════════ 🔢 分包商/供应商 ERP 码生成器 (owner Jessie 铁规则 2026-12-01) ══════════════
+//   建新/编辑分包商表单「🔢 生成码」→ 弹窗 简称(4)+分店(4)+类型(C/P/O/I) → 自动拼9位 + 实时校验 + 防重复 → 填进表单隐藏字段, 按「保存」才落库
+//   铁规则: ①不可越规(段长/格式/全大写A-Z0-9/类型只能CPOI) ②资料不全不可建(简称≥2+类型齐·生成钮禁用) ③不可重复(全系统唯一=旧表266 SUB_BASE + 系统已生成erpCode)
+function _canGenSubCode() { return (typeof canManageSubcontractors === "function") ? canManageSubcontractors() : (permIsAdmin() || permCan("edit")); }
+function _canGenInstCode() { return (typeof canManageInstallers === "function") ? canManageInstallers() : (permIsAdmin() || permCan("edit")); }
+function _scAbbr4(v) { v = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); while (v.length < 4) v += "0"; return v; }
+function _scBranch4(v) { v = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); while (v.length < 4) v = "0" + v; return v; }
+// 🔁 撞号自动换(客户码①独立客户 + 厂商码②共用): 字母先、数字后 (owner 2026-12-02)
+const _CC_ORD = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+// 📦 厂商码②: 简称(4)撞号自动换 —— 建议简称若连同(分店+类型)已占用, 自动换到第一个空的(换第4位→后2位); 手动改仍走_scRefresh查重
+function _scNextFreeAbbr(seed, branch, type, usedCodes, excludeId) {
+  const b = _scBranch4(branch), t = String(type || "O").toUpperCase();
+  const taken = ab => { const e = usedCodes.get(ab + b + t); return !!e && e.id !== excludeId; };
+  const base = _scAbbr4(seed);
+  if (!taken(base)) return base;
+  const pre3 = base.slice(0, 3);
+  for (const c of _CC_ORD) { const ab = pre3 + c; if (ab !== base && !taken(ab)) return ab; }                 // 换第4位
+  const pre2 = base.slice(0, 2);
+  for (const c3 of _CC_ORD) for (const c4 of _CC_ORD) { const ab = pre2 + c3 + c4; if (ab !== base && !taken(ab)) return ab; }   // 换第3、4位
+  return base;   // 兜底: 回base, 让手动查重(_scRefresh)提示
+}
+// 去重登记: 旧表266(SUB_BASE) + 系统里已生成的 erpCode (≥9位); 不拿分包商名字或旧命名比, 两套命名空间
+function _scRegistry() {
+  const codes = new Map();   // code -> {th, id}  (厂商码命名空间: 分包商 + 安装师傅共用一个去重池)
+  (Array.isArray(SUB_BASE) ? SUB_BASE : []).forEach(b => { if (b.code) codes.set(String(b.code).toUpperCase(), { th: b.th || b.en || "", id: "" }); });
+  (Array.isArray(subcontractors) ? subcontractors : []).forEach(s => {
+    const code = String(s.erpCode || "").trim().toUpperCase();
+    if (code.length >= 9) codes.set(code, { th: s.name || "", id: "sub:" + s.id });
+  });
+  (Array.isArray(installers) ? installers : []).forEach(i => {
+    const code = String(i.erpCode || "").trim().toUpperCase();
+    if (code.length >= 9) codes.set(code, { th: i.name || "", id: "inst:" + i.id });
+  });
+  return { codes };
+}
+let _scReg = null, _scGenId = null, _scTarget = null;
+// 🔢 从「添加/编辑分包商」表单打开生成器 (生成后填进表单隐藏字段, 按「保存」分包商才落库)
+window._subCodeGenModal = () => {
+  if (!_canGenSubCode()) { toast("ไม่มีสิทธิ์สร้างรหัส · 无权生成厂商号码", "error"); return; }
+  const editing = editingSubId ? (subcontractors || []).find(x => x.id === editingSubId) : null;
+  _scOpen({
+    id: editingSubId || "",
+    name: ($("sub-f-name")?.value || "").trim() || (editing?.name || ""),
+    ennm: ($("sub-f-ennm")?.value || "").trim() || (editing?.englishName || ""),
+    taxid: ($("sub-f-taxid")?.value || "").trim() || (editing?.taxId || ""),
+    type: ($("sub-f-type")?.value || "").trim() || (editing?.type || ""),
+    erpCode: ($("sub-f-erpcode")?.value || "").trim(),
+  }, editingSubId ? "sub:" + editingSubId : "", { hidden: "sub-f-erpcode", disp: "sub-f-erpcode-disp" });
+};
+// 🔢 安装师傅(=厂商类型O)建码: 跟分包商共用同一生成器 + 同一去重池(旧表266+分包商+师傅)
+window._instCodeGenModal = () => {
+  if (!_canGenInstCode()) { toast("ไม่มีสิทธิ์สร้างรหัส · 无权生成师傅号码", "error"); return; }
+  const editing = editingInstallerId ? (installers || []).find(x => x.id === editingInstallerId) : null;
+  _scOpen({
+    id: editingInstallerId || "",
+    name: ($("i-name")?.value || "").trim() || (editing?.name || ""),
+    ennm: "",
+    taxid: ($("i-idcard")?.value || "").trim() || (editing?.idCard || ""),
+    type: "",
+    erpCode: ($("inst-f-erpcode")?.value || "").trim(),
+  }, editingInstallerId ? "inst:" + editingInstallerId : "", { hidden: "inst-f-erpcode", disp: "inst-f-erpcode-disp" });
+};
+const _scOpen = (s, excludeId, target) => {
+  if (!s) return;
+  _scGenId = excludeId || ""; _scTarget = target || { hidden: "sub-f-erpcode", disp: "sub-f-erpcode-disp" }; _scReg = _scRegistry();
+  const ex = String(s.erpCode || "").trim().toUpperCase();
+  let defAbbr = "", defBranch = "0000", defType = "O";
+  if (ex.length >= 9) { defAbbr = ex.slice(0, 4); defBranch = ex.slice(4, 8); defType = ex.slice(8, 9); }
+  else { const en = String(s.ennm || s.name || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if (en.length >= 2) defAbbr = _scNextFreeAbbr(en, defBranch, defType, _scReg.codes, _scGenId); }   // 🔁 撞号自动换(owner 2026-12-02): 建议简称已避开占用码, 不再一撞就挡
+  const ov = document.createElement("div");
+  ov.id = "sc-gen-ov";
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(10,12,20,.55);display:grid;place-items:center;z-index:9000;padding:16px;";
+  const inp = "padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;width:100%;";
+  const hasCode = ex.length >= 9;
+  const TYPES = [["C", "C·บริษัท公司"], ["P", "P·บุคคล个人"], ["O", "O·ผู้รับเหมา外包"], ["I", "I·ต่างประเทศ国际"]];
+  ov.innerHTML = `
+  <div style="background:#fff;border-radius:14px;max-width:520px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3);max-height:92vh;overflow:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #e5e7eb;">
+      <div style="font-weight:800;font-size:15px;color:#0f172a;">🔢 สร้างรหัสผู้รับเหมา · 生成厂商号码</div>
+      <button onclick="window._scClose()" style="border:none;background:none;font-size:22px;cursor:pointer;color:#94a3b8;line-height:1;">×</button>
+    </div>
+    <div style="padding:16px 18px;">
+      <div style="font-size:12.5px;color:#475569;margin-bottom:12px;line-height:1.6;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 11px;">
+        <b style="color:#0f172a;">${escapeHTML(s.name || "-")}</b>${s.type ? ` · <span style="color:#64748b;">${escapeHTML(s.type)}</span>` : ""}
+        ${hasCode ? `<br><span style="color:#166534;font-weight:600;">✓ มีรหัสแล้ว · 已有码: <code>${escapeHTML(ex)}</code> — ใช้ได้เลย·直接用, แก้ด้านล่างถ้าต้องการ·要改在下面改</span>` : ""}
+      </div>
+      <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:12px;">
+        <div>
+          <label style="font-size:12px;color:#64748b;font-weight:600;">ชื่อย่อ · 简称 (4)</label>
+          <input id="sc-abbr" type="text" maxlength="4" value="${escapeAttr(defAbbr)}" placeholder="เช่น DMOR" style="${inp}margin-top:3px;text-transform:uppercase;font-family:Consolas,monospace;">
+          <div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">英文缩写·不足补0</div>
+        </div>
+        <div>
+          <label style="font-size:12px;color:#64748b;font-weight:600;">สาขา · 分店号 (4)</label>
+          <input id="sc-branch" type="text" maxlength="4" value="${escapeAttr(defBranch)}" inputmode="numeric" style="${inp}margin-top:3px;font-family:Consolas,monospace;">
+          <div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">总部/无分店=0000</div>
+        </div>
+      </div>
+      <div style="margin-top:12px;">
+        <label style="font-size:12px;color:#64748b;font-weight:600;">ประเภท · 类型</label>
+        <div style="display:flex;gap:6px;margin-top:3px;flex-wrap:wrap;">
+          ${TYPES.map(([v, lbl]) => `<label style="flex:1;min-width:108px;text-align:center;border:1px solid #cbd5e1;border-radius:8px;padding:7px;cursor:pointer;font-size:12px;"><input type="radio" name="sc-type" value="${v}" ${defType === v ? "checked" : ""} style="margin-right:3px;">${lbl}</label>`).join("")}
+        </div>
+      </div>
+      <div style="margin-top:16px;background:#f1f5f9;border-radius:10px;padding:14px;">
+        <div id="sc-preview" style="display:flex;gap:5px;justify-content:center;align-items:flex-end;flex-wrap:wrap;"></div>
+        <div id="sc-status" style="margin-top:10px;font-size:12.5px;text-align:center;font-weight:600;"></div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end;">
+        <button onclick="window._scClose()" style="padding:9px 16px;border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:8px;cursor:pointer;font-size:13px;">ยกเลิก·取消</button>
+        <button id="sc-save" onclick="window._scGenSave()" style="padding:9px 18px;border:none;background:#4f46e5;color:#fff;border-radius:8px;cursor:pointer;font-size:13px;font-weight:700;">💾 สร้าง+บันทึก·生成并保存</button>
+      </div>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener("click", e => { if (e.target === ov) window._scClose(); });
+  const q = sel => ov.querySelector(sel);
+  ["#sc-abbr", "#sc-branch"].forEach(sel => { const el = q(sel); if (el) el.addEventListener("input", _scRefresh); });
+  ov.querySelectorAll('input[name="sc-type"]').forEach(r => r.addEventListener("change", _scRefresh));
+  _scRefresh();
+};
+window._scClose = () => { const ov = document.getElementById("sc-gen-ov"); if (ov) ov.remove(); _scGenId = null; };
+function _scCompose() {
+  const ov = document.getElementById("sc-gen-ov"); if (!ov) return null;
+  const abbrRaw = String(ov.querySelector("#sc-abbr").value || "").replace(/[^A-Za-z0-9]/g, "");
+  const a = _scAbbr4(ov.querySelector("#sc-abbr").value);
+  const b = _scBranch4(ov.querySelector("#sc-branch").value);
+  const t = (ov.querySelector('input[name="sc-type"]:checked') || {}).value || "";
+  return { abbrRaw, a, b, t, code: a + b + t };
+}
+function _scRefresh() {
+  const ov = document.getElementById("sc-gen-ov"); if (!ov) return;
+  const r = _scCompose(); if (!r) return;
+  const { abbrRaw, a, b, t, code } = r;
+  const SEG = [["简称·ย่อ", a, "#4f46e5", "#ecebfb"], ["分店·สาขา", b, "#b45309", "#fbecd6"], ["类型·ประเภท", t, "#be185d", "#fbe3ee"]];
+  ov.querySelector("#sc-preview").innerHTML = SEG.map(([lbl, val, col, bg]) => `<div style="text-align:center;"><div style="font-family:Consolas,monospace;font-size:26px;font-weight:700;color:${col};background:${bg};border-radius:7px;padding:5px 9px;min-width:30px;">${escapeHTML(val || "·")}</div><div style="font-size:9.5px;color:#64748b;margin-top:3px;">${lbl}</div></div>`).join("");
+  const st = ov.querySelector("#sc-status"), btn = ov.querySelector("#sc-save");
+  const complete = abbrRaw.length >= 2 && !!t;                                            // ②资料不全不可建
+  const fmtOk = /^[A-Z0-9]{4}$/.test(a) && /^[A-Z0-9]{4}$/.test(b) && /^[CPOI]$/.test(t);  // ①不可越规
+  const dupE = _scReg.codes.get(code);
+  const isDup = !!dupE && dupE.id !== _scGenId;                                           // ③不可重复
+  let ok = true, msg = "", col = "#166534";
+  if (!complete) { ok = false; msg = "ข้อมูลไม่ครบ ยังสร้างรหัสไม่ได้ · 资料不全,暂不能生成(简称≥2+类型)"; col = "#b45309"; }
+  else if (!fmtOk) { ok = false; msg = "รูปแบบไม่ถูกต้อง · 格式不符,不能生成"; col = "#b45309"; }
+  else if (isDup) { ok = false; msg = `รหัสนี้มีอยู่แล้ว · 此号码已存在,不能重复 (${escapeHTML(String(dupE.th || "").slice(0, 20))})`; col = "#b91c1c"; }
+  else { msg = `✓ ใช้ได้ · 可用: ${code}`; col = "#166534"; }
+  st.textContent = msg; st.style.color = col;
+  btn.disabled = !ok; btn.style.opacity = ok ? "1" : ".45"; btn.style.cursor = ok ? "pointer" : "not-allowed";
+}
+window._scGenSave = () => {
+  const ov = document.getElementById("sc-gen-ov"); if (!ov) return;
+  const r = _scCompose(); if (!r) return;
+  const { abbrRaw, a, b, t, code } = r;
+  if (abbrRaw.length < 2 || !t) { toast("ข้อมูลไม่ครบ · 资料不全(简称≥2+类型)", "error"); return; }
+  if (!(/^[A-Z0-9]{4}$/.test(a) && /^[A-Z0-9]{4}$/.test(b) && /^[CPOI]$/.test(t))) { toast("รูปแบบไม่ถูกต้อง · 格式不符", "error"); return; }
+  const dupE = _scReg.codes.get(code);
+  if (dupE && dupE.id !== _scGenId) { toast("รหัสนี้มีอยู่แล้ว · 号码已存在,不能重复", "error"); return; }
+  const tgt = _scTarget || { hidden: "sub-f-erpcode", disp: "sub-f-erpcode-disp" };
+  if ($(tgt.hidden)) $(tgt.hidden).value = code;
+  _scPaintErp(tgt.disp, code);
+  window._scClose();
+  toast(`✅ รหัส: ${code} — กด「บันทึก」เพื่อบันทึก · 已填入, 按「保存」才生效`, "success");
+};
+// 🔢 更新表单里 ERP 码的彩色显示 (9位: 简称4+分店4+类型1); 分包商/师傅共用
+function _scPaintErp(elId, code) {
+  const el = document.getElementById(elId); if (!el) return;
+  code = String(code || "").trim().toUpperCase();
+  if (!code) { el.innerHTML = `<span style="color:#94a3b8;font-weight:400;font-family:inherit;">ยังไม่มีรหัส · 尚无 ERP 码</span>`; return; }
+  const seg = code.length >= 9
+    ? `<span style="color:#4f46e5;">${escapeHTML(code.slice(0, 4))}</span><span style="color:#b45309;">${escapeHTML(code.slice(4, 8))}</span><span style="color:#be185d;">${escapeHTML(code.slice(8))}</span>`
+    : escapeHTML(code);
+  el.innerHTML = seg;
+}
+
+// ══════════════ 🧱 材料 RW 码生成器 (系统③, 重建 owner Jessie 2026-12-01) ══════════════
+//   新结构 11位 = 部門(1) + 種類(1) + 材質(2) + 規格(7); 廠商段已删(牌子记普通字段不进码)
+//   下拉=可打字搜索「含有即显示」(中/泰/码任意位置); 選項泰文为主; 規格7位手填(大写/去符号/补Z); 形状(板/方管/圆管)放規格
+//   铁规则: ①不可越规 ②资料不全(三下拉+規格≥1)不给生成 ③不可重复(全系统唯一, 含2210历史码)
+function _canGenMatCode() { return (typeof canStockReceive === "function" && canStockReceive()) || (typeof canStockApprove === "function" && canStockApprove()) || (typeof canAssignInstaller === "function" && canAssignInstaller()) || permIsAdmin(); }
+function _mcSpec7(v) { v = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 7); while (v.length < 7) v += "Z"; return v; }
+// 去重登记: 2210历史码(MAT_BASE 旧格式·防万一) + 系统已生成的 erpMatCode
+function _mcRegistry() {
+  const codes = new Map();   // code -> {name, id}
+  (Array.isArray(MAT_BASE) ? MAT_BASE : []).forEach(b => { if (b.code) codes.set(String(b.code).toUpperCase(), { name: b.name || "", id: "base:" + b.code }); });
+  (Array.isArray(stockItems) ? stockItems : []).forEach(it => {
+    const code = String(it.erpMatCode || "").trim().toUpperCase();
+    if (code.length >= 11) codes.set(code, { name: it.name || "", id: it.id });
+  });
+  return { codes };
+}
+let _mcReg = null, _mcGenId = null;
+window._matCodeGenModal = () => {
+  if (!_canGenMatCode()) { toast("ไม่มีสิทธิ์สร้างรหัส · 无权生成材料号码", "error"); return; }
+  const id = ($("wh-item-id")?.value || "").trim();
+  const it = id ? (stockItems || []).find(x => x.id === id) : null;
+  _mcOpen({ id, name: ($("wh-item-name")?.value || "").trim() || (it?.name || ""), spec: ($("wh-item-spec")?.value || "").trim() || (it?.spec || ""), erpMatCode: ($("wh-item-erpmat")?.value || "").trim() }, id || "");
+};
+const _mcOpen = (m, excludeId) => {
+  if (!m) return;
+  _mcGenId = excludeId || ""; _mcReg = _mcRegistry();
+  const ex = String(m.erpMatCode || "").trim().toUpperCase();
+  let dDep = "", dCat = "", dMat = "", dSpec = "";
+  // 新格式回填(部門1+種類1+材質2+規格7); 旧格式认不出则只预填規格
+  if (ex.length >= 11 && MAT_MATL[ex.slice(2, 4)]) { dDep = ex[0]; dCat = ex[1]; dMat = ex.slice(2, 4); dSpec = ex.slice(4, 11).replace(/Z+$/, ""); }
+  else { const sp = String(m.spec || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if (sp) dSpec = sp.slice(0, 7); }
+  const ov = document.createElement("div");
+  ov.id = "mc-gen-ov";
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(10,12,20,.55);display:grid;place-items:center;z-index:9000;padding:16px;";
+  const inp = "padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;width:100%;box-sizing:border-box;";
+  const combo = (pfx, lbl, selCode, tbl) => `<div style="position:relative;">
+      <label style="font-size:12px;color:#64748b;font-weight:600;">${lbl}</label>
+      <input id="${pfx}-input" type="text" autocomplete="off" placeholder="พิมพ์ค้นหา·打字搜索" value="${escapeAttr(selCode && tbl[selCode] ? selCode + " · " + tbl[selCode] : "")}" style="${inp}margin-top:3px;">
+      <input id="${pfx}" type="hidden" value="${escapeAttr(selCode || "")}">
+      <div id="${pfx}-list" style="display:none;position:absolute;z-index:20;top:100%;left:0;right:0;max-height:200px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);margin-top:2px;"></div>
+    </div>`;
+  ov.innerHTML = `
+  <div style="background:#fff;border-radius:14px;max-width:560px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3);max-height:92vh;overflow:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #e5e7eb;">
+      <div style="font-weight:800;font-size:15px;color:#0f172a;">🧱 สร้างรหัสวัตถุดิบ RW · 生成材料号码</div>
+      <button onclick="window._mcClose()" style="border:none;background:none;font-size:22px;cursor:pointer;color:#94a3b8;line-height:1;">×</button>
+    </div>
+    <div style="padding:16px 18px;">
+      <div style="font-size:12.5px;color:#475569;margin-bottom:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 11px;"><b style="color:#0f172a;">${escapeHTML(m.name || "-")}</b>${m.spec ? ` · <span style="color:#64748b;">${escapeHTML(m.spec)}</span>` : ""}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        ${combo("mc-dep", "ส่วน·部門 (1)", dDep, MAT_DEPT)}
+        ${combo("mc-cat", "ชนิด·種類 (1)", dCat, MAT_CAT)}
+      </div>
+      <div style="margin-top:10px;">${combo("mc-mat", "วัสดุ·材質 (2 ตัว·2码)", dMat, MAT_MATL)}</div>
+      <div style="margin-top:10px;"><label style="font-size:12px;color:#64748b;font-weight:600;">สเปค/รุ่น/รูปทรง·規格/型号/形状 (7)</label>
+        <input id="mc-spec" type="text" maxlength="7" value="${escapeAttr(dSpec)}" placeholder="เช่น 7502 / PL2MM · 型号/尺寸/板" style="${inp}margin-top:3px;text-transform:uppercase;font-family:Consolas,monospace;">
+        <div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">不足7位自动补 Z · 形状放这(板/方管/圆管)</div>
+      </div>
+      <div style="margin-top:16px;background:#f1f5f9;border-radius:10px;padding:14px;">
+        <div id="mc-preview" style="display:flex;gap:4px;justify-content:center;align-items:flex-end;flex-wrap:wrap;"></div>
+        <div id="mc-status" style="margin-top:10px;font-size:12.5px;text-align:center;font-weight:600;"></div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end;">
+        <button onclick="window._mcClose()" style="padding:9px 16px;border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:8px;cursor:pointer;font-size:13px;">ยกเลิก·取消</button>
+        <button id="mc-save" onclick="window._mcGenSave()" style="padding:9px 18px;border:none;background:#4f46e5;color:#fff;border-radius:8px;cursor:pointer;font-size:13px;font-weight:700;">💾 สร้าง+บันทึก·生成并保存</button>
+      </div>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener("click", e => { if (e.target === ov) window._mcClose(); });
+  // 📇 可搜索下拉「含有即显示」: 部門/種類/材質 三段
+  [["mc-dep", MAT_DEPT], ["mc-cat", MAT_CAT], ["mc-mat", MAT_MATL]].forEach(([pfx, tbl]) => {
+    const ipt = ov.querySelector("#" + pfx + "-input"), hid = ov.querySelector("#" + pfx), list = ov.querySelector("#" + pfx + "-list");
+    if (!ipt || !hid || !list) return;
+    const render = () => {
+      const q = ipt.value.trim().toLowerCase();
+      const keys = Object.keys(tbl).filter(k => (k + " " + tbl[k]).toLowerCase().includes(q));
+      list.innerHTML = keys.length
+        ? keys.map(k => `<div data-code="${escapeAttr(k)}" style="padding:7px 10px;cursor:pointer;font-size:12.5px;border-bottom:1px solid #f1f5f9;"><b style="font-family:Consolas,monospace;color:#4f46e5;">${escapeHTML(k)}</b> · ${escapeHTML(tbl[k])}</div>`).join("")
+        : `<div style="padding:8px 10px;color:#94a3b8;font-size:12px;">ไม่พบ·没找到</div>`;
+      list.style.display = "";
+    };
+    ipt.addEventListener("focus", render);
+    ipt.addEventListener("input", () => { hid.value = ""; render(); _mcRefresh(); });
+    list.addEventListener("mousedown", e => {
+      const it = e.target.closest("[data-code]"); if (!it) return;
+      e.preventDefault();
+      const code = it.getAttribute("data-code");
+      hid.value = code; ipt.value = code + " · " + tbl[code]; list.style.display = "none"; _mcRefresh();
+    });
+    ipt.addEventListener("blur", () => { setTimeout(() => { list.style.display = "none"; }, 160); });
+  });
+  ov.querySelector("#mc-spec").addEventListener("input", _mcRefresh);
+  _mcRefresh();
+};
+window._mcClose = () => { const ov = document.getElementById("mc-gen-ov"); if (ov) ov.remove(); _mcGenId = null; };
+function _mcCompose() {
+  const ov = document.getElementById("mc-gen-ov"); if (!ov) return null;
+  const dep = ov.querySelector("#mc-dep").value, cat = ov.querySelector("#mc-cat").value, mat = ov.querySelector("#mc-mat").value;
+  const specRaw = String(ov.querySelector("#mc-spec").value || "").replace(/[^A-Za-z0-9]/g, "");
+  const spec7 = _mcSpec7(ov.querySelector("#mc-spec").value);
+  return { dep, cat, mat, specRaw, spec7, code: dep + cat + mat + spec7 };
+}
+function _mcRefresh() {
+  const ov = document.getElementById("mc-gen-ov"); if (!ov) return;
+  const r = _mcCompose(); if (!r) return;
+  const { dep, cat, mat, specRaw, spec7, code } = r;
+  const SEG = [["部門·ส่วน", dep, "#4f46e5", "#ecebfb"], ["種類·ชนิด", cat, "#0d9488", "#dcf4f1"], ["材質·วัสดุ", mat, "#7c3aed", "#eee9fb"], ["規格·สเปค", spec7, "#b45309", "#fbecd6"]];
+  ov.querySelector("#mc-preview").innerHTML = SEG.map(([lbl, val, col, bg]) => `<div style="text-align:center;"><div style="font-family:Consolas,monospace;font-size:${String(val).length > 2 ? 18 : 24}px;font-weight:700;color:${col};background:${bg};border-radius:7px;padding:5px 8px;min-width:26px;">${escapeHTML(val || "·")}</div><div style="font-size:9px;color:#64748b;margin-top:3px;">${lbl}</div></div>`).join("");
+  const st = ov.querySelector("#mc-status"), btn = ov.querySelector("#mc-save");
+  const complete = !!dep && !!cat && !!mat && specRaw.length >= 1;   // ②资料不全不可建
+  const fmtOk = /^[A-Z0-9]$/.test(dep) && /^[A-Z0-9]$/.test(cat) && /^[A-Z0-9]{2}$/.test(mat) && /^[A-Z0-9]{7}$/.test(spec7);   // ①不可越规
+  const dupE = _mcReg.codes.get(code);
+  const isDup = !!dupE && dupE.id !== _mcGenId;   // ③不可重复(含2210历史码)
+  let ok = true, msg = "", col = "#166534";
+  if (!complete) { ok = false; msg = "ข้อมูลไม่ครบ ยังสร้างรหัสไม่ได้ · 资料不全,暂不能生成(部門/種類/材質+规格)"; col = "#b45309"; }
+  else if (!fmtOk) { ok = false; msg = "รูปแบบไม่ถูกต้อง · 格式不符,不能生成"; col = "#b45309"; }
+  else if (isDup) { ok = false; msg = `รหัสนี้มีอยู่แล้ว · 此号码已存在,不能重复 (${escapeHTML(String(dupE.name || "").slice(0, 22))})`; col = "#b91c1c"; }
+  else { msg = `✓ ใช้ได้ · 可用: ${code}`; col = "#166534"; }
+  st.textContent = msg; st.style.color = col;
+  btn.disabled = !ok; btn.style.opacity = ok ? "1" : ".45"; btn.style.cursor = ok ? "pointer" : "not-allowed";
+}
+window._mcGenSave = () => {
+  const ov = document.getElementById("mc-gen-ov"); if (!ov) return;
+  const r = _mcCompose(); if (!r) return;
+  const { dep, cat, mat, specRaw, spec7, code } = r;
+  if (!(dep && cat && mat && specRaw.length >= 1)) { toast("ข้อมูลไม่ครบ · 资料不全(部門/種類/材質+规格)", "error"); return; }
+  if (!(/^[A-Z0-9]$/.test(dep) && /^[A-Z0-9]$/.test(cat) && /^[A-Z0-9]{2}$/.test(mat) && /^[A-Z0-9]{7}$/.test(spec7))) { toast("รูปแบบไม่ถูกต้อง · 格式不符", "error"); return; }
+  const dupE = _mcReg.codes.get(code);
+  if (dupE && dupE.id !== _mcGenId) { toast("รหัสนี้มีอยู่แล้ว · 号码已存在,不能重复", "error"); return; }
+  if ($("wh-item-erpmat")) $("wh-item-erpmat").value = code;
+  _mcPaintErp("wh-item-erpmat-disp", code);
+  window._mcClose();
+  toast(`✅ รหัส: ${code} — กด「บันทึก」สินค้าเพื่อบันทึก · 已填入, 按物品「保存」才生效`, "success");
+};
+// 🧱 材料 RW 码彩色显示 (11位: 部門1+種類1+材質2+規格7)
+function _mcPaintErp(elId, code) {
+  const el = document.getElementById(elId); if (!el) return;
+  code = String(code || "").trim().toUpperCase();
+  if (!code) { el.innerHTML = `<span style="color:#94a3b8;font-weight:400;font-family:inherit;">ยังไม่มีรหัส · 尚无材料码</span>`; return; }
+  const seg = code.length >= 11
+    ? `<span style="color:#4f46e5;">${escapeHTML(code[0])}</span><span style="color:#0d9488;">${escapeHTML(code[1])}</span><span style="color:#7c3aed;">${escapeHTML(code.slice(2, 4))}</span><span style="color:#b45309;">${escapeHTML(code.slice(4, 11))}</span>`
+    : escapeHTML(code);
+  el.innerHTML = seg;
 }
 
 // ============================================================
@@ -5904,13 +7100,104 @@ $("btn-cbook-done")?.addEventListener("click", closeContactBook);
 $("cbook-search")?.addEventListener("input", () => { _cbEditId = ""; renderContactBook(); });
 $("cbook-filter")?.addEventListener("change", () => { _cbEditId = ""; renderContactBook(); });
 
+// 🧭 客户来源: 选「客户介绍」显示介绍人名字+电话; 选「其他」显示备注
+window._cSourceToggle = () => {
+  const v = $("c-source")?.value || "";
+  const ref = $("c-source-referral"), note = $("c-source-note");
+  if (ref) ref.style.display = (v === "referral") ? "grid" : "none";
+  if (note) note.style.display = (v === "other") ? "" : "none";
+};
+// 🔢 客户码彩色分段 (11位: GROUP3+品牌3+DBD分店4+类型1)
+function _cErpSeg(code) {
+  code = String(code || "").toUpperCase();
+  if (code.length < 11) return `<span style="color:#cbd5e1;">· · · · · · · · · · ·</span>`;
+  return `<span style="color:#4f46e5;">${escapeHTML(code.slice(0, 3))}</span><span style="color:#0d9488;">${escapeHTML(code.slice(3, 6))}</span><span style="color:#b45309;">${escapeHTML(code.slice(6, 10))}</span><span style="color:#be185d;">${escapeHTML(code.slice(10))}</span>`;
+}
+// 🔘 独立客户(无集团) GROUP: 英文名自动缩写(3) + 撞号自动换 (owner 2026-12-02) — 独立客户不再因同组别撞号被挡
+function _ccAbbr3(en) { let a = String(en || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3); while (a.length < 3) a += "0"; return a; }
+function _ccUsedGroups(excludeId) {   // 已占 GROUP(3) 集合: 222底本 + 系统已生成 erpCode 前3位 + parents
+  if (!_ccReg) _ccReg = _ccRegistry();
+  const used = new Set();
+  _ccReg.codes.forEach((v, k) => { if (!excludeId || v.id !== excludeId) used.add(String(k).slice(0, 3)); });
+  Object.keys(_ccReg.parents || {}).forEach(p => used.add(String(p).slice(0, 3)));
+  return used;
+}
+function _ccNextFreeGroup(en, used) {   // 英文名→3位GROUP; 撞了自动换第一个空码(换第3位→第2+3位→全换)
+  const base = _ccAbbr3(en);
+  if (!used.has(base)) return base;
+  const p2 = base.slice(0, 2);
+  for (const c of _CC_ORD) { const g = p2 + c; if (g !== base && !used.has(g)) return g; }
+  for (const c2 of _CC_ORD) for (const c3 of _CC_ORD) { const g = base[0] + c2 + c3; if (g !== base && !used.has(g)) return g; }
+  for (const c1 of _CC_ORD) for (const c2 of _CC_ORD) for (const c3 of _CC_ORD) { const g = c1 + c2 + c3; if (!used.has(g)) return g; }
+  return base;
+}
+// 🔢 必填区4格→实时拼11位客户码 + 防重复; 存进 c-erpcode 隐藏字段(只在完整+不撞号时写)
+window._cErpRefresh = () => {
+  const gr = $("c-erp-group"); if (!gr) return;
+  const solo = !!$("c-erp-solo")?.checked;   // 🔘 独立客户: 品牌段锁ALL, 分店段锁0000; GROUP 来自英文名(在c-erp-en监听里算好填入)
+  if ($("c-erp-brand")) $("c-erp-brand").disabled = solo;
+  if ($("c-erp-branch")) $("c-erp-branch").disabled = solo;
+  if (solo) { if ($("c-erp-brand")) $("c-erp-brand").value = "ALL"; if ($("c-erp-branch")) $("c-erp-branch").value = "0000"; }
+  const g = _ccPad3(gr.value), b = _ccPad3($("c-erp-brand")?.value), bch = _ccPadBranch($("c-erp-branch")?.value), t = ($("c-erp-type")?.value) || "C";
+  const code = g + b + bch + t;
+  const rawG = String(gr.value || "").replace(/[^A-Za-z0-9]/g, ""), rawB = String($("c-erp-brand")?.value || "").replace(/[^A-Za-z0-9]/g, ""), rawBr = String($("c-erp-branch")?.value || "").replace(/[^A-Za-z0-9]/g, "");
+  const complete = rawG.length >= 2 && rawB.length >= 2 && rawBr.length >= 1 && (t === "C" || t === "P");
+  if (!_ccReg) _ccReg = _ccRegistry();
+  const dupE = _ccReg.codes.get(code);
+  const selfId = _ccGenId || editingCustomerId || "";
+  const isDup = !!dupE && dupE.id !== selfId;
+  const prev = $("c-erp-preview"), st = $("c-erp-status");
+  if (prev) prev.innerHTML = _cErpSeg(code);
+  let msg = "", col = "#166534";
+  if (!complete) { msg = "กรอกให้ครบ 4 ช่อง · 填齐4格(GROUP≥2/品牌≥2/分店)"; col = "#9a3412"; }
+  else if (isDup) { msg = `⚠ ซ้ำ · 号码已存在,不能重复 (${escapeHTML(_ccCleanNm(dupE.th || "").slice(0, 16))})`; col = "#b91c1c"; }
+  else { msg = `✓ ${code}`; col = "#166534"; }
+  if (st) { st.textContent = msg; st.style.color = col; }
+  if ($("c-erpcode")) $("c-erpcode").value = (complete && !isDup) ? code : "";
+};
+// 📄 DBD 文件链接显示
+function _renderCustDbdDoc() {
+  const u = ($("c-dbd-url")?.value || "").trim();
+  const link = $("c-dbd-link"), clr = $("btn-c-dbd-clear");
+  if (link) { if (u) { link.href = u; link.style.display = ""; } else { link.style.display = "none"; } }
+  if (clr) clr.style.display = u ? "" : "none";
+}
 function openCustomerModal(id) {
   editingCustomerId = id;
   const c = id ? customers.find(x => x.id === id) : null;
   $("cust-modal-title").innerHTML = c ? "แก้ไขข้อมูลลูกค้า <span class=\"zh\">编辑客户</span>" : "เพิ่มลูกค้าใหม่ <span class=\"zh\">添加客户</span>";
   $("btn-cust-delete").classList.toggle("hidden", !c);
   $("c-code").value = c?.customerCode || "";
+  // 🔢 ERP 客户码: 从已有码拆回4格(GROUP3+品牌3+DBD分店4+类型1)
+  {
+    const _ec = String(c?.erpCode || "").toUpperCase();
+    if ($("c-erpcode")) $("c-erpcode").value = c?.erpCode || "";
+    if ($("c-erp-group")) $("c-erp-group").value = _ec.length >= 3 ? _ec.slice(0, 3) : "";
+    if ($("c-erp-brand")) $("c-erp-brand").value = _ec.length >= 6 ? _ec.slice(3, 6) : "";
+    if ($("c-erp-branch")) $("c-erp-branch").value = _ec.length >= 10 ? _ec.slice(6, 10) : "";
+    if ($("c-erp-type")) $("c-erp-type").value = (_ec.slice(10, 11) === "P") ? "P" : "C";
+  }
+  // 🔘 独立客户开关: 每次打开重置为关(编辑老客户照旧显示4格拆回的码, 要独立自己勾)
+  if ($("c-erp-solo")) $("c-erp-solo").checked = false;
+  if ($("c-erp-solo-row")) $("c-erp-solo-row").style.display = "none";
+  if ($("c-erp-en")) $("c-erp-en").value = "";
+  if ($("c-erp-brand")) $("c-erp-brand").disabled = false;
+  if ($("c-erp-branch")) $("c-erp-branch").disabled = false;
+  if ($("c-work-phone")) $("c-work-phone").value = c?.custWorkPhone || "";
+  if ($("c-work-email")) $("c-work-email").value = c?.custWorkEmail || "";
+  if ($("c-pay-phone")) $("c-pay-phone").value = c?.custPayPhone || "";
+  if ($("c-pay-email")) $("c-pay-email").value = c?.custPayEmail || "";
+  if ($("c-dbd-url")) $("c-dbd-url").value = c?.custDbdUrl || "";
+  _ccReg = _ccRegistry(); _ccGenId = editingCustomerId || "";   // 防重复登记
+  if (typeof window._cErpRefresh === "function") window._cErpRefresh();
+  if (typeof _renderCustDbdDoc === "function") _renderCustDbdDoc();
   $("c-name").value = c?.customerName || "";
+  if ($("c-taxid")) $("c-taxid").value = c?.taxId || "";   // 🧾 税号(定 ERP 码分店段 + 判同公司)
+  if ($("c-source")) $("c-source").value = c?.custSource || "";   // 🧭 客户来源
+  if ($("c-source-refname")) $("c-source-refname").value = c?.custSourceRefName || "";
+  if ($("c-source-refphone")) $("c-source-refphone").value = c?.custSourceRefPhone || "";
+  if ($("c-source-note")) $("c-source-note").value = c?.custSourceNote || "";
+  if (typeof window._cSourceToggle === "function") window._cSourceToggle();
   $("c-branch").value = c?.branch || "";
   if ($("c-brands")) $("c-brands").value = (Array.isArray(c?.brands) ? c.brands : (typeof c?.brands === "string" ? c.brands.split(/[\n,;]+/) : [])).join("\n");
   // populate dropdown ก่อน setvalue
@@ -5933,6 +7220,7 @@ function openCustomerModal(id) {
   if ($("c-require-deposit")) $("c-require-deposit").checked = !!c?.requireDeposit;
   if ($("c-deposit-note")) $("c-deposit-note").value = c?.depositNote || "";
   if ($("c-order-note")) $("c-order-note").value = c?.orderNote || "";
+  if ($("c-pay-full-first")) $("c-pay-full-first").checked = !!c?.payFullFirst;   // 💰 จ่าย 100% ก่อนออกติดตั้ง · 安装前付清
   if ($("c-delivery-signs")) $("c-delivery-signs").value = c?.deliverySignCount ? String(c.deliverySignCount) : "";
   if ($("c-bill-day")) $("c-bill-day").value = c?.billDay || "";   // 📅 票期/放单日
   if ($("c-bill-day-note")) $("c-bill-day-note").value = c?.billDayNote || "";
@@ -5965,7 +7253,7 @@ function _ccApplyModalLock() {
     el.disabled = !full;
     el.style.background = full ? "" : "#f8fafc";
   });
-  ["btn-c-billdoc-upload", "btn-c-billdoc-clear", "btn-cust-delete"].forEach(id => { const b = $(id); if (b) b.style.display = full ? "" : "none"; });
+  ["btn-c-billdoc-upload", "btn-c-billdoc-clear", "btn-cust-delete", "btn-c-gencode"].forEach(id => { const b = $(id); if (b) b.style.display = full ? "" : "none"; });
   const save = $("btn-cust-save"); if (save) save.style.display = full ? "" : "none";
   const note = $("cust-modal-lock-note");
   if (note) {
@@ -5987,6 +7275,40 @@ $("btn-c-billdoc-clear")?.addEventListener("click", () => {
   if ($("c-bill-doc-url")) $("c-bill-doc-url").value = "";
   _renderCustBillDoc();
 });
+// 🔢 必填区: 4格实时拼码 + GROUP从组别自动带 + 品牌从客户品牌自动带
+["c-erp-group", "c-erp-brand", "c-erp-branch"].forEach(id => $(id)?.addEventListener("input", () => window._cErpRefresh && window._cErpRefresh()));
+$("c-erp-type")?.addEventListener("change", () => window._cErpRefresh && window._cErpRefresh());
+$("c-group")?.addEventListener("change", () => {
+  const gc = ($("c-group")?.value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!$("c-erp-solo")?.checked && $("c-erp-group") && gc) $("c-erp-group").value = gc.slice(0, 3);   // 组别码→GROUP前3 (独立客户模式不覆盖)
+  window._cErpRefresh && window._cErpRefresh();
+});
+$("c-brands")?.addEventListener("input", () => {
+  const b1 = ($("c-brands")?.value || "").split(/[\n,;]+/).map(s => s.trim()).filter(Boolean)[0] || "";
+  const bc = b1.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
+  if (!$("c-erp-solo")?.checked && $("c-erp-brand") && !$("c-erp-brand").value && bc) $("c-erp-brand").value = bc;   // 品牌名→品牌码(仅空时自动带; 独立客户模式品牌锁ALL不带)
+  window._cErpRefresh && window._cErpRefresh();
+});
+// 🔘 独立客户(无集团): 开关 → 显隐英文名 + 锁品牌ALL/分店0000; 英文名 → GROUP自动缩写+撞号避让 (owner 2026-12-02)
+$("c-erp-solo")?.addEventListener("change", () => {
+  const solo = !!$("c-erp-solo").checked;
+  const row = $("c-erp-solo-row"); if (row) row.style.display = solo ? "" : "none";
+  if (solo) {
+    const en = $("c-erp-en")?.value || "";
+    if (en.trim() && $("c-erp-group")) $("c-erp-group").value = _ccNextFreeGroup(en, _ccUsedGroups(_ccGenId || editingCustomerId || ""));
+  }
+  window._cErpRefresh && window._cErpRefresh();
+});
+$("c-erp-en")?.addEventListener("input", () => {
+  if (!$("c-erp-solo")?.checked) return;
+  const en = $("c-erp-en").value;
+  if ($("c-erp-group")) $("c-erp-group").value = en.trim() ? _ccNextFreeGroup(en, _ccUsedGroups(_ccGenId || editingCustomerId || "")) : "";
+  window._cErpRefresh && window._cErpRefresh();
+});
+// 📄 DBD 文件上传(同放单文件机制)
+$("btn-c-dbd-upload")?.addEventListener("click", () => _pickAndUpload("c-dbd-url", false, "po"));
+$("c-dbd-url")?.addEventListener("input", _renderCustDbdDoc);
+$("btn-c-dbd-clear")?.addEventListener("click", () => { if ($("c-dbd-url")) $("c-dbd-url").value = ""; _renderCustDbdDoc(); });
 function closeCustomerModal() {
   $("cust-modal").classList.add("hidden");
   editingCustomerId = null;
@@ -6002,6 +7324,7 @@ $("btn-c-open-book")?.addEventListener("click", () => {
   closeCustomerModal();
   window._openContactBook(nm);
 });
+$("btn-c-gencode")?.addEventListener("click", () => window._custCodeGenModal());   // 🔢 表单内生成 ERP 客户码
 $("btn-new-customer").addEventListener("click", () => openCustomerModal(null));
 $("cust-modal-close").addEventListener("click", closeCustomerModal);
 $("btn-cust-cancel").addEventListener("click", closeCustomerModal);
@@ -6029,6 +7352,25 @@ $("btn-cust-save").addEventListener("click", async () => {
     toast("กรุณาเลือกกลุ่ม (บังคับ) — ถ้าไม่มีกลุ่มที่ต้องการ ให้เจ้าของเพิ่มให้ · 请选择组别(必填) — 没有想要的组请让老板加", "error");
     try { $("c-group").focus(); } catch (e) {}
     return;
+  }
+  // 🔴 建新客户必填区 (owner 2026-12-01): 只对新建强制(编辑老客户不卡); 上面彩色区不可空
+  if (!editingCustomerId) {
+    const need = [];
+    if ((($("c-erp-group")?.value || "").replace(/[^A-Za-z0-9]/g, "")).length < 2) need.push("GROUP·集团码");
+    if ((($("c-erp-brand")?.value || "").replace(/[^A-Za-z0-9]/g, "")).length < 2) need.push("แบรนด์·品牌码");
+    if (!($("c-erp-branch")?.value || "").trim()) need.push("สาขาDBD·DBD分店号");
+    if (!($("c-erpcode")?.value || "").trim()) need.push("รหัสซ้ำ/ไม่ครบ·客户码(撞号或不全)");
+    if (!($("c-work-phone")?.value || "").trim()) need.push("โทรติดต่องาน·工作联系人电话");
+    if (!($("c-work-email")?.value || "").trim()) need.push("อีเมลติดต่องาน·工作联系人邮件");
+    if (!($("c-source")?.value || "").trim()) need.push("ที่มาลูกค้า·获客渠道");
+    if (!($("c-pay-phone")?.value || "").trim()) need.push("โทรชำระเงิน·付款联系人电话");
+    if (!($("c-pay-email")?.value || "").trim()) need.push("อีเมลชำระเงิน·付款联系人邮件");
+    if (!($("c-dbd-url")?.value || "").trim()) need.push("เอกสารDBD·DBD文件");
+    if (need.length) {
+      toast("🔴 ลูกค้าใหม่ต้องกรอกส่วนบนให้ครบ · 建新客户上面必填区还差: " + need.join("、"), "error");
+      try { $("cust-required-box")?.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) {}
+      return;
+    }
   }
   // ⚠️ ใบนี้ไม่แตะ contacts/contactName/phone แล้ว — ผู้ติดต่อมีบ้านของตัวเองที่「สมุดผู้ติดต่อ」
   //    เซฟแบบ merge ⇒ ผู้ติดต่อที่มีอยู่ไม่ถูกล้าง · 本页不碰联系人字段(merge保存,不会清掉)
@@ -6058,6 +7400,44 @@ $("btn-cust-save").addEventListener("click", async () => {
   const customerBrands = [...new Set(($("c-brands")?.value || "").split(/[\n,;]+/)
     .map(brand => brand.trim()).filter(Boolean))];
   data.brands = customerBrands;
+  // 🧾 税号: 表单填了 或 本来就有 → 保存(不凭空给没填过的客户加空税号)
+  {
+    const _tax = ($("c-taxid")?.value || "").trim().replace(/\s/g, "");
+    const _prevTax = editingCustomerId ? ((customers.find(x => x.id === editingCustomerId) || {}).taxId || "") : "";
+    if (_tax || _prevTax) data.taxId = _tax;
+  }
+  // 🧭 客户来源: 选了 或 本来就有 → 保存
+  {
+    const _src = $("c-source")?.value || "";
+    const _prevSrc = editingCustomerId ? ((customers.find(x => x.id === editingCustomerId) || {}).custSource || "") : "";
+    if (_src || _prevSrc) {
+      data.custSource = _src;
+      data.custSourceRefName = ($("c-source-refname")?.value || "").trim();
+      data.custSourceRefPhone = ($("c-source-refphone")?.value || "").trim();
+      data.custSourceNote = ($("c-source-note")?.value || "").trim();
+    }
+  }
+  // 📞💰📄 必填区联系人 + DBD 文件
+  {
+    const _wp = ($("c-work-phone")?.value || "").trim(), _we = ($("c-work-email")?.value || "").trim();
+    const _pp = ($("c-pay-phone")?.value || "").trim(), _pe = ($("c-pay-email")?.value || "").trim();
+    const _dbd = ($("c-dbd-url")?.value || "").trim();
+    const _prev = editingCustomerId ? (customers.find(x => x.id === editingCustomerId) || {}) : {};
+    if (_wp || _prev.custWorkPhone !== undefined) data.custWorkPhone = _wp;
+    if (_we || _prev.custWorkEmail !== undefined) data.custWorkEmail = _we;
+    if (_pp || _prev.custPayPhone !== undefined) data.custPayPhone = _pp;
+    if (_pe || _prev.custPayEmail !== undefined) data.custPayEmail = _pe;
+    if (_dbd || _prev.custDbdUrl !== undefined) data.custDbdUrl = _dbd;
+  }
+  // 🔢 ERP 客户码(表单里生成的, 跟客户一起存; 清空也允许)
+  {
+    const _erp = ($("c-erpcode")?.value || "").trim().toUpperCase();
+    const _prevErp = editingCustomerId ? ((customers.find(x => x.id === editingCustomerId) || {}).erpCode || "") : "";
+    if (_erp || _prevErp) {
+      data.erpCode = _erp;
+      if (_erp !== _prevErp) { data.erpCodeBy = currentUser?.name || currentUser?.email || "-"; data.erpCodeAt = new Date().toISOString(); }
+    }
+  }
   // 💳 信用 / 下单要求: 只有本页信用区填了东西、或这客户本来就有信用数据时才写入(避免给没设过的客户凭空加「无信用」提示条)
   {
     const poChk = $("c-needs-po")?.checked || false;
@@ -6069,6 +7449,14 @@ $("btn-cust-save").addEventListener("click", async () => {
     const prev = editingCustomerId ? (customers.find(x => x.id === editingCustomerId) || {}) : {};
     const hadCredit = !!(prev.creditUpdatedAt || prev.hasCredit !== undefined || prev.requirePO !== undefined || prev.requireDeposit !== undefined || prev.creditLimit || prev.orderNote || prev.depositNote);
     const formHasCredit = hasCredit || requireDeposit || poChk || (Number(creditLimit) > 0) || !!depositNote || !!orderNote;
+    // 💰 จ่าย 100% ก่อนออกติดตั้ง — เขียนเฉพาะเมื่อมีช่องบนจอ และ (ติ๊ก หรือ เคยตั้งไว้) · 不凭空给没设过的客户加字段
+    if ($("c-pay-full-first")) {
+      const _pff = $("c-pay-full-first").checked;
+      if (_pff || prev.payFullFirst !== undefined) {
+        data.payFullFirst = _pff;
+        if (_pff !== !!prev.payFullFirst) { data.payFullFirstBy = currentUser?.name || currentUser?.email || "-"; data.payFullFirstAt = new Date().toISOString(); }
+      }
+    }
     if (hadCredit || formHasCredit) {
       data.hasCredit = hasCredit;
       data.requirePO = poChk;            // 对齐提示条/开单卡读的 requirePO(与组别传播的 requiresPO 同值)
@@ -6108,7 +7496,7 @@ $("btn-cust-delete").addEventListener("click", async () => {
   if (!confirm("ยืนยันลบลูกค้านี้? · 确认删除该客户?")) return;
   try {
     const c = customers.find(x => x.id === editingCustomerId);
-    await deleteDoc(doc(db, "customers", editingCustomerId));
+    await archiveThenDelete("customers", editingCustomerId, { reason: "ลบลูกค้า·删除客户", label: c?.customerName });
     logActivity("delete", "customer", c?.customerCode || editingCustomerId, `ลบลูกค้า: ${c?.customerName || "-"}`);
     toast("ลบแล้ว · 已删除", "success");
     closeCustomerModal();
@@ -6182,6 +7570,31 @@ async function logActivity(action, targetType, targetName, details) {
 }
 window.logActivity = logActivity;   // 🧩 重构批3.2: 暴露给独立导出模块(exports-basic.js)用; 本体不动, 仍是 fire-and-forget 审计写入
 
+// 🗑 回收站 archiveThenDelete — 删任何文档前, 先把完整原文存进 deletedArchive 集合再删
+//    目的: Laconic(只读SA)看到数据消失时能在此找到 = 知道是我们故意删, 非数据丢失 (见 memory hongta-deleted-archive)
+//    失败保护: 存档写失败则抛错, 不执行删除(调用方 catch 会提示, 文档不会被删掉)
+async function archiveThenDelete(col, id, opts = {}) {
+  const ref = doc(db, col, id);
+  const snap = await getDoc(ref);
+  if (snap.exists()) {
+    const data = snap.data();
+    const pf = currentUser?.profile || {};
+    const who = [pf.firstName, pf.lastName].filter(Boolean).join(" ") || currentUser?.name || currentUser?.email || "app-user";
+    const nowIso = new Date().toISOString();
+    await setDoc(doc(db, "deletedArchive", `${col}__${id}`), {
+      sourceCollection: col, sourceDocId: id, data,
+      deletedAt: nowIso, archivedAt: nowIso,
+      deletedBy: who, deletedByUid: currentUser?.uid || "",
+      intentional: true,
+      label: String(opts.label || data.name || data.docNumber || data.customerName || data.groupName || data.title || "").slice(0, 120),
+      reason: opts.reason || "",
+      note: "Intentionally removed via HONGTA app (not data loss) · ถูกลบโดยตั้งใจผ่านระบบ HONGTA ไม่ใช่ข้อมูลสูญหาย",
+    });
+  }
+  await deleteDoc(ref);
+}
+window.archiveThenDelete = archiveThenDelete;
+
 function subscribeActivityLog() {
   if (unsubActivity) unsubActivity();
   const q = query(collection(db, "activityLog"), orderBy("timestamp", "desc"), limit(500));
@@ -6198,7 +7611,7 @@ let autoCleanupTriggered = false;
 function subscribeProjects() {
   if (unsub) unsub();
   // 🚦 一次性订阅开单管控总开关 (settings/openGate.enabled) — 老板一开/关, 所有人实时生效
-  if (!window._ogSubbed) { window._ogSubbed = true; try { onSnapshot(doc(db, "settings", "openGate"), (s) => { _openGateOn = !!(s.exists() && s.data().enabled); _ogAllSO = !!(s.exists() && s.data().allSO); try { renderHomeTodos(); } catch (e) {} try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "ownerLock"), (s) => { _ownerLockOn = !!(s.exists() && s.data().enabled); try { renderHomeTodos(); } catch (e) {} try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "debtCoOwner"), (s) => { window._debtCoOwners = (s.exists() && s.data().map) || {}; try { if (window._curTodoKey) _showTodo(window._curTodoKey); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "variationLock"), (s) => { _variationLockOn = !!(s.exists() && s.data().enabled); try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "designGate"), (s) => { _designGateOn = s.exists() ? !!s.data().enabled : true; try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "prodPayLock"), (s) => { _prodPayLockOn = !!(s.exists() && s.data().enabled); try { renderHomeTodos(); } catch (e) {} try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "rushGate"), (s) => { _rushGateOn = s.exists() ? !!s.data().enabled : true; try { renderUsers(); } catch (e) {} }); } catch (e) {} }   // 👤 公司总负责人 + 🧩 增减项目超期锁 + 📐 开SO设计图锁(默认锁) + 💸 采购付款锁(默认不锁,测试)
+  if (!window._ogSubbed) { window._ogSubbed = true; try { onSnapshot(doc(db, "settings", "openGate"), (s) => { _openGateOn = !!(s.exists() && s.data().enabled); _ogAllSO = !!(s.exists() && s.data().allSO); try { renderHomeTodos(); } catch (e) {} try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "ownerLock"), (s) => { _ownerLockOn = !!(s.exists() && s.data().enabled); try { renderHomeTodos(); } catch (e) {} try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "debtCoOwner"), (s) => { window._debtCoOwners = (s.exists() && s.data().map) || {}; try { if (window._curTodoKey) _showTodo(window._curTodoKey); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "variationLock"), (s) => { _variationLockOn = !!(s.exists() && s.data().enabled); try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "designGate"), (s) => { _designGateOn = s.exists() ? !!s.data().enabled : true; try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "prodPayLock"), (s) => { _prodPayLockOn = !!(s.exists() && s.data().enabled); try { renderHomeTodos(); } catch (e) {} try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "rushGate"), (s) => { _rushGateOn = s.exists() ? !!s.data().enabled : true; try { renderUsers(); } catch (e) {} }); } catch (e) {} try { onSnapshot(doc(db, "settings", "pay100Gate"), (s) => { _pay100On = !!(s.exists() && s.data().enabled); try { renderHomeTodos(); } catch (e) {} try { renderUsers(); } catch (e) {} }); } catch (e) {} }   // 👤 公司总负责人 + 🧩 增减项目超期锁 + 📐 开SO设计图锁(默认锁) + 💸 采购付款锁(默认不锁,测试)
   unsub = onSnapshot(collection(db, "projects"), (snap) => {
     try { if (!snap.metadata?.fromCache) _hideQuotaBanner(); } catch (e) {}   // 真从服务器读到了(额度恢复)→ 收起横幅
     projects = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -6241,6 +7654,7 @@ async function autoAdvanceInstallDue() {
       const eff = effectiveInstallDate(p);                         // วันล่าสุดที่ฝ่ายผลิตแก้ ถ้าไม่มีใช้ของฝ่ายขาย
       if (!eff || String(eff) > today) return false;               // ยังไม่ถึงวัน
       const curIdx = MODAL_FLOW_ORDER.indexOf(p.currentStage || "QT");
+      if (_pay100Block(p)) return false;                           // 💰 จ่าย 100% ยังไม่ครบ = ไม่เลื่อนเข้าขั้นติดตั้งให้เอง
       return curIdx >= 0 && curIdx < stepIdx;                       // ยังอยู่ก่อนขั้นติดตั้ง
     });
     if (!due.length) return;
@@ -6484,9 +7898,9 @@ function refreshGroupFilter() {
 // ====== Tab navigation ======
 // แท็บที่อยู่ในแต่ละ workspace (เฉพาะของ workspace นั้น)
 const WORKSPACE_TABS = {
-  billing: ["dashboard", "outstanding", "workpath", "board", "list", "workflow", "issues", "commission"],
+  billing: ["dashboard", "quotereq", "outstanding", "workpath", "board", "list", "workflow", "issues", "commission"],
   rr:      ["prodboard", "installers", "subcontractors", "products"],
-  docflow: ["qtrriv", "qtrriv-list", "qtrriv-urgent"],
+  docflow: ["qtrriv", "deptwork", "qtrriv-list", "qtrriv-urgent"],
   warehouse: ["warehouse"],   // 🏬 ฝ่ายคลังสินค้า (แผนกแยก, §11-4)
   petty: ["petty"]   // 💵 เงินสดย่อย · 备用金 (ทุกคนขอเบิกได้ · 所有人可申请)
 };
@@ -6518,6 +7932,7 @@ function switchWorkspace(ws) {
 // ============================================================
 const PERM_PAGES = [
   { key: "dashboard",   label: "Dashboard · 仪表盘" },
+  { key: "quotereq",    label: "คำขอใบเสนอราคา · 报价请求" },
   { key: "outstanding", label: "สรุปยอดค้าง · 应付汇总" },
   { key: "workpath",    label: "เส้นทางงาน · 工作流程" },
   { key: "board",       label: "Pipeline · 流程" },
@@ -6756,6 +8171,7 @@ function permCanSeePage(key) {
   if (key === "products") return true;   // 📦 产品库: 所有人可看(读), 只有老板可编辑
   if (key === "prodboard") return true;   // 🏭 生产分派看板: 所有人可看(生产工人主用)
   if (key === "subcontractors") return true;   // 📦 分包商/供应商名单: 所有人可看(参考), 添加/改限采购/设计/老板(canManageSubcontractors) (owner 2026-10-06)
+  if (key === "quotereq") return true;   // 📧 报价请求跟踪: 所有人可看, 管理限业务/会计/财务/admin(canManageQuoteReq) (owner 2026-12-01)
   if (key === "warehouse") return permIsAdmin() || _inAnyDept(["ฝ่ายผลิต/หน้างาน", "ฝ่ายขาย", "ฝ่ายจัดซื้อ"]);   // 📦 库存/材料: 生产部(用)+业务部(看)+采购部(管料号/材料, owner 2026-10-11)+老板; 业务无写cap=只读, 写仍按 caps
   if (key === "workpath") return permIsAdmin() || _isPaulEmail() || _inAnyDept(["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน", "ผู้บริหาร"]);   // 🛣 业务也能看文件走向(owner 2026-07-27)   // 🛣 เส้นทางงาน: ภาพรวมทั้งบริษัท ให้ผู้บริหาร/บัญชี/การเงิน/แอดมิน · 工作流程总览:老板/会计/财务/管理员
   // 🏢➕ (อัง 2026-10-30「ติ๊กหลายแผนกแล้วเปิดงานไม่ได้」) เดิมติ๊กแผนกเสริมเป็น ผลิต/ออกแบบ/จัดซื้อ → โดนตัดเหลือ 4 หน้า ทั้งที่แผนกหลักเปิดได้มากกว่า
@@ -6785,7 +8201,7 @@ function permCan(capKey) {
 // 🏭 现场工人: 只看「制作卡」, 不能点进看单据 (floorOnly cap) — 直接读存的 cap(绕开 permCan 的 admin/旧用户捷径), 已先排除 admin
 function isFloorWorker() { if (_impFloor) return true; return !permIsAdmin() && (currentUser?.profile?.perms?.caps?.floorOnly === true); }
 function _pageOfTab(t) {
-  return (t === "qtrriv-list" || t === "qtrriv-urgent") ? "qtrriv" : t;
+  return (t === "qtrriv-list" || t === "qtrriv-urgent" || t === "deptwork") ? "qtrriv" : t;
 }
 function _permShow(id, show) { const el = $(id); if (el) el.style.display = show ? "" : "none"; }
 
@@ -6809,7 +8225,7 @@ function applyPermissions() {
   });
   _permShow("btn-new-project",       permCan("create"));
   ["btn-new-sx", "btn-new-ss", "btn-new-sf", "btn-new-stock"].forEach(id => _permShow(id, permCan("create")));   // ➕ SX/SS/SF/库存 开单 = 同 create 权限
-  _permShow("btn-new-sd", permCan("create"));   // 🛠 SD 损坏重做: Phase2完成后开放给业务(同SX/SF create权限) owner 2026-11-11
+  _permShow("btn-new-sd", !permCan("floorOnly") && (permIsAdmin() || !permHasPerms() || permCan("create") || permCan("edit")));   // 🛠 SD 损坏重做: owner 2026-12-02 开放给所有登录员工(能建单或能改单), 排除只读观察(create=edit=false)+现场工人(floorOnly); 原仅 permCan("create")
   _permShow("btn-new-so-sales",      permCan("create"));
   const _canBulkImport = !isEmailOnlyAccount() && (permIsAdmin() || _inAnyDept(["ฝ่ายขาย", "ฝ่ายบัญชี", "ฝ่ายการเงิน"]));   // 📥 批量导入: 业务+会计+财务+管理员(中心邮箱除外)
   _permShow("btn-import-excel",      _canBulkImport);
@@ -6844,7 +8260,7 @@ function applyPermissions() {
     }
     if (_ds.length && _ds.every(d => d === "ฝ่ายผลิต/หน้างาน" || d === "ฝ่ายจัดซื้อ")) {
       const _bp = $("board-picker"); if (_bp) _bp.style.display = "none";
-      ["btn-new-project", "btn-new-sx", "btn-new-ss", "btn-new-sf", "btn-new-sd", "btn-new-stock", "btn-template-projects", "btn-export-all", "btn-export-open"].forEach(id => _permShow(id, false));
+      ["btn-new-project", "btn-new-sx", "btn-new-ss", "btn-new-sf", "btn-new-stock", "btn-template-projects", "btn-export-all", "btn-export-open"].forEach(id => _permShow(id, false));   // 🛠 btn-new-sd 特意不在此隐藏名单: SD 损坏单对生产/采购主管也开放(owner 2026-12-02); 现场工人另在上面 8131 用 floorOnly 排除
       document.querySelectorAll('[data-tab="activity"],[data-tab="customers"],[data-tab="groups"]').forEach(b => b.style.display = "none");
       const _gf = $("global-find");
       if (_gf && _ds.every(d => d === "ฝ่ายผลิต/หน้างาน")) _gf.placeholder = "🔍 ค้นหาเฉพาะงานฝ่ายผลิต · 只搜生产部的单: SO / QT / 客户 / 分行";   // 生产: 提示只搜生产的
@@ -6889,12 +8305,21 @@ window._setViewDept = (k) => {
 // ====== หน้าจัดการผู้ใช้ ======
 function subscribeUsers() {
   if (unsubUsers) unsubUsers();
+  ownerUsersState = "loading";
+  populateOwnerSelect($("f-primary-owner")?.value || "");
   unsubUsers = onSnapshot(collection(db, "users"), (snap) => {
     allUsers = snap.docs.map(d => ({ uid: d.id, ...d.data() }));
     allUsers.sort((a, b) => (a.email || "").localeCompare(b.email || ""));
+    ownerUsersState = "ready";
+    populateOwnerSelect($("f-primary-owner")?.value || "");
     if (currentTab === "users") renderUsers();
-  }, (err) => console.warn("users sub:", err));
+  }, (err) => {
+    console.warn("users sub:", err);
+    ownerUsersState = "error";
+    populateOwnerSelect($("f-primary-owner")?.value || "");
+  });
 }
+window._retryOwnerUsers = () => subscribeUsers();
 // 🧩 重构批text: _permEsc 已搬到 shared/text.js（见顶部 import）
 function _fmtLogin(ts) {
   try {
@@ -6956,6 +8381,12 @@ function renderUsers() {
         <span style="font-size:12px;font-weight:800;color:${_prodPayLockOn ? "#0d9488" : "#94a3b8"};">${_prodPayLockOn ? "🔒 已锁·ล็อกอยู่" : "🧪 测试中·ยังไม่ล็อก"}</span>
         <button onclick="window._prodPayLockToggle()" style="font-size:12px;font-weight:800;padding:5px 16px;border-radius:8px;cursor:pointer;border:none;background:${_prodPayLockOn ? "#dc2626" : "#16a34a"};color:#fff;">${_prodPayLockOn ? "关闭·ปิด" : "开启·เปิด"}</button>
         <span style="font-size:11px;color:#64748b;">开启后:缺生产完成号(且非跳过生产) 或 业务没点「交采购付款」→ 采购不能交会计。现在关着=只显示不挡,方便你先测</span>
+      </div>
+      <div style="display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px;background:${_pay100On ? "#fef2f2" : "#f8fafc"};border:1.5px solid ${_pay100On ? "#fca5a5" : "#e2e8f0"};border-radius:10px;padding:9px 15px;">
+        <span style="font-size:13px;font-weight:800;color:#0f172a;">💰 没付清全款不能安装 · ยังไม่จ่าย 100% ห้ามออกติดตั้ง</span>
+        <span style="font-size:12px;font-weight:800;color:${_pay100On ? "#b91c1c" : "#94a3b8"};">${_pay100On ? "🔒 已锁·ล็อกอยู่" : "⚪ 已关闭·ปิดอยู่"}</span>
+        <button onclick="window._pay100Toggle()" style="font-size:12px;font-weight:800;padding:5px 16px;border-radius:8px;cursor:pointer;border:none;background:${_pay100On ? "#16a34a" : "#dc2626"};color:#fff;">${_pay100On ? "关闭·ปิด" : "锁上·ล็อก"}</button>
+        <span style="font-size:11px;color:#64748b;">开启后:标了「安装前付清」的单(工单勾选/客户档案设置),会计没录满收款 → 不能指定师傅/排师傅/进安装阶段/标安装完成(生产照常)。关着=只显示🟢/🔴标签不挡</span>
       </div>
       <div style="display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px;background:${_rushGateOn ? "#fef2f2" : "#f8fafc"};border:1.5px solid ${_rushGateOn ? "#fca5a5" : "#e2e8f0"};border-radius:10px;padding:9px 15px;">
         <span style="font-size:13px;font-weight:800;color:#0f172a;">⚡ 加急没批准不能送生产 · ด่วนต้องอนุมัติก่อนส่งผลิต</span>
@@ -8321,6 +9752,8 @@ function applyFieldLocks() {
   { const _ia = document.querySelector(".se-install-approved"); if (_ia && !_ia.dataset.crewGate) { _ia.dataset.crewGate = "1"; _ia.addEventListener("change", () => {
       if (!_ia.checked) return;
       const _p = editingId ? projects.find(x => x.id === editingId) : null;
+      const _pb = _p ? _pay100Block(_p) : "";   // 💰 จ่าย 100% ยังไม่ครบ = ติ๊กติดตั้งเสร็จไม่ได้
+      if (_pb) { _ia.checked = false; toast(_pb, "error"); return; }
       const _cb = (_p && typeof _installCrewBlock === "function") ? _installCrewBlock(_p) : "";
       if (_cb && !_p?.stages?.STEP?.installApproved) { _ia.checked = false; toast(_cb, "error"); }
     }); } }
@@ -8348,7 +9781,7 @@ function applyFieldLocks() {
   const _gq = $("btn-gross-from-qt"); if (_gq) _gq.style.display = _amtLocked ? "none" : "";   // ↧ ดึงราคาจาก QT
 
   // 打印按钮
-  _permShow("btn-print-job", permIsAdmin() || !permHasPerms() || permCan("print"));
+  _permShow("btn-print-job", permIsAdmin() || !permHasPerms() || permCan("print") || ($("f-order-type")?.value === "SD" && !permCan("floorOnly") && (permCan("create") || permCan("edit"))));   // 🛠 SD 损坏单: owner 2026-12-02 所有登录员工都能打印工单存档(即使没打印权限)
   // 🔒 单号: 「enterSO」只锁收费销售单 SO/SN; SX维修·SF免费·SS看现场·Stock库存 = 不收费, 有 create/edit 就能填(业务员可直接开)
   const _soFull = permIsAdmin() || !permHasPerms();
   const _otNow = $("f-order-type")?.value || "SO";
@@ -8445,6 +9878,7 @@ function switchTab(tabKey) {
   currentTab = tabKey;
   // 🐢 懒订阅(省读取额度): 进到对应页才读, 只订阅一次 (unsubX 为 null=还没订阅)
   if (tabKey === "activity" && !unsubActivity) subscribeActivityLog();
+  if (tabKey === "quotereq" && !unsubQuoteReq) subscribeQuoteReq();   // 📧 报价请求 lazy
   if (tabKey === "support" && !unsubSupport) subscribeSupport();
   if ((tabKey === "qtrriv" || tabKey === "qtrriv-list" || tabKey === "qtrriv-urgent") && !unsubQR) subscribeQRJobs();
   if (tabKey === "warehouse") { subscribeStockItems(); subscribeStockMovements(); subscribeStockJobs(); }   // 📦 库存 lazy
@@ -8847,7 +10281,8 @@ async function _doUpload(file, fieldId, append, kind, onDone) {
       el.dispatchEvent(new Event("input", { bubbles: true }));
     }
     toast("✅ อัปโหลดแล้ว · 已上传，链接已自动填好", "success");
-    if (typeof onDone === "function") { try { onDone(link, file?.name || ""); } catch (e2) {} }   // 📋 版本历史等回调 (第2参=文件名, 给文件中心用)
+    if (typeof onDone === "function") { try { onDone(link, file?.name || ""); } catch (e2) {} }
+    return link;   // 📋 版本历史等回调 (第2参=文件名, 给文件中心用)
   } catch (e) { console.warn("drive upload", e); toast("อัปโหลดไม่สำเร็จ · 上传失败: " + (e.message || e) + " — ยังไม่ได้เชื่อม? กดปุ่ม 🔗 มุมขวาล่างก่อน · 没连过先点右下角🔗", "error"); }
 }
 // 🚫 除了「报价单(QT)」「PO」外, 其它上传位置都不该放报价单/价格图 → 上传前打勾确认(防呆)
@@ -9975,14 +11410,14 @@ window._exportCapexAll = () => {
   //    กรองซ้ำด้วย _capexCardOpen อีกชั้นกันข้อมูลค้าง (งานที่เพิ่งได้เลข RE หลังการ์ดวาด) · fallback = ทุกใบตามเกณฑ์การ์ด
   //    导出 = 卡片当前实际持有的那份清单(已过仪表盘年/月/负责人筛选), 再用 _capexCardOpen 过滤一次防过期数据
   const _cardItems = _homeTodoMap?.["a-capex"]?.items;
-  const list = (Array.isArray(_cardItems) ? _cardItems : projects).filter(_capexCardOpen);
+  const list = (Array.isArray(_cardItems) ? _cardItems : projects).filter(_capexCardBase);   // ชุดเดียวกับการ์ด — คอลัมน์「เอกสารอยู่ที่บัญชี」บอกว่าใบไหนยังอยู่ฝ่ายขาย (อั้ง 2026-11-30)
   if (!list.length) { toast("ไม่มี Capex ค้าง · 无Capex待办", "error"); return; }
   // 📅 พ่วง 3 วันที่ที่บัญชีกรอกในแถวการ์ด Capex ไปด้วย ไฟล์ส่งออกจะได้ตรงกับที่เห็นบนจอ · 导出带上卡片行里填的3个日期
-  const rows = list.map((p, i) => ({ "序号": i + 1, "单号": p.docNumber || "", "客户": p.customer || "", "分组": p.group || "", "ประเภท·类型(ซ่อม/ปกติ)": _cxKindOf(p) ? _cxKindLabel(_cxKindOf(p)) : "ยังไม่เลือก·未选", "Capex来源": src(p), "在720(到会计)": isAcct(p) ? "是" : "否", "开票阶段": stage(p), "Capex完成%": calcWFProgress(p, "capex").percent, "เอกสารครบ%·文件齐%(不含收款日)": _capexSteps(p).docsPct, "วันที่เข้าCapex·进Capex日期": _capexEntryShow(p), "Due Date·到期日": _capexWfAt(p, "dueDate"), "วันที่รับเงิน·收款日期": _capexRecvAt(p), "IV": p.stages?.IV?.docNumber || "", "BI": p.stages?.BI?.docNumber || "", "RE": p.stages?.PAID?.docNumber || "" }));
+  const rows = list.map((p, i) => ({ "序号": i + 1, "单号": p.docNumber || "", "客户": p.customer || "", "ชื่อสถานที่·地点": String(p.branch || "").trim(), "分组": p.group || "", "ประเภท·类型(ซ่อม/ปกติ)": _cxKindOf(p) ? _cxKindLabel(_cxKindOf(p)) : "ยังไม่เลือก·未选", "Capex来源": src(p), "在720(到会计)": isAcct(p) ? "是" : "否", "开票阶段": stage(p), "Capex完成%": calcWFProgress(p, "capex").percent, "เอกสารครบ%·文件齐%(不含收款日)": _capexSteps(p).docsPct, "เอกสารอยู่ที่บัญชี·文件在会计": p.capexDocAcct ? "✅" : (_cxDocByBill(p) ? "📥 มีเลข BI แล้ว·已有BI" : ""), "ผู้ติ๊ก·勾选人": p.capexDocAcct ? (p.capexDocAcctBy || "") : "", "เวลาติ๊ก·勾选时间": p.capexDocAcct ? _cxDocStamp(p.capexDocAcctAt) : "", "วันที่เข้าCapex·进Capex日期": _capexEntryShow(p), "Due Date·到期日": _capexWfAt(p, "dueDate"), "วันนัดรับเงิน·预计收款日": _capexRecvAt(p), "IV": p.stages?.IV?.docNumber || "", "BI": p.stages?.BI?.docNumber || "", "RE": p.stages?.PAID?.docNumber || "" }));
   rows.sort((a, b) => (a["在720(到会计)"] === "否" ? 0 : 1) - (b["在720(到会计)"] === "否" ? 0 : 1));
   const nIn = rows.filter(r => r["在720(到会计)"] === "是").length, nOut = rows.length - nIn;
   try {
-    const ws = XLSX.utils.json_to_sheet(rows); ws["!cols"] = makeColWidths([6, 15, 30, 16, 10, 13, 18, 11, 18, 13, 13, 13, 13, 13, 13]);
+    const ws = XLSX.utils.json_to_sheet(rows); ws["!cols"] = makeColWidths([6, 15, 30, 30, 16, 20, 13, 18, 11, 18, 18, 18, 18, 18, 15, 15, 15]);
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "CapexตามจนออกRE·跟到开RE");   // ชื่อชีตต้อง ≤31 ตัวอักษร · 工作表名≤31字
     downloadXLSX(wb, `Capexตามงาน_跟进明细_${_todayStr()}.xlsx`);
     toast(`ส่งออก · 已导出 ${rows.length} 单(在720:${nIn} · 不在720:${nOut})`, "success");
@@ -12844,7 +14279,7 @@ const _WP_NODES = [
   { dep: "accounting", key: "a-accept", t: "รอรับงานเข้าบัญชี", z: "待接受放单", ic: "📥", kind: "approve", ap: "billaccept" },
   { dep: "accounting", key: "a-ivwait", t: "รอออก IV", z: "待开IV", ic: "🧾", kind: "entry", stage: "IV" },
   { dep: "accounting", key: "a-ivdone", t: "ออก IV รอวางบิล", z: "已开IV待放单", ic: "📤", kind: "view" },
-  { dep: "accounting", key: "a-capex",  t: "Capex ตามจนออกใบเสร็จ RE", z: "Capex跟到开RE为止", ic: "💰", kind: "view" },   // ⚠️ ชื่อต้องตรงกับการ์ดหน้าแรก (items ชุดเดียวกัน) · 名称要跟首页卡一致
+  { dep: "accounting", key: "a-capex",  t: "Capex เตรียมเอกสารก่อนออก IV", z: "Capex开票前资料追踪", ic: "💰", kind: "view" },   // ⚠️ ชื่อต้องตรงกับการ์ดหน้าแรก (items ชุดเดียวกัน) · 名称要跟首页卡一致
   { dep: "accounting", key: "a-bi",     t: "วางบิล รอรับเงิน", z: "已开BI待收款", ic: "💳", kind: "entry", stage: "BI" },
   { dep: "accounting", key: "a-bi-bad", t: "วางบิลแล้ว ข้อมูลไม่ครบ", z: "已放单·资料不全", ic: "🚧", kind: "view" },
   { dep: "accounting", key: "a-re",     t: "ออก RE รอปิดงาน", z: "已开RE待结案", ic: "🏦", kind: "entry", stage: "PAID" },
@@ -13255,6 +14690,7 @@ function _renderAllNow() {
   if (currentTab === "commission") renderCommission();
   if (currentTab === "installers") renderInstallers();
   if (currentTab === "subcontractors") renderSubcontractors();
+  if (currentTab === "quotereq") renderQuoteReq();
   if (currentTab === "products") renderProducts();
   if (currentTab === "prodboard") renderProdBoard();
   if (currentTab === "warehouse") renderWarehouse();   // 📦 库存
@@ -13270,6 +14706,7 @@ function _renderAllNow() {
   if (currentTab === "groups")    renderGroups();
   if (currentTab === "workflow")  renderWorkflow();
   if (currentTab === "qtrriv")          renderQRDashboard();
+  if (currentTab === "deptwork")        renderDeptWorkTab();
   if (currentTab === "qtrriv-list")     renderQR();
   if (currentTab === "qtrriv-urgent")   renderQRUrgent();
   if (currentTab === "users")           renderUsers();
@@ -13286,6 +14723,61 @@ function _renderAllNow() {
     }).length;
     updateIssueBadge(count);
   }
+}
+
+// =============================================================
+// 🗂 部门工作 landing page (department-work) — 与仪表盘并存, 新 tab
+// =============================================================
+function renderDeptWorkTab() {
+  const ordered = ["ฝ่ายขาย", "ฝ่ายผลิต/หน้างาน", "ฝ่ายจัดซื้อ", "ฝ่ายบัญชี", "ผู้บริหาร", "ฝ่ายการเงิน", "ฝ่ายออกแบบ", "ฝ่ายไอที"];
+  renderDepartmentWork($("department-work-root"), switchTab, {
+    canSee: key => key === "support" ? canTechSupport() : key === "users" ? canManagePerms() : permCanSeePage(_pageOfTab(key)),
+    canSeePrices: canSeeAmount,
+    isMine: project => !!project.primaryOwner?.trim() && _ownerIsMe(project.primaryOwner),
+    canCreate: () => permCan("create"),
+    initialDepartment: Math.max(0, ordered.findIndex(d => _myDepts().includes(d))),
+    status: p => p.closeStatus || p.currentStage || "รอดำเนินการ",
+    jobs: (index, state) => {
+      if (!permCanSeePage("list")) return [];
+      const department = ordered[index];
+      return projects.filter(p => _deptVisible(p) && _deptVisibleFor(p, department))
+        .filter(p => state === "all" || (state === "closed" ? !!p.closeStatus || p.status === "cancelled" : !p.closeStatus && p.status !== "cancelled"));
+    },
+    open: (id, index, sectionKey, orderType) => {
+      if (index === 0 && !orderType && modal.classList.contains("department-inline") && editingId === id) {
+        const section = modal.querySelector('.department-sections button[data-key="' + (sectionKey || "qt") + '"]');
+        section?.click();
+        modal.classList.remove("hidden");
+        return;
+      }
+
+      if (!permCanSeePage("list")) return;
+      openModal(id);
+      if (!id && orderType) {
+        $("f-order-type").value = orderType;
+        $("f-order-type").dispatchEvent(new Event("change"));
+      }
+      modal.classList.add("department-editor");
+      const departmentNames = ordered;
+      $("modal-title").textContent = "งาน" + departmentNames[index] + " · " + (projects.find(item => item.id === id)?.docNumber || "");
+      const department = ordered[index];
+      const sections = _FOLD_GROUPS.filter(group =>
+        (_FOLD_SEE_ALL.includes(department) || group.own.includes(department)) && _secVisible(group.key));
+      const project = projects.find(item => item.id === id);
+      for (const group of sections) {
+        _foldOpen[group.key] = true;
+        _foldPaint(group.key, project);
+      }
+      if (department === "ฝ่ายออกแบบ" || _FOLD_SEE_ALL.includes(department)) {
+        sections.unshift({key:"design", th:"แบบงานและไฟล์ออกแบบ"});
+      }
+      openDepartmentEditor(modal, sections);
+      const inlineHost = index === 0 && document.getElementById("department-inline-host");
+      if (inlineHost) { inlineHost.append(modal); modal.classList.add("department-inline"); }
+      if (sectionKey) modal.querySelector('.department-sections button[data-key="' + sectionKey + '"]')?.click();
+
+    }
+  });
 }
 
 // =============================================================
@@ -13874,7 +15366,7 @@ $("qr-btn-delete")?.addEventListener("click", async () => {
   if (!confirm("ยืนยันลบงานนี้? · 确认删除这项工作?")) return;
   try {
     const j = qrJobs.find(x => x.id === editingQRId);
-    await deleteDoc(doc(db, "qrJobs", editingQRId));
+    await archiveThenDelete("qrJobs", editingQRId, { reason: "ลบงาน QR·删除QR任务", label: j?.qtNumber });
     logActivity("delete", "qrJob", j?.qtNumber || editingQRId, "ลบงาน");
     toast("ลบแล้ว · 已删除", "success");
     closeQRModal();
@@ -13961,9 +15453,9 @@ const CAPEX_PHASES = [
     ]
   },
   {
-    num: 4, title: "วันที่รับเงิน · 收款日期", owner: "ฝ่ายบัญชี",
+    num: 4, title: "วันนัดรับเงิน · 预计收款日", owner: "ฝ่ายบัญชี",
     items: [
-      { id: "received", label: "ได้รับเงินตามวันที่ใบ Certificate Payment · 按 Certificate Payment 日期收款", type: "date" }
+      { id: "received", label: "วันนัดรับเงินตาม Certificate Payment (ยังไม่ใช่รับเงินจริง) · Certificate Payment 预计付款日(非实际到账)", type: "date" }
     ]
   },
   {
@@ -15092,6 +16584,58 @@ function _ogCustOfOrder(p) {
 }
 function _ogCustDepositWaived(p) { const c = _ogCustOfOrder(p); return !!(c && c.depositWaived); }
 function _ogCompliant(p) { return _ogHasPO(p) || _ogDepositOK(p) || (_ogHasSignedQt(p) && _ogCustDepositWaived(p)); }   // ①有PO ②签回报价单+押金 ③签回报价单+该客户已被Paul批「免押金」(客户级永久)
+// ===================== 💰 จ่าย 100% ก่อนออกติดตั้ง · 安装前付清全款 (อัง 2026-11-30) =====================
+//   ใบที่เงื่อนไขเป็น「จ่าย 100% ก่อนติดตั้ง」(ติ๊กที่ใบงาน payFullFirst หรือ ตั้งที่ลูกค้า payFullFirst) แต่ยังรับเงินไม่ครบ
+//   → จัดช่าง/เลือกช่าง/เลื่อนเข้าขั้นติดตั้ง/ติ๊กติดตั้งเสร็จ ไม่ได้ (งานผลิตทำต่อได้ ล็อกเฉพาะตอนออกติดตั้ง · แอดมินก็ข้ามไม่ได้)
+//   「จ่ายครบ」คิดจากที่บัญชีบันทึกรับเงิน (มัดจำ AI + ใบเสร็จ RE) เทียบยอดต้องเก็บ — ไม่มีช่องให้ใครติ๊กเอง
+//   ป้าย 🟢/🔴 โชว์เสมอ · ตัวล็อกทำงานเมื่อเปิดสวิตช์ settings/pay100Gate.enabled (ค่าเริ่มต้น = ปิด)
+//   标记为「安装前付清」的单(工单勾选 或 客户档案设置), 会计没录满收款 → 不能排师傅/进安装阶段/标安装完成; 生产照常
+let _pay100On = false;
+function _pay100Is(p) {
+  if (!p) return false;
+  if (p.payFullFirst) return true;
+  const c = (typeof _ogCustOfOrder === "function") ? _ogCustOfOrder(p) : null;
+  return !!(c && c.payFullFirst);
+}
+function _pay100Paid(p) {
+  const need = (typeof computeRERemaining === "function") ? computeRERemaining(p) : (Number(p?.value) || 0);
+  if (!(need > 0)) return false;   // ยังไม่มียอด = ยังยืนยันไม่ได้ว่าจ่ายครบ · 没金额无法确认
+  // 🧾 ธรรมเนียมเดิมของบัญชี: กรอกแค่เลขใบเสร็จ RE ไม่กรอกยอด = รับครบ (แบบเดียวกับ _isPartialPaid)
+  const _rec = (Number(p?.stages?.PAID?.paidAmount) || 0) + (Number(p?.stages?.AI?.paidAmount) || 0);
+  if (_rec <= 0 && String(p?.stages?.PAID?.docNumber || "").trim()) return true;
+  // 💡 มีบันทึกรับเงินแล้ว → ใช้เกณฑ์เดียวกับ「ปิดงาน」: ถ้าไม่ใช่「จ่ายบางส่วน」(ผ่อนปรนหัก ณ ที่จ่าย 3% / เศษตามเกณฑ์ _isPartialPaid) = จ่ายครบ
+  //    有实收金额 → 对齐系统结案口径: 只要不算「部分付款」(缺口≤8%, 容忍3%预扣税/小尾差) 就算付清, 免得预扣税的客户被误锁 (Claude 审 PR#302 修)
+  if (_rec > 0 && typeof _isPartialPaid === "function") return !_isPartialPaid(p);
+  return _debtOwed(p) <= 1;
+}
+// 🔓 ใครเอาติ๊ก「จ่าย 100%」ที่ใบงานออกได้ — แอดมิน / พอล / ฝ่ายบัญชี-การเงิน
+function _pay100CanUntick() { return permIsAdmin() || (typeof isPaulApprover === "function" && isPaulApprover()) || _inAnyDept(["ฝ่ายบัญชี", "ฝ่ายการเงิน"]); }
+// "" = ไม่ใช่ใบจ่าย 100% · "paid" = จ่ายครบแล้ว · "unpaid" = ยังไม่ครบ
+function _pay100State(p) { return _pay100Is(p) ? (_pay100Paid(p) ? "paid" : "unpaid") : ""; }
+const PAY100_BLOCK_MSG = "⛔ ลูกค้ายังไม่จ่ายครบ 100% — ยังออกติดตั้งไม่ได้ (ฝ่ายขายตามเงิน → บัญชีบันทึกรับเงินครบ แล้วจะปลดล็อกเอง) · 客户未付清全款,不能安排安装(业务催款→会计录满收款后自动解锁)";
+// คืนข้อความถ้าต้องล็อก, "" = ผ่าน · ใบที่ติดตั้งเสร็จไปแล้ว/ปิดแล้ว/ยกเลิก ไม่ล็อกย้อนหลัง
+function _pay100Block(p) {
+  if (!_pay100On || !p) return "";
+  if (p.closeStatus || p.status === "cancelled" || p.stages?.STEP?.installApproved) return "";
+  return _pay100State(p) === "unpaid" ? PAY100_BLOCK_MSG : "";
+}
+// 🏷 ป้ายให้ฝ่ายขาย/ฝ่ายผลิตเห็น — ไม่โชว์ตัวเลขเงิน (ฝ่ายผลิตไม่มีสิทธิ์เห็นยอด) · brk=true ต่อท้ายด้วยขึ้นบรรทัดใหม่
+function _pay100Badge(p, brk) {
+  const st = _pay100State(p);
+  if (!st || p?.closeStatus || p?.status === "cancelled") return "";
+  const paid = st === "paid";
+  const txt = paid ? "🟢 จ่ายครบ 100% แล้ว · 已付清" : "🔴 ยังไม่จ่ายครบ 100% — ห้ามออกติดตั้ง · 未付清·不能安装";
+  return `<span title="เงื่อนไข: จ่าย 100% ก่อนออกติดตั้ง · 条件:安装前付清全款" style="display:inline-block;margin-bottom:3px;background:${paid ? "#dcfce7" : "#fee2e2"};color:${paid ? "#166534" : "#b91c1c"};border:2px solid ${paid ? "#22c55e" : "#ef4444"};font-weight:800;padding:2px 8px;border-radius:7px;font-size:11px;white-space:nowrap;">${txt}</span>${brk ? "<br>" : ""}`;
+}
+// 🏷 ป้ายบนหัวใบงาน — อ่านจากข้อมูลที่บันทึกแล้ว + ช่องติ๊กบนจอ (ติ๊กแล้วเห็นป้ายทันที ยอดรับเงินนับจากที่บันทึกแล้ว)
+function _pay100HeaderBadge() {
+  try {
+    const saved = editingId ? projects.find(x => x.id === editingId) : null;
+    const base = saved || { customer: ($("f-customer")?.value || "").trim(), customerCode: ($("f-customer-code")?.value || "").trim(), value: Number($("f-value")?.value) || 0 };
+    const cb = $("opt-payfull");
+    return _pay100Badge(cb ? { ...base, payFullFirst: cb.checked } : base, false);
+  } catch (e) { return ""; }
+}
 // 🗓 新审批流分界(owner 2026-10-07): 「所有QT→批准开SO→开号→跑单」+ SX/SF进批准开SO 只认这天起开的新单; 之前的老单一律不碰、不重批
 const OG_NEWFLOW_FROM = "2026-10-07";
 const OG_SENDSO_FROM = "2026-10-25";   // 🚦 这天起「批准开SO」必须先按「申请SO」(qtSentToOpenSO) owner 2026-10-24选方案A。之前批的QT(含今天)照旧不卡, 不断流
@@ -15100,6 +16644,14 @@ function _ogIsNewFlow(p) { return String(p?.startDate || "").slice(0, 10) >= OG_
 function _hasSoNo(p) { return /^(?:SO|SN)\d/i.test(String(p?.docNumber || "").trim()) || /^(?:SO|SN)\d/i.test(String(p?.stages?.SO?.docNumber || "").trim()); }
 function _ogStatus(p) { return String(p?.openGate?.status || ""); }
 function _ogPending(p) { return _ogStatus(p) === "pending"; }
+// Installed orders can retain a pending gate that blocks crew assignment while the
+// normal opening queue hides them (PO supplied / old order). Released or billed
+// orders have already passed opening approval and must not be brought back.
+function _ogInstallRecoveryPending(p) {
+  return !!p && !p.closeStatus && p.status !== "cancelled" && !p.cancelPending && !p.cancelCollect
+    && !p.soReleased && !String(p.stages?.IV?.docNumber || "").trim() && !String(p.stages?.BI?.docNumber || "").trim()
+    && _ogIsSoSn(p) && _hasSoNo(p) && !!p.stages?.STEP?.installApproved && _ogPending(p);
+}
 function _ogApproved(p) { return _ogStatus(p) === "approved"; }
 function _ogReason(p) { return String(p?.openGate?.reason || ""); }
 function _ogDeadline(p) {
@@ -15338,6 +16890,8 @@ window._ogApprove = async (id) => {
   if (!_ogCanApproveOpen()) { toast("เฉพาะเจ้าของหรือคุณพอล · 仅老板或Paul可批", "error"); return; }
   const p = projects.find(x => x.id === id); if (!p) return;
   const g = p.openGate || {};
+  const recovery = _ogInstallRecoveryPending(p);
+  if (recovery && !confirm("อนุมัติคำขอค้างเฉพาะใบงานที่ติดตั้งเสร็จนี้ เพื่อให้เติมข้อมูลช่างต่อได้? สถานะติดตั้งและยอดเงินจะคงเดิม · 批准本单遗留审批以补录师傅？保留安装完成状态及金额")) return;
   const _isService = g.reason === "service";   // 🛠 SX/SF: 无押金/期限, 批了直接"已开"去跑单
   let deadline = String(g.deadline || "");
   if (!_isService && g.reason !== "B" && g.reason !== "allso" && !/^\d{4}-\d{2}-\d{2}/.test(deadline)) {
@@ -15738,28 +17292,42 @@ function _varApplyToValue(p, v) {
 }
 // 通用写入(镜像 _soEditPatch): mutate改数组, applyMore返回额外patch(如{value})
 async function _varSave(id, mutate, okMsg, applyMore) {
-  const p = projects.find(x => x.id === id); if (!p) return;
-  const arr = _soVars(p).map(x => ({ ...x, evidenceUrls: Array.isArray(x.evidenceUrls) ? [...x.evidenceUrls] : [], history: Array.isArray(x.history) ? [...x.history] : [] }));
-  if (mutate(arr, p) === false) return;
-  let more = {};
-  if (typeof applyMore === "function") { const r = applyMore(arr, p); if (r === false) return; if (r) more = r; }
+  const p = projects.find(x => x.id === id); if (!p) return false;
   try {
-    await setDoc(doc(db, "projects", id), { soVariations: arr, ...more, updatedAt: serverTimestamp() }, { merge: true });
-    p.soVariations = arr; if (more.value != null) p.value = more.value;
+    const result = await runTransaction(db, async tx => {
+      const ref = doc(db, "projects", id), snapshot = await tx.get(ref);
+      if (!snapshot.exists()) throw new Error("ไม่พบใบงาน · 找不到工单");
+      const fresh = { ...snapshot.data(), id };
+      const arr = _soVars(fresh).map(x => ({ ...x, evidenceUrls: Array.isArray(x.evidenceUrls) ? [...x.evidenceUrls] : [], history: Array.isArray(x.history) ? [...x.history] : [] }));
+      if (mutate(arr, fresh) === false) return null;
+      const more = typeof applyMore === "function" ? applyMore(arr, fresh) : {};
+      if (more === false) return null;
+      tx.set(ref, { soVariations: arr, ...(more || {}), updatedAt: serverTimestamp() }, { merge: true });
+      return { arr, more: more || {} };
+    });
+    if (!result) return false;
+    Object.assign(p, result.more, { soVariations: result.arr });
+    if (result.more.qtItems && editingId === id && !$("modal")?.classList.contains("hidden")) {
+      // Refresh the form too: a later card save must not overwrite the appended rows.
+      openModal(id);
+    }
     logActivity("update", "project", p.docNumber || id, okMsg);
     toast("✓ " + okMsg, "success");
-    try { renderSoVariationSection(); } catch (e) {}
-    try { renderHomeTodos(); } catch (e) {}
-    try { if (window._curTodoKey) window._showTodo(window._curTodoKey); } catch (e) {}
-  } catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
+    try { renderSoVariationSection(); renderHomeTodos(); if (window._curTodoKey) window._showTodo(window._curTodoKey); } catch (e) {}
+    return true;
+  } catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); return false; }
 }
 // ───── 记录/编辑弹框 ─────
+let _varSoDraft = null, _varSubmitting = false;
 let _varEditing = null;   // {id, vid|null}
 window._varAdd = (id) => {
   const pid = id || editingId; if (!pid) { toast("บันทึกงานก่อน · 请先保存单据", "error"); return; }
   const p = projects.find(x => x.id === pid); if (!p) return;
   if (!_varCanEdit(p)) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
-  _varEditing = { id: pid, vid: null };
+  if (_varSubmitting) return;
+  _varEditing = { id: pid, vid: null, requestId: "v" + crypto.randomUUID() };
+  _varSoDraft = { rows: [], selected: new Set(), url: "", name: "", busy: false };
+  _varRenderSo();
   if ($("var-modal-title")) $("var-modal-title").innerHTML = "➕ เพิ่มรายการเพิ่ม/ลด <span class='zh'>新增增减项目</span>";
   if ($("var-desc")) $("var-desc").value = "";
   if ($("var-amount")) $("var-amount").value = "";
@@ -15771,9 +17339,10 @@ window._varAdd = (id) => {
 window._varEditProposal = (id, vid) => {
   const p = projects.find(x => x.id === id); if (!p) return;
   if (!_varCanEdit(p)) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
-  const v = _soVars(p).find(x => x.id === vid); if (!v) return;
+  const v = _soVars(p).find(x => x.id === vid); if (!v || _varSubmitting) return;
   const src = v.proposed || v;
   _varEditing = { id, vid };
+  _varSoDraft = null; _varRenderSo();
   if ($("var-modal-title")) $("var-modal-title").innerHTML = "✎ ขอแก้รายการ (ต้องให้ Paul อนุมัติ) <span class='zh'>申请修改(需Paul批准)</span>";
   if ($("var-desc")) $("var-desc").value = src.desc || "";
   if ($("var-amount")) $("var-amount").value = _varHasAmount(src) ? Number(src.amountPre) : "";
@@ -15782,8 +17351,9 @@ window._varEditProposal = (id, vid) => {
   _varRenderEvi();
   $("var-modal")?.classList.remove("hidden");
 };
-window._varCloseModal = () => $("var-modal")?.classList.add("hidden");
-function _varSetSign(s) { document.querySelectorAll('input[name="var-sign"]').forEach(el => { el.checked = (Number(el.value) === s); }); }
+window._varCloseModal = () => { if (_varSubmitting) return; $("var-modal")?.classList.add("hidden"); _varEditing = null; _varSoDraft = null; };
+function _varSetSign(s) { document.querySelectorAll('input[name="var-sign"]').forEach(el => { el.checked = (Number(el.value) === s); }); _varRenderSo(); }
+window._varSoSignChanged = () => _varRenderSo();
 function _varGetSign() { const e = document.querySelector('input[name="var-sign"]:checked'); return e && Number(e.value) < 0 ? -1 : 1; }
 window._varEviPick = () => { if (typeof _pickAndUpload === "function") _pickAndUpload("var-evi-urls", true, "design", () => _varRenderEvi()); };
 window._varEviDel = (i) => {
@@ -15795,9 +17365,63 @@ function _varRenderEvi() {
   const arr = ($("var-evi-urls")?.value || "").split(/\n+/).map(s => s.trim()).filter(Boolean);
   box.innerHTML = arr.length ? arr.map((u, i) => `<span style="display:inline-flex;align-items:center;gap:3px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:2px 6px;font-size:11px;margin:2px;"><a href="${escapeAttr(u)}" target="_blank" style="color:#2563eb;">🖼 รูป·图${i + 1}</a><b onclick="window._varEviDel(${i})" style="cursor:pointer;color:#dc2626;">✕</b></span>`).join("") : `<span style="color:#dc2626;font-size:11.5px;">⚠ ต้องแนบรูปหลักฐาน · 必须上传图片证据</span>`;
 }
+// Revised SO upload is separate from the existing evidence attachments.
+function _varRenderSo() {
+  const box = $("var-so-wrap"); if (!box) return;
+  box.hidden = !_varEditing || !!_varEditing.vid || _varGetSign() < 0;
+  const draft = _varSoDraft, status = $("var-so-status"), rows = $("var-so-rows");
+  if (status) status.textContent = draft?.busy ? "กำลังอ่าน/อัปโหลด SO… · 正在读取/上传" : (draft?.error || (draft?.url ? `อ่านได้ ${draft.rows.length} รายการ — ติ๊กเฉพาะรายการเพิ่ม · 只勾新增项目` : "แนบ SO ฉบับแก้ไข แล้วเลือกเฉพาะรายการเพิ่ม · 上传新SO后勾选新增项目"));
+  if ($("var-so-pick")) $("var-so-pick").disabled = !!draft?.busy || _varSubmitting;
+  if (!rows) return;
+  rows.innerHTML = draft?.url ? `<a href="${escapeAttr(draft.url)}" target="_blank" rel="noopener">📄 ${escapeHTML(draft.name)}</a><div style="max-height:260px;overflow:auto;"><table style="width:100%;font-size:12px;"><thead><tr><th>เลือก</th><th>รายการ · 项目</th><th>ขนาด · 尺寸</th><th>จำนวน · 数量</th></tr></thead><tbody>${draft.rows.map((r, i) => `<tr><td><input type="checkbox" aria-label="เลือกรายการ ${i + 1}" onchange="window._varSoToggle(${i},this.checked)" ${draft.selected.has(i) ? "checked" : ""}></td><td>${escapeHTML(r.desc || "")}</td><td>${escapeHTML(r.size || "")}</td><td>${escapeHTML(String(r.qty || ""))} ${escapeHTML(r.unit || "")}</td></tr>`).join("")}</tbody></table></div><div style="padding:6px;background:#ecfdf5;"><b>รายการที่เพิ่ม · 新增项目 (${draft.selected.size})</b>${draft.rows.map((r, i) => draft.selected.has(i) ? `<div>• ${escapeHTML(r.desc)} · ${escapeHTML(r.size || "")} · ${escapeHTML(String(r.qty || ""))} ${escapeHTML(r.unit || "")}</div>` : "").join("")}</div>` : "";
+}
+window._varSoToggle = (index, checked) => {
+  if (!_varSoDraft || _varSubmitting || !Number.isInteger(index) || !_varSoDraft.rows[index]) return;
+  checked ? _varSoDraft.selected.add(index) : _varSoDraft.selected.delete(index);
+  _varRenderSo();
+};
+window._varSoPick = () => {
+  if (!_varSoDraft || _varSoDraft.busy || _varSubmitting) return;
+  const input = document.createElement("input"); input.type = "file"; input.accept = "application/pdf,.pdf";
+  input.onchange = () => { const file = input.files?.[0]; if (file) window._varReadSoFile(file); };
+  input.click();
+};
+window._varReadSoFile = async file => {
+  const draft = _varSoDraft, editing = _varEditing;
+  if (!draft || !editing || draft.busy) return;
+  draft.rows = []; draft.selected = new Set(); draft.url = ""; draft.name = ""; draft.error = ""; draft.busy = true;
+  _varRenderSo(); let pdf;
+  try {
+    if (file.size > 20 * 1024 * 1024) throw new Error("SO PDF ต้องไม่เกิน 20 MB");
+    if (!window.pdfjsLib) throw new Error("ยังโหลดตัวอ่าน PDF ไม่สำเร็จ โปรดรีเฟรช · PDF未加载");
+    const buffer = await file.arrayBuffer(), signature = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+    if (signature.length !== 4 || signature[0] !== 37 || signature[1] !== 80 || signature[2] !== 68 || signature[3] !== 70) throw new Error("กรุณาแนบไฟล์ PDF จริง · 请上传PDF");
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)), byte => byte.toString(16).padStart(2, "0")).join("");
+    pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+    if (pdf.numPages > 100) throw new Error("SO ต้องไม่เกิน 100 หน้า");
+    let items = [], documentText = "";
+    for (let page = 1; page <= pdf.numPages; page++) {
+      const content = await (await pdf.getPage(page)).getTextContent();
+      documentText += content.items.map(x => x.str).join("");
+      items = items.concat(_parseQtItems(content.items, items.length + 1, items[items.length - 1]));
+    }
+    const expected = String(projects.find(p => p.id === editing.id)?.docNumber || "").trim().toUpperCase();
+    if (expected && !documentText.replace(/\s/g, "").toUpperCase().includes(expected)) throw new Error("เลข SO ในไฟล์ไม่ตรงกับใบงาน หรืออ่านเลขไม่ได้ โปรดตรวจไฟล์ · SO号不符");
+    if (!items.length) throw new Error("อ่านรายการไม่ได้ PDF อาจเป็นรูปสแกนหรือรูปแบบไม่รองรับ · 未读到项目");
+    if (_varSoDraft !== draft || _varEditing !== editing) return;
+    const url = await _doUpload(file, "__variation_so_upload__", false, "design");
+    if (!url) throw new Error("อัปโหลด SO ไม่สำเร็จ กรุณาลองใหม่ · SO上传失败");
+    if (_varSoDraft !== draft || _varEditing !== editing) return;
+    draft.rows = items; draft.url = url; draft.name = file.name; draft.digest = digest;
+  } catch (e) { draft.error = "❌ " + (e.message || String(e)); }
+  finally { draft.busy = false; if (pdf?.destroy) { try { await pdf.destroy(); } catch (e) {} } if (_varSoDraft === draft) _varRenderSo(); }
+};
 window._varSubmit = async () => {
-  if (!_varEditing) return;
-  const { id, vid } = _varEditing;
+  if (!_varEditing || _varSubmitting) return;
+  const draft = _varEditing, { id, vid } = draft;
+  const project = projects.find(x => x.id === id);
+  if (!_varCanEdit(project)) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
   const desc = ($("var-desc")?.value || "").trim();
   const sign = _varGetSign();
   const amtRaw = ($("var-amount")?.value || "").trim();
@@ -15806,24 +17430,37 @@ window._varSubmit = async () => {
   if (!desc) { toast("กรอกรายละเอียด · 请填项目说明", "error"); return; }
   if (!evi.length) { toast("แนบรูปหลักฐานก่อน · 请先上传图片证据", "error"); return; }
   if (amtRaw !== "" && !Number.isFinite(amountPre)) { toast("ยอดเงินไม่ถูกต้อง · 金额格式不对", "error"); return; }
+  let addedItems = [], soSource = null;
+  if (!vid && sign > 0) {
+    if (!_varSoDraft || _varSoDraft.busy || !_varSoDraft.url) { toast("แนบและอ่าน SO ฉบับแก้ไขให้สำเร็จก่อน · 请先上传并读取新SO", "error"); return; }
+    try { addedItems = selectVariationRows(_varSoDraft.rows, [..._varSoDraft.selected]); }
+    catch (e) { toast(e.message, "error"); return; }
+    soSource = { url: _varSoDraft.url, name: _varSoDraft.name, digest: _varSoDraft.digest || "" };
+  }
   const me = _varMe(), now = new Date().toISOString();
+  _varSubmitting = true; if ($("var-submit")) $("var-submit").disabled = true; let saved = false;
+  try {
   if (!vid) {
     // 新增 → status pending, 等Paul批准才成立
-    await _varSave(id, (arr) => {
+    saved = await _varSave(id, (arr, fresh) => {
+      if (!_varCanEdit(fresh)) throw new Error("ไม่มีสิทธิ์ · 无权限");
+      if (arr.some(v => v.id === draft.requestId)) return false;
+      if (soSource?.digest && arr.some(v => v.status !== "rejected" && v.soSource?.digest === soSource.digest && (v.addedItems || []).some(old => addedItems.some(row => row.sourceRow === old.sourceRow)))) throw new Error("รายการใน SO ฉบับนี้เคยส่งคำขอแล้ว กรุณาตรวจรายการซ้ำ · 此SO项目已申请");
       const seq = arr.length + 1;
-      arr.push({ id: "v" + Date.now().toString(36), seq, desc, sign, amountPre, evidenceUrls: evi, status: "pending",
+      arr.push({ id: draft.requestId, seq, desc, sign, amountPre, evidenceUrls: evi, addedItems, soSource, status: "pending",
         appliedIncl: 0, createdBy: me, createdAt: now, history: [{ act: "สร้าง·创建", by: me, at: now }] });
     }, "增减项目·提交申请(待Paul批准)");
   } else {
     // 编辑已成立的 → 存 proposed, status editpending, 等Paul批
-    await _varSave(id, (arr) => {
+    saved = await _varSave(id, (arr) => {
       const v = arr.find(x => x.id === vid); if (!v) return false;
       v.proposed = { desc, sign, amountPre, evidenceUrls: evi };
       v.prevStatus = v.status; v.status = "editpending";
       v.history.push({ act: "ขอแก้·申请修改", by: me, at: now });
     }, "增减项目·申请修改(待Paul批准)");
   }
-  window._varCloseModal();
+  } finally { _varSubmitting = false; if ($("var-submit")) $("var-submit").disabled = false; }
+  if (saved && _varEditing === draft) window._varCloseModal();
 };
 // ───── 业务首次补金额(不用Paul) ─────
 window._varFillAmount = (id, vid) => {
@@ -15842,13 +17479,14 @@ window._varFillAmount = (id, vid) => {
   }, "增减项目·已填价格,送Paul批准(批准后并入总价才算完成)");
 };
 // ───── Paul 批准/驳回(对该单当前待批的那条) ─────
-window._varApprovePaul = (id) => {
+window._varApprovePaul = async (id) => {
   if (!isPaulApprover()) { toast("เฉพาะคุณพอล · 仅Paul可批", "error"); return; }
   const p = projects.find(x => x.id === id); if (!p) return;
   const open = _varOpen(p); if (!open) { toast("ไม่มีรายการรออนุมัติ · 无待批增减项目", "error"); return; }
+  if (open.addedItems?.length && !open.productionReleasedAt && !confirm(`อนุมัติรายการเพิ่ม ${open.addedItems.length} รายการ แล้วเปิดคิวผลิตเฉพาะงานเพิ่ม? · 批准新增项并回生产?`)) return;
   const me = _varMe(), now = new Date().toISOString();
-  _varSave(id, (arr, p2) => {
-    const v = arr.find(x => x.id === open.id); if (!v) return false;
+  return await _varSave(id, (arr, p2) => {
+    const v = arr.find(x => x.id === open.id); if (!v || !_varOpenForPaul(v)) return false;
     if (v.status === "editpending" && v.proposed) { Object.assign(v, { desc: v.proposed.desc, sign: v.proposed.sign, amountPre: v.proposed.amountPre, evidenceUrls: v.proposed.evidenceUrls }); v.proposed = null; }
     v.status = _varHasAmount(v) ? "done" : "approved";
     v.paulOK = true; v.approvedBy = me; v.approvedAt = now;
@@ -15856,8 +17494,9 @@ window._varApprovePaul = (id) => {
     v.history.push({ act: "Paul批准·อนุมัติ", by: me, at: now });
   }, "增减项目·Paul批准", (arr, p2) => {
     const v = arr.find(x => x.id === open.id); if (!v) return null;
-    if (_varHasAmount(v)) { const r = _varApplyToValue(p2, v); return { value: r.value }; }
-    return null;
+    const patch = variationProductionPatch(p2, v, me, now);
+    if (_varHasAmount(v)) { const r = _varApplyToValue(p2, v); patch.value = r.value; }
+    return patch;
   });
 };
 window._varReject = (id) => {
@@ -15866,7 +17505,7 @@ window._varReject = (id) => {
   const open = _varOpen(p); if (!open) return;
   const why = prompt("เหตุผลที่ไม่อนุมัติ · 驳回原因:"); if (why === null) return;
   const me = _varMe(), now = new Date().toISOString();
-  _varSave(id, (arr) => {
+  return _varSave(id, (arr) => {
     const v = arr.find(x => x.id === open.id); if (!v) return false;
     if (v.status === "editpending") { v.status = v.prevStatus || "approved"; v.proposed = null; v.history.push({ act: "驳回改动·ตีกลับแก้ไข: " + (why || ""), by: me, at: now }); }
     else { v.status = "rejected"; v.rejectBy = me; v.rejectAt = now; v.rejectReason = (why || "").trim(); v.history.push({ act: "驳回·ตีกลับ: " + (why || ""), by: me, at: now }); }
@@ -15910,7 +17549,7 @@ function renderSoVariationSection() {
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap;">
         <span style="font-size:12px;font-weight:700;color:#334155;">${amt}</span>
         <span style="display:inline-flex;gap:5px;align-items:center;">${evi}${btns.join("")}</span>
-      </div></div>`;
+      </div>${v.soSource?.url ? `<div style="margin-top:6px;"><a href="${escapeAttr(v.soSource.url)}" target="_blank" rel="noopener">📄 SO ฉบับแก้ไข · 修改SO</a><b> · รายการที่เพิ่ม (${(v.addedItems || []).length})</b>${(v.addedItems || []).map(row => `<div>• ${escapeHTML(row.desc)} · ${escapeHTML(row.size || "")} · ${escapeHTML(String(row.qty || ""))} ${escapeHTML(row.unit || "")}</div>`).join("")}</div>` : ""}</div>`;
   }).join("") : `<div style="color:#94a3b8;font-size:12px;padding:4px 0;">ยังไม่มีรายการเพิ่ม/ลด · 还没有增减项目</div>`;
   wrap.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;">
       <div style="font-size:11.5px;color:#64748b;">🧩 记录(要图+Paul批成立)→ 安装后填价 → Paul批准并入总价 = 完成 · บันทึก(แนบรูป+Paulอนุมัติ)→ ติดตั้งแล้วเติมราคา → Paulอนุมัติรวมยอด=เสร็จ ${overdueBadge}</div>
@@ -15968,6 +17607,18 @@ window._noFileToggle = () => {
 };
 window._noDesignToggle = window._noFileToggle;   // 兼容旧调用
 // 💸 生产完成号→采购付款硬锁 总开关 (owner 2026-09-10, 默认关=先测)
+// 💰 ยังไม่จ่าย 100% ห้ามออกติดตั้ง — สวิตช์รวม (อัง 2026-11-30, ค่าเริ่มต้น = ปิด) · 没付清不能安装 总开关
+window._pay100Toggle = async () => {
+  if (typeof _ogCanApprove === "function" && !_ogCanApprove()) { toast("仅老板可开关 · เฉพาะเจ้าของ", "error"); return; }
+  const next = !_pay100On;
+  if (!confirm(next ? "确定【开启】「没付清全款不能安装」?\n标了「安装前付清」且会计没录满收款的单 → 不能排师傅/安装\n\nเปิดล็อก「ยังไม่จ่าย 100% ห้ามออกติดตั้ง」ใช่ไหม?" : "确定【关闭】?\n关闭后只显示标签, 不再挡\n\nปิดล็อกใช่ไหม? (เหลือแต่ป้าย ไม่กันแล้ว)")) return;
+  try {
+    await setDoc(doc(db, "settings", "pay100Gate"), { enabled: next, updatedBy: currentUser?.name || currentUser?.email || "", updatedAt: serverTimestamp() }, { merge: true });
+    _pay100On = next;
+    toast(next ? "🔒 已开启 · เปิดล็อกแล้ว" : "🔓 已关闭 · ปิดล็อกแล้ว", "success");
+    try { renderHomeTodos(); } catch (e) {} try { renderUsers(); } catch (e) {}
+  } catch (e) { toast("失败 · ไม่สำเร็จ: " + e.message, "error"); }
+};
 window._prodPayLockToggle = async () => {
   if (typeof _ogCanApprove === "function" && !_ogCanApprove()) { toast("仅老板可开关", "error"); return; }
   const next = !_prodPayLockOn;
@@ -16133,13 +17784,15 @@ window._fcToggleUpType = (k) => { if (_fcUpTypes.has(k)) _fcUpTypes.delete(k); e
 window._fcAdd = () => {
   // multi=true → 可一次选多个文件; 每个文件自动带上「上面勾选的类型」标签
   const sel = [..._fcUpTypes];
+  const photoRound = sel.includes("site") ? Number($("fc-photo-round")?.value) : 0;
+  if (sel.includes("site") && $("fc-photo-round") && !photoRound) { toast("เลือกรอบของรูปก่อนอัปโหลด", "error"); return; }
   // 📤 开SO后也允许业务自己补传/再传 PO: 多传=多一张文件(不覆盖旧的, files[]都留着), 只是删不了 (owner 2026-11-03 放开, 之前要找Paul)
   _pickAndUpload("__fc_up__", true, "po", (link, fname) => {
     const tags = {}; sel.forEach(k => tags[k] = true);
     // 📄 QT/SO 只能PDF: 上传时若预选了QT/SO但文件不是PDF → 不打该标签 (owner 2026-09-17/2026-09-21)
     if (tags.qt && fname && !/\.pdf$/i.test(String(fname))) { delete tags.qt; toast("📄 QT ต้องเป็น PDF — ไฟล์นี้ไม่ได้ติดป้าย QT · 报价单只能PDF,此文件没打QT标签", "error"); }
     if (tags.so && fname && !/\.pdf$/i.test(String(fname))) { delete tags.so; toast("📄 SO ต้องเป็น PDF — ไฟล์นี้ไม่ได้ติดป้าย SO · SO单只能PDF,此文件没打SO标签", "error"); }
-    _fcFiles.push({ id: _fcId(), url: link, name: fname || "", at: _todayStr(), by: (currentUser?.name || currentUser?.email || ""), tags });
+    _fcFiles.push({ id: _fcId(), url: link, ...(photoRound ? { installRoundSeq: photoRound } : {}), name: fname || "", at: _todayStr(), by: (currentUser?.name || currentUser?.email || ""), tags });
     _fcSyncFlat(); renderFileCenter();
     toast(sel.length ? "✅ อัปโหลด+ติ๊กให้แล้ว·已上传并自动标记" : "✅ อัปโหลดแล้ว — ยังไม่ได้เลือกประเภท·已上传(未选类型)", sel.length ? "success" : "");
   });
@@ -16166,7 +17819,7 @@ function renderFileCenter() {
       const delBtn = _poLk
         ? `<span title="เปิด SO แล้ว ล็อก PO — ให้คุณพอล·开SO后PO锁定,要删/换找Paul" style="color:#94a3b8;font-size:11px;">🔒</span>`
         : `<button type="button" onclick="window._fcDel(${idx})" title="ลบ·删" style="border:none;background:transparent;color:#b91c1c;font-size:11px;cursor:pointer;padding:0;">🗑</button>`;
-      return `<span style="display:inline-flex;align-items:center;gap:2px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:5px;padding:1px 5px;max-width:100%;"><a href="${escapeAttr(f.url)}" target="_blank" rel="noopener" title="เปิด·打开" style="font-size:10.5px;color:#1d4ed8;font-weight:700;text-decoration:none;max-width:105px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">👁 ${escapeHTML((f.name || "ไฟล์·文件").slice(0, 16))}</a>${delBtn}</span>`;
+      return `<span style="display:inline-flex;align-items:center;gap:2px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:5px;padding:1px 5px;max-width:100%;"><a href="${escapeAttr(f.url)}" target="_blank" rel="noopener" title="เปิด·打开" style="font-size:10.5px;color:#1d4ed8;font-weight:700;text-decoration:none;max-width:105px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">👁 ${escapeHTML((f.name || "ไฟล์·文件").slice(0, 16))}</a>${t.k === "site" ? (f.installRoundSeq ? "รอบ " + _visitNumber(p, f.installRoundSeq) : "รูปเดิมของ SO") : ""}${delBtn}</span>`;
     }).join("");
     return `<div style="flex:0 0 178px;width:178px;box-sizing:border-box;display:flex;flex-direction:column;gap:4px;padding:7px 8px;border-radius:8px;background:${on ? "#ecfdf5" : "#fff"};border:1px solid ${on ? "#6ee7b7" : "#e5e7eb"};">
       <label style="display:flex;align-items:flex-start;gap:6px;cursor:pointer;font-size:11px;font-weight:700;color:#334155;line-height:1.3;"><input type="checkbox" ${on ? "checked" : ""} onchange="window._fcToggleUpType('${t.k}')" style="width:15px;height:15px;min-width:15px;flex:none;margin:1px 0 0 0;padding:0;transform:none;appearance:auto;-webkit-appearance:checkbox;"><span style="flex:1;min-width:0;word-break:break-word;">${t.lb} <span style="font-size:13px;">${stIcon}</span></span></label>
@@ -16181,6 +17834,7 @@ function renderFileCenter() {
   box.innerHTML = `<div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:11px 13px;margin-bottom:11px;">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
       <span style="font-size:13px;font-weight:900;color:#0f172a;">📎 ไฟล์วางบิล · 放单文件中心 <small style="font-weight:600;color:#64748b;">(① ติ๊กประเภท → ② กดอัปโหลด · ①勾类型 → ②点上传)</small></span>
+      ${_fcUpTypes.has("site") && (p?.stepNeeded || _installRounds(p).length) ? `<label>รอบของรูป <select id="fc-photo-round">${_installRounds(p).length ? '<option value="">เลือกรอบ</option>' : ''}${_visitTimeline(p).map(r => `<option value="${Number(r.seq)}">รอบ ${r.displayNo} · ${escapeHTML(r.date || "—")}</option>`).join("")}</select></label>` : ""}
       <button type="button" onclick="window._fcAdd()" class="btn-primary" style="font-size:12.5px;padding:7px 14px;background:#0d9488;border-color:#0d9488;white-space:nowrap;">📤 อัปโหลดไฟล์ · 上传文件(可多选)</button>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;">${typeRows}</div>${orphanHtml}
@@ -16566,7 +18220,7 @@ const CAPEX_TABLE_STEPS = [
   //    📌 อัปเดตที่ประชุมบัญชี 2026-07-29: วันที่นี้ถูกใช้เพิ่ม 1 อย่าง คือดันงานเข้าการ์ด「รอออก IV」(ดู _capexIvReady)
   //       แต่กฎเดิมยังอยู่ครบ: ไม่ใช่เงินเข้าจริง / ห้ามใช้ตัดสิน paid / ห้ามเขียนลง stages.PAID — ยังรอ owner ยืนยันเป็นลายลักษณ์อักษร
   //       2026-07-29会计会议新增: 此日期只多了一个用途=把单推进「待开IV」卡; 旧规则(不代表到账/不能写PAID)全部照旧
-  { id: "received",      h: "วันที่รับเงิน<br>收款日期", g: 4 },
+  { id: "received",      h: "วันนัดรับเงิน<br>预计收款日", g: 4 },
 ];
 // สีพื้นแยกเฟส: 1=เอกสารลูกค้า 2=เราอัปโหลด 3=ฝ่ายบัญชีดำเนินการ 4=วันที่รับเงิน · 各阶段底色
 const CAPEX_GRP_BG = { 1: "#f0fdf4", 2: "#eff6ff", 3: "#fefce8", 4: "#fdf2f8" };
@@ -16633,7 +18287,15 @@ const _capexEntryAuto = p => {
   const s = String(p?.stages?.WAITCAPEX?.startDate || "").trim(); if (!s) return "";
   const iso = isoDate(s); return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : "";
 };
-const _capexEntryShow = p => _capexEntryAt(p) || _capexEntryAuto(p);
+// 📅 2026-11-30 (อั้ง):「วันที่เข้า Capex」= วันที่บัญชีติ๊ก「เอกสารอยู่ที่บัญชี」(วันที่ใบเข้าการ์ดจริง) ไม่ใช่วันเข้าขั้น
+//    ลำดับ: คนกรอกเอง → วันที่ติ๊ก → (ใบเก่าที่ไม่มีเวลาติ๊ก) วันเข้าขั้น · แสดงผลอย่างเดียว ไม่เขียนลงฐานข้อมูล
+//    进Capex日期 = 会计勾「文件在会计」那天(本地日期); 手填优先; 只显示不写库
+const _capexEntryTick = p => {
+  if (!p?.capexDocAcct || !p.capexDocAcctAt) return "";
+  const d = new Date(p.capexDocAcctAt); if (isNaN(d)) return "";
+  const z = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
+};
+const _capexEntryShow = p => _capexEntryAt(p) || _capexEntryTick(p) || _capexEntryAuto(p);
 // 🧾 ได้รับเงินแล้วหรือยัง — เกณฑ์หลักที่ทำให้งานหลุดจากการ์ด Capex (ที่ประชุมบัญชี 2026-07-29)
 //    ต้องมีทั้งเลขที่ใบเสร็จ RE และยอดเงิน (จากหน้างานหลัก) พร้อมกัน — กรอกแค่อย่างใดอย่างหนึ่งยังไม่นับ (owner ยืนยัน 2026-07-30)
 //    ไม่ใช้ paidDate เพราะเป็นแค่วันที่ลูกค้าแจ้งจะจ่าย ไม่ใช่เงินเข้าจริง (กฎเดิม _gotPaid)
@@ -16701,38 +18363,115 @@ window._capexFuSave = async (id) => {
     try { if (typeof _gfHits !== "undefined" && _gfHits && _gfHits.length) _gfRenderPage(); } catch (e) {}   // 🔍 搜索开着也刷新
   } catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
 };
-const _capexCardOpen = p => {
+function _capexCardHelpHTML(total, missing) {
+  return `<div style="font-size:12px;color:#475569;margin-top:8px;line-height:1.7;">💰 CAPEX ก่อนออก IV: ${Number(total) || 0} ใบ · เอกสารยังขาด ${Number(missing) || 0} ใบ<br>👀 การ์ดนี้เห็นงาน Capex ทั้งหมด แบ่ง 3 กอง: 📁 บัญชีรับเอกสารแล้ว / 📨 ฝ่ายขายส่งแล้ว รอบัญชีกดรับ / ⏳ ฝ่ายขายยังไม่ส่งเอกสาร — 2 กองหลังยังอยู่การ์ดฝ่ายขาย「รอวางบิล」ด้วย · ได้รับเอกสารแล้วติ๊ก 📁 ใบจะย้ายขึ้นกองบนและออกจากการ์ดฝ่ายขาย · กด ↩ คืน = เอาติ๊กออก กลับไปกอง「ฝ่ายขายยังไม่ส่ง」· 本卡显示全部Capex单, 分三堆: 会计已收 / 业务已交·等会计勾收 / 业务还没交(后两堆同时还在业务卡); 收到文件打勾→移到最上一堆并离开业务卡; ↩退回=取消勾选<br>เอกสารครบหรือมีวันนัดรับเงินแล้ว ยังอยู่ในการ์ดนี้จนมีเลข IV จากนั้นตามต่อที่การ์ดออก IV / วางบิล / รับเงิน ตามขั้นตอนของใบงาน · 有IV号后移出本卡，继续开票收款流程<br>วันนัดรับเงินเป็นวันที่ลูกค้าแจ้ง ไม่ยืนยันเงินเข้าจริง การรับเงินจริงต้องบันทึกในส่วนรับชำระ/RE · 预计收款日不代表实际到账<br>งานยกเลิก รอยกเลิก ลดหนี้ หนี้เสีย หรือมีเลข RE พร้อมยอดรับแล้ว จะไม่อยู่ในการ์ดนี้ · งานพักรอเก็บเงิน: ถ้าเอกสารยังไม่ถึงบัญชี ยังโชว์ในกอง「ฝ่ายขายยังไม่ส่งเอกสาร」 ถ้าเอกสารถึงบัญชีแล้วจะออกจากการ์ดนี้ · 取消/减账/坏账/已收款的不在本卡; 等待收款的单: 文件没到会计仍显示在「业务还没交」堆, 文件已到会计则移出<br>วันที่เข้า CAPEX / Due Date / วันนัดรับเงิน แก้ในแถวตามสิทธิ์ สี Due Date: 🔴 เลยกำหนด · 🟠 เหลือไม่เกิน 3 วัน · 🟡 เหลือ 4–7 วัน<br><a href="tutorials/capex.html" target="_blank" rel="noopener">📖 คู่มือ CAPEX ฝ่ายขายและบัญชี · 操作手册</a></div>`;
+}
+// 🚪 กติกาใหม่ (อั้ง 2026-11-30): การ์ด Capex ของบัญชี = เฉพาะใบที่บัญชีติ๊ก「📁 เอกสารอยู่ที่บัญชี」แล้ว (p.capexDocAcct)
+//    เดิม: ฝ่ายขายกด「→ ส่งบัญชี」(capexToAcct) หรือติ๊ก📌(capexForceTrack) ใบก็เข้าการ์ดบัญชี + หายจากการ์ดฝ่ายขายทันที
+//          ทั้งที่เอกสารยังไม่ถึงมือบัญชี → 16 จาก 38 ใบในการ์ดยังไม่มีเอกสาร และฝ่ายขายมองไม่เห็นงานตัวเอง
+//    ใหม่ (รอบ 2 หลังอั้งคุยกับทีม): บัญชีต้อง「เห็นงาน Capex ทั้งหมด」แต่แยกให้ชัดว่าใบไหนฝ่ายขายยังไม่ส่งเอกสาร และใบนั้นต้องยังอยู่การ์ดฝ่ายขายด้วย (กันงานหลุด)
+//          _capexCardBase = 「เป็นงาน Capex ที่ถึงขั้นส่งเอกสารแล้ว」→ **ทุกใบโชว์ในการ์ดบัญชี a-capex**
+//          _capexCardOpen = base + ติ๊กแล้ว → กลุ่ม「📁 เอกสารอยู่ที่บัญชีแล้ว」= ส่งมอบให้บัญชีแล้ว ออกจากการ์ดฝ่ายขาย
+//          _capexDocWait  = base + ยังไม่ติ๊ก → กลุ่ม「⏳ ฝ่ายขายยังไม่ส่งเอกสาร」= อยู่ทั้งการ์ดบัญชี (ให้เห็น) และการ์ดฝ่ายขาย (เจ้าของงาน)
+//    + ใบที่ยังไม่มีเลข SO (มีแค่ QT) และใบที่ยังไม่ติดตั้งเสร็จ เข้าไม่ได้ทุกกรณี (📌 capexForceTrack ข้ามได้แค่ป้าย capexTag เหมือนความหมายเดิม)
+//    ⚠️ เป็นตัวกรองการ์ดอย่างเดียว ไม่มีการเขียนข้อมูลเอง — ข้อมูลเปลี่ยนเฉพาะตอนคนกดติ๊ก / กด ↩ คืน
+//    新规则: 会计Capex卡只收「会计已勾 文件在会计」的单; 没勾的留在业务卡(标「Capex·待交文件给会计」); 没SO号/没安装完的一律不进; 只改卡片筛选, 不自动写数据
+const _capexCardBase = p => {
   if (!p) return false;
   // 🚫 取消/结案(非收款完成)/等待收款(park)/已开RE/不需Capex → 一律不在卡内 (这些安全条件即使手动强制也不放行)
   if (p.status === "cancelled" || p.cancelPending) return false;
-  if (p.parkPending) return false;   // ⏳ 等待收款(RM等一年那种)→ 只留等收款卡, 不在Capex卡 (owner 2026-09-05)
+  // ⏳ พักรอเก็บเงิน: ถ้าเอกสารยังไม่ถึงบัญชี → ยังโผล่กอง「ฝ่ายขายยังไม่ส่งเอกสาร」ให้บัญชีรู้ว่ามี Capex ค้าง
+  //    (ใบยังอยู่การ์ดรอเก็บเงินตามเดิม) · ถ้าเอกสารถึงบัญชีแล้วค่อยกันออกเหมือนเดิม (อั้ง 2026-11-30)
+  //    等待收款(park): 文件还没到会计 → 仍显示在「业务还没交文件」堆; 文件已到会计才照旧排除 (原规则 owner 2026-09-05)
+  // 🚫 ลดหนี้ / หนี้เสีย / ยกเลิก = จบแล้ว ไม่ต้องตามเก็บเงิน → ไม่โผล่การ์ดบัญชีทุกกรณี แม้ยังมีธงพักรอเก็บเงินค้างอยู่ (อั้ง 2026-11-30)
+  //    减账/坏账/取消 = 已结束不用追款 → 一律不进会计卡, 即使还挂着等待收款标记
+  if (["ลดหนี้", "หนี้เสีย", "ยกเลิก"].includes(p.closeStatus)) return false;
+  const _cxParked = !!p.parkPending || p.closeStatus === "รอเก็บเงิน";
+  if (_cxParked && _cxDocAtAcct(p)) return false;
   if (String(p.stages?.IV?.docNumber || "").trim()) return false;   // 🧾 已开IV → 离开Capex卡, 转「已开IV待开RE」流程 (owner 2026-09-05)
-  if (p.closeStatus && p.closeStatus !== "รับชำระเรียบร้อย") return false;
+  if (!_cxParked && p.closeStatus && p.closeStatus !== "รับชำระเรียบร้อย") return false;
   if (!projectNeedsCapex(p)) return false;
   if (_capexHasRE(p)) return false;
   // 📌 手动强制留在 Capex 追踪卡 (owner 2026-08-06): 文件在我们系统没传齐, 但 Minor 系统已下载齐
   //    → 即使 capexTag=capexwait(等文件) 也放行进主追踪卡; 只越过「等文件」限制, 上面的安全条件仍拦
-  if (p.capexForceTrack) return true;
-  // 🔀 已安装 Capex 单: 证明文件还没交会计(没打 capexToAcct)→ 归业务卡, 会计卡不显示; 打了标记(证明在会计/แนน) → 留会计卡 (owner 2026-09-14, 两卡不重复)
-  if (p.stages?.STEP?.installApproved && !p.billingAccepted && !p.capexToAcct) return false;
+  //    ⚠️ 2026-11-30: 📌 เหลือความหมายเดิมอย่างเดียว = ข้ามป้าย capexTag ด้านล่าง · ไม่ข้ามด่าน SO / ติดตั้งเสร็จ / ติ๊กเอกสาร อีกแล้ว
+  // 🚫 ยังไม่มีเลข SO (มีแค่ QT) → ยังไม่ใช่งานที่ต้องตามเอกสาร Capex (อั้ง 2026-11-30) · 只有QT没SO号的不进
+  if (typeof _hasSoNo === "function" && !_hasSoNo(p)) return false;
   // 🚫 会计Capex卡只收「已安装/已进放单」的 (owner 2026-09-15「刚开单还没安装的别显示Capex追踪, 会以为做完了」)
-  //    还没安装 且 没进放单(会计接收/BI) 且 没交会计(capexToAcct) → 是刚开单的Minor, 还没到Capex追踪阶段, 不进会计Capex卡
-  const _cxInstalled = !!(p.stages?.STEP?.installApproved) || !!p.billingAccepted || !!String(p.stages?.BI?.docNumber || "").trim() || !!p.capexToAcct;
+  //    ติดตั้งเสร็จ หรือ บัญชีรับวางบิล/มีเลข BI แล้ว (ใบเก่าที่ไม่มีติ๊กติดตั้ง) · 2026-11-30 ตัด capexToAcct ออกจากเงื่อนไขนี้ (ใบยังไม่ติดตั้งเคยหลุดเข้ามาทางนั้น)
+  const _cxInstalled = !!(p.stages?.STEP?.installApproved) || !!p.billingAccepted || !!String(p.stages?.BI?.docNumber || "").trim();
   if (!_cxInstalled) return false;
-  if (["notcapex", "capexwait", "repair", "paidcheck"].includes(p.capexTag)) return false;
+  if (!p.capexForceTrack && ["notcapex", "capexwait", "repair", "paidcheck"].includes(p.capexTag)) return false;
   return true;
 };
+// 📥 อั้ง 2026-11-30 (รอบ 5):「Capex ไม่มีขั้นรับวางบิล มีแต่เข้า Capex · บัญชียังไม่มีเอกสาร ให้อยู่ฝ่ายขาย」
+//    ⇒ ตัวบอกว่าเอกสารอยู่ที่บัญชี = ช่องติ๊ก📁 อย่างเดียว (+ ใบที่มีเลข BI แล้ว = วางบิลไปแล้วจริง)
+//    ปุ่ม「✓ บัญชีรับเรื่องแล้ว」(billingAccepted) **ไม่นับ** สำหรับงาน Capex — ใบ Capex ที่ถูกกดรับเรื่องไว้แต่ยังไม่ติ๊ก
+//    ให้กลับไปโผล่การ์ดฝ่ายขายตามขั้นจริง และไม่อยู่การ์ด「รอออก IV」(_cxHoldSales) · แสดงผลอย่างเดียว ไม่แก้ billingAccepted
+//    Capex没有「接收放单」这一步: 文件在不在会计只看勾选(+已有BI号); 已点「会计已接受」但没勾的Capex单 → 显示回业务卡, 不在「待开IV」卡; 只改显示, 不改数据
+const _cxDocByBill = p => !p?.capexDocAcct && !!String(p?.stages?.BI?.docNumber || "").trim();   // มีเลข BI แล้ว (ยังไม่ได้ติ๊ก) · 已有BI号
+const _cxDocAtAcct = p => !!p?.capexDocAcct || _cxDocByBill(p);
+// 🔙 งาน Capex ที่เอกสารยังไม่ถึงบัญชี → ถือว่ายังอยู่ฝ่ายขาย แม้มีคนกด「บัญชีรับเรื่อง」ไว้ · Capex单文件没到会计 → 仍算业务的
+const _cxHoldSales = p => !!p && typeof projectNeedsCapex === "function" && projectNeedsCapex(p) && !_cxDocAtAcct(p);
+const _capexCardOpen = p => _capexCardBase(p) && _cxDocAtAcct(p);    // 📁 ส่งมอบให้บัญชีแล้ว (เอกสารอยู่ที่บัญชี) → ออกจากการ์ดฝ่ายขาย · 已交会计
+const _capexDocWait  = p => _capexCardBase(p) && !_cxDocAtAcct(p);   // ⏳ เอกสารยังไม่ถึงบัญชี — โชว์ทั้งการ์ดบัญชี + การ์ดฝ่ายขาย · 文件还没到会计(两边都显示)
+// 🗂 3 กองในการ์ด Capex บัญชี (อั้ง 2026-11-30「แบ่งเป็นกองใครกองมันให้ชัด」):
+//    acct = บัญชีรับเอกสารแล้ว (ติ๊ก📁) · sent = ฝ่ายขายแจ้งส่งแล้ว บัญชียังไม่กดรับ · sales = ฝ่ายขายยังไม่ส่ง
+//    三堆: 会计已收 / 业务已交·会计还没勾收 / 业务还没交
+const _cxDocGrp = p => _cxDocAtAcct(p) ? "acct" : (p?.capexToAcct ? "sent" : "sales");
+const _CX_DOC_GRPS = [
+  { v: "acct",  th: "📁 บัญชีรับเอกสารแล้ว", zh: "会计已收文件", color: "#0f766e", bg: "#ccfbf1", bd: "#14b8a6", row: "",
+    note: " · ติ๊ก 📁 แล้ว (หรือมีเลข BI แล้ว) · 已勾(或已有BI)" },
+  { v: "sent",  th: "📨 ฝ่ายขายส่งแล้ว รอบัญชีกดรับ", zh: "业务已交·等会计勾收", color: "#0e7490", bg: "#cffafe", bd: "#06b6d4", row: "#ecfeff",
+    note: " · ได้รับเอกสารแล้วติ๊ก 📁 ในแถว (ใบยังอยู่การ์ดฝ่ายขายด้วยจนกว่าจะติ๊ก) · 收到文件后在行里打勾(打勾前仍在业务卡)" },
+  { v: "sales", th: "⏳ ฝ่ายขายยังไม่ส่งเอกสาร", zh: "业务还没交文件", color: "#92400e", bg: "#fef3c7", bd: "#f59e0b", row: "#fffbeb",
+    note: " · เอกสารยังอยู่ที่ฝ่ายขาย (ใบยังอยู่การ์ดฝ่ายขาย「รอวางบิล」ด้วย) · 文件还在业务(这些单同时还在业务「已安装待放单」卡)" },
+];
+// 🔎 ใบที่อยู่การ์ดฝ่ายขาย「Capex ติดตั้งแล้ว รอวางบิล」แต่ **ไม่เข้าการ์ด Capex บัญชี** — โชว์รายการ + เหตุผลไว้ท้ายการ์ดบัญชี (อั้ง 2026-11-30)
+//    เคสจริง: การ์ดฝ่ายขาย 101 ใบ แต่กอง「ฝ่ายขายยังไม่ส่ง」ของบัญชี 89 ใบ — ส่วนต่างคือใบที่ด่านของการ์ดบัญชีกันออก (ป้าย capexTag เก่า / ไม่มีเลข SO ฯลฯ)
+//    แสดงผลอย่างเดียว ไม่ย้าย/ไม่เขียนอะไร — ให้คนเห็นแล้วตัดสินเอง · 在业务Capex卡但进不了会计Capex卡的单: 列出来+写原因(只显示)
+const _CX_TAG_LB = { notcapex: "ป้ายเก่า「ไม่ใช่ Capex」· 旧标记:非Capex", capexwait: "ป้ายเก่า「รอเอกสาร」· 旧标记:等文件", repair: "ป้ายเก่า「งานซ่อม」· 旧标记:维修", paidcheck: "ป้ายเก่า「จ่ายแล้วรอตรวจ」· 旧标记:已付待核" };
+function _capexWhyNotAcct(p) {
+  if (typeof _hasSoNo === "function" && !_hasSoNo(p)) return "ยังไม่มีเลข SO · 没有SO号";
+  if (!p.capexForceTrack && _CX_TAG_LB[p.capexTag]) return _CX_TAG_LB[p.capexTag];
+  if (p.parkPending) return "พักรอเก็บเงิน · 等待收款";
+  if (typeof _capexHasRE === "function" && _capexHasRE(p)) return "มีเลข RE แล้ว · 已有RE";
+  return "ไม่เข้าเกณฑ์การ์ด Capex บัญชี · 不符合会计Capex卡条件";
+}
+function _capexSalesOnlyHTML(acctItems) {
+  let sales = []; try { sales = (_homeTodoMap && _homeTodoMap["s-capex-installed"] && _homeTodoMap["s-capex-installed"].items) || []; } catch (e) { sales = []; }
+  const have = new Set((acctItems || []).map(p => p.id));
+  const only = sales.filter(p => p && p.id && !have.has(p.id));
+  if (!only.length) return "";
+  const _th = t => `<th style="padding:4px 8px;font-size:10.5px;color:#475569;white-space:nowrap;border-bottom:1px solid #cbd5e1;text-align:left;background:#f1f5f9;">${t}</th>`;
+  return `<details onclick="event.stopPropagation();" style="margin-top:10px;border:1.5px dashed #94a3b8;border-radius:8px;background:#f8fafc;padding:6px 10px;">
+    <summary style="cursor:pointer;font-size:12px;font-weight:800;color:#475569;">🔎 อยู่การ์ดฝ่ายขาย「Capex ติดตั้งแล้ว รอวางบิล」แต่ไม่เข้าการ์ดนี้ ${only.length} ใบ — กดดูรายการและเหตุผล · 在业务Capex卡但不在本卡的 ${only.length} 张 — 点开看清单和原因</summary>
+    <div style="overflow:auto;max-height:40vh;margin-top:6px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;"><table cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr>${_th("เลขที่ · 单号")}${_th("ลูกค้า / ชื่อสถานที่ · 客户/地点")}${_th("👤 ผู้ดูแล · 负责人")}${_th("ทำไมไม่เข้าการ์ดนี้ · 为什么不在本卡")}</tr></thead><tbody>${only.map(p => `<tr style="border-top:1px solid #e2e8f0;">
+      <td style="padding:4px 8px;white-space:nowrap;cursor:pointer;" onclick="event.stopPropagation();window._openJob('${escapeAttr(p.id)}')" title="เปิดใบงาน · 打开工单"><b style="color:#1d4ed8;text-decoration:underline;">${escapeHTML(docLabel(p))}</b></td>
+      <td style="padding:4px 8px;">${escapeHTML(String(p.customer || "").slice(0, 40))}<div style="font-size:10.5px;color:#64748b;">${escapeHTML(String(p.branch || "").slice(0, 50))}</div></td>
+      <td style="padding:4px 8px;white-space:nowrap;font-size:11px;font-weight:700;color:#475569;">${escapeHTML((typeof _ownerDispName === "function" ? _ownerDispName(p.debtOwner || p.primaryOwner) : (p.primaryOwner || "")) || "—")}</td>
+      <td style="padding:4px 8px;font-size:11px;color:#92400e;font-weight:700;">${_capexWhyNotAcct(p)}</td></tr>`).join("")}</tbody></table></div>
+  </details>`;
+}
+// 🏷 ป้ายในแถวการ์ดฝ่ายขาย — บอกว่าใบ Capex นี้เอกสารยังไม่ถึงบัญชี (แสดงผลอย่างเดียว) · 业务卡行内标签
+function _capexDocWaitBadge(p) {
+  if (!p || _cxDocAtAcct(p) || !(typeof projectNeedsCapex === "function" && projectNeedsCapex(p))) return "";
+  const sent = !!p.capexToAcct;
+  const txt = sent ? "💰 Capex · ฝ่ายขายแจ้งส่งแล้ว รอบัญชีติ๊กรับ · 业务已交·等会计勾收" : "💰 Capex · รอส่งเอกสารให้บัญชี · Capex·待交文件给会计";
+  const tip = sent ? `ฝ่ายขายกดแจ้งส่งเมื่อ ${_cxDocStamp(p.capexToAcctAt)} (${p.capexToAcctBy || "-"}) — ใบจะย้ายเข้าการ์ด Capex ของบัญชีเมื่อบัญชีติ๊ก「เอกสารอยู่ที่บัญชี」· 会计勾「文件在会计」后才转去会计Capex卡` : "เอกสารยังอยู่ที่ฝ่ายขาย — ใบจะย้ายเข้าการ์ด Capex ของบัญชีเมื่อบัญชีติ๊ก「เอกสารอยู่ที่บัญชี」· 文件还在业务, 会计勾「文件在会计」后才转去会计Capex卡";
+  return `<div style="margin-top:2px;"><span title="${escapeAttr(tip)}" style="display:inline-block;background:${sent ? "#ecfeff" : "#fef3c7"};color:${sent ? "#0e7490" : "#92400e"};border:1px solid ${sent ? "#67e8f9" : "#fcd34d"};font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:5px;white-space:nowrap;">${txt}</span></div>`;
+}
 // 🔀 Capex 单在「业务卡 ↔ 会计卡」之间交接 (owner 2026-09-14): 证明文件交到会计(แนน)→转会计; 退回→业务补文件
 window._capexToAcctToggle = async (id, to) => {
   const p = projects.find(x => x.id === id); if (!p) return;
   if (!(permIsAdmin() || (typeof permCan === "function" && permCan("edit")) || (typeof canEditThisOrder === "function" && canEditThisOrder()))) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
   const on = (to === "acct");
   if (on === !!p.capexToAcct) return;
-  p.capexToAcct = on;
   try {
     await setDoc(doc(db, "projects", id), { capexToAcct: on, capexToAcctAt: new Date().toISOString(), capexToAcctBy: currentUser?.name || currentUser?.email || "", updatedAt: serverTimestamp() }, { merge: true });
+    p.capexToAcct = on;   // Move locally only after the write succeeds.
     logActivity("update", "project", docLabel(p), on ? "🔀 Capex转会计(证明齐)" : "↩ Capex退回业务(补文件)");
-    toast(on ? "✅ ส่งเข้าการ์ดบัญชีแล้ว · 已转会计卡" : "↩ ส่งกลับการ์ดฝ่ายขาย · 已退回业务卡", "success");
+    toast(on ? "📨 แจ้งบัญชีแล้ว — ใบจะย้ายเข้าการ์ด Capex ของบัญชีเมื่อบัญชีติ๊ก「เอกสารอยู่ที่บัญชี」· 已通知会计, 会计勾「文件在会计」后才转卡" : "↩ ส่งกลับการ์ดฝ่ายขาย · 已退回业务卡", "success");
     renderHomeTodos(); try { if (window._curTodoKey) window._showTodo(window._curTodoKey); } catch (e) {}
   } catch (e) { toast("ไม่สำเร็จ · 失败: " + (e.message || e), "error"); }
 };
@@ -16760,7 +18499,7 @@ function _capexForceTrackRow(p) {
   return `<label style="display:flex;align-items:flex-start;gap:7px;margin-top:10px;padding-top:9px;border-top:1px dashed #fcd34d;font-size:11.5px;color:#b45309;font-weight:700;cursor:${canEd ? "pointer" : "default"};${canEd ? "" : "opacity:.75;"}">
     <input type="checkbox" ${p.capexForceTrack ? "checked" : ""} ${canEd ? `onclick="window._capexForceTrackToggle('${p.id}')"` : "disabled"} style="transform:scale(1.25);margin-top:2px;">
     <span>📌 งานนี้ต้องเข้าการ์ดติดตาม Capex ต่อ — ถึงเอกสารในระบบยังไม่ครบ<br>
-      <span style="font-weight:400;font-size:11px;color:#92400e;">本单继续留在Capex追踪卡 — 系统文件没传齐, 但 Minor 系统已下载齐 (勾了会进「💰 Capex跟到开RE」卡)</span>
+      <span style="font-weight:400;font-size:11px;color:#92400e;">本单继续留在Capex追踪卡 — 系统文件没传齐, 但 Minor 系统已下载齐 (ต้องให้บัญชีติ๊ก「เอกสารอยู่ที่บัญชี」ด้วย ใบถึงเข้าการ์ด 💰 Capex ของบัญชี · 还需会计勾「文件在会计」才进会计Capex卡)</span>
       ${canEd ? "" : `<br><span style="font-weight:400;font-size:10.5px;color:#94a3b8;">👁 ดูได้อย่างเดียว — แก้ใบงานนี้ไม่ได้ · 只能看, 无权改本单</span>`}</span>
   </label>`;
 }
@@ -16795,6 +18534,59 @@ window._cxKindSet = async (id, kind) => {
   try { renderHomeTodos(); } catch (e) {}
   try { _cxFPaint(); } catch (e) {}   // เมนูกรองที่เปิดค้างอยู่ ให้ตัวเลขในเมนูอัปเดตตาม
 };
+// 📁 คอลัมน์「เอกสารอยู่ที่บัญชี」— บัญชีติ๊กว่าได้รับเอกสารตัวจริงแล้ว + ประทับเวลา/ชื่อคนติ๊ก (อั้ง 2026-11-30)
+//    เก็บที่ p.capexDocAcct = true (+ capexDocAcctAt / capexDocAcctBy) · เป็น「ป้ายบอกสถานะ」อย่างเดียว:
+//    ไม่ย้ายการ์ด (คนละเรื่องกับ capexToAcct) · ไม่นับเข้า % คืบหน้า (อยู่นอก CAPEX_TABLE_STEPS โดยตั้งใจ)
+//    会计勾「文件已在会计」+ 盖时间/勾选人 · 只是状态标记: 不移卡(与 capexToAcct 无关)、不计入进度%
+const _cxDocStamp = iso => { const d = new Date(iso); if (!iso || isNaN(d)) return ""; const z = n => String(n).padStart(2, "0"); return `${z(d.getDate())}/${z(d.getMonth() + 1)}/${d.getFullYear()} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+window._cxDocAcctSet = async (id) => {
+  if (!_cxKindCanSet()) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
+  const p = projects.find(x => x.id === id); if (!p) return;
+  const on = !p.capexDocAcct;
+  if (!on && !confirm(`เอาติ๊ก「เอกสารอยู่ที่บัญชี」ออก?
+(${p.capexDocAcctBy || "-"} ติ๊กไว้ ${_cxDocStamp(p.capexDocAcctAt)})
+
+取消「文件在会计」的勾选?`)) return;
+  const patch = on
+    ? { capexDocAcct: true, capexDocAcctAt: new Date().toISOString(), capexDocAcctBy: currentUser?.name || currentUser?.email || "" }
+    : { capexDocAcct: deleteField(), capexDocAcctAt: deleteField(), capexDocAcctBy: deleteField() };
+  try {
+    await setDoc(doc(db, "projects", id), { ...patch, updatedAt: serverTimestamp() }, { merge: true });
+    if (on) { p.capexDocAcct = true; p.capexDocAcctAt = patch.capexDocAcctAt; p.capexDocAcctBy = patch.capexDocAcctBy; } else { delete p.capexDocAcct; delete p.capexDocAcctAt; delete p.capexDocAcctBy; }
+    try { logActivity("update", "project", docLabel(p), "💰 Capex เอกสารอยู่ที่บัญชี·文件在会计: " + (on ? "✅ ติ๊ก·已勾" : "↩ เอาออก·取消")); } catch (e) {}
+    toast(on ? "✅ เอกสารอยู่ที่บัญชีแล้ว · 文件已在会计" : "↩ เอาติ๊กออกแล้ว · 已取消", "success");
+  } catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); return; }
+  try { if (window._curTodoKey) _showTodo(window._curTodoKey); } catch (e) {}
+  try { renderHomeTodos(); } catch (e) {}
+};
+// ↩ คืนฝ่ายขาย (ปุ่มในการ์ด Capex บัญชี) — เอกสารไม่ครบ/ต้องแก้ → เอาติ๊ก「เอกสารอยู่ที่บัญชี」ออก ใบกลับไปโผล่การ์ดฝ่ายขาย (อั้ง 2026-11-30)
+//    เขียนเฉพาะตอนคนกดปุ่ม + ถามยืนยันก่อน · 退回业务: 取消「文件在会计」勾选, 单回到业务卡
+window._cxDocReturn = async (id) => {
+  if (!_cxKindCanSet()) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
+  const p = projects.find(x => x.id === id); if (!p) return;
+  if (!confirm(`↩ คืนใบ ${docLabel(p)} ให้ฝ่ายขาย?
+ระบบจะเอาติ๊ก「เอกสารอยู่ที่บัญชี」ออก และใบจะกลับไปอยู่การ์ดฝ่ายขาย
+
+退回业务? 会取消「文件在会计」的勾选, 单回到业务卡`)) return;
+  const by = currentUser?.name || currentUser?.email || "";
+  try {
+    await setDoc(doc(db, "projects", id), { capexDocAcct: deleteField(), capexDocAcctAt: deleteField(), capexDocAcctBy: deleteField(), capexToAcct: false, capexToAcctAt: new Date().toISOString(), capexToAcctBy: by, updatedAt: serverTimestamp() }, { merge: true });
+    delete p.capexDocAcct; delete p.capexDocAcctAt; delete p.capexDocAcctBy; p.capexToAcct = false;
+    try { logActivity("update", "project", docLabel(p), "↩ Capex คืนฝ่ายขาย (เอาติ๊กเอกสารอยู่ที่บัญชีออก)·退回业务(取消文件在会计)"); } catch (e) {}
+    toast("↩ คืนฝ่ายขายแล้ว · 已退回业务卡", "success");
+  } catch (e) { toast("ไม่สำเร็จ · 失败: " + (e.message || e), "error"); return; }
+  try { renderHomeTodos(); } catch (e) {}
+  try { if (window._curTodoKey) _showTodo(window._curTodoKey); } catch (e) {}
+};
+window._cxDocTabSet = v => { window._cxDocTab = v; try { if (window._curTodoKey) _showTodo(window._curTodoKey); } catch (e) {} };   // แท็บ「เอกสารอยู่ที่ไหน」ในการ์ด Capex บัญชี · 文件在哪 分组页签
+function _cxDocAcctCell(p) {
+  const on = !!p.capexDocAcct, canEd = _cxKindCanSet();
+  const box = `<input type="checkbox" ${on ? "checked" : ""} ${canEd ? `onclick="event.preventDefault();event.stopPropagation();window._cxDocAcctSet('${p.id}')"` : "disabled"} title="${escapeAttr("เอกสารอยู่ที่บัญชี · 文件在会计" + (canEd ? " — กดติ๊ก/กดซ้ำเอาออก · 点勾/再点取消" : ""))}" style="width:17px;height:17px;accent-color:#0f766e;cursor:${canEd ? "pointer" : "default"};" />`;
+  const who = on ? `<div style="font-size:9.5px;color:#0f766e;font-weight:700;white-space:nowrap;margin-top:1px;">${escapeHTML(String(p.capexDocAcctBy || "—").slice(0, 16))}</div><div style="font-size:9.5px;color:#64748b;white-space:nowrap;">${escapeHTML(_cxDocStamp(p.capexDocAcctAt))}</div>` : "";
+  // 📥 ยังไม่ได้ติ๊ก แต่มีเลข BI แล้ว → ถือว่าเอกสารอยู่ที่บัญชี (บอกเหตุผลในช่อง) · 没勾但已有BI→视为在会计
+  const byBill = _cxDocByBill(p) ? `<div title="${escapeAttr("มีเลข BI แล้ว จึงถือว่าเอกสารอยู่ที่บัญชี — ติ๊กเพื่อประทับชื่อ/เวลาได้ · 已有BI号, 视为文件在会计, 可打勾盖名字时间")}" style="font-size:9.5px;color:#0f766e;font-weight:700;white-space:nowrap;margin-top:1px;">📥 มีเลข BI แล้ว · 已有BI</div>` : "";
+  return box + who + byBill;
+}
 // 🧩 คอลัมน์「ประเภท」: ปุ่ม 🔧/📄 อย่างเดียว (ป้ายเตือนย้ายไปคอลัมน์สถานะแล้ว)
 //    คนไม่มีสิทธิ์ยัง **เห็น** ว่าเลือกอะไรไว้ แค่กดไม่ได้ (หลักการเดิม PR #176: ไม่มีสิทธิ์ = ปิดปุ่ม ไม่ใช่ซ่อน)
 function _cxKindCell(p) {
@@ -17072,7 +18864,7 @@ window._capexToggleCell = async (id, kind, idx) => {
 //    ❗ ไม่วาดการ์ดใหม่ทั้งใบ (ต่างจาก _capexToggleCell) เพราะช่องวันที่ที่กำลังกรอกจะเสียโฟกัส/ปฏิทินปิดเอง
 //    行内直接改日期(不用开单): 存 workflow.capex.<key>, 且不整卡重画, 免得输入框失焦
 //    注意: entryDate 不在 CAPEX_PHASES 里, 清单弹窗看不到(故意的, 否则百分比分母会变)
-const _CAPEX_DATE_LB = { entryDate: "วันที่เข้า Capex · 进Capex日期", received: "วันที่ได้รับเงิน · 收款日期", dueDate: "Due Date · 到期日" };
+const _CAPEX_DATE_LB = { entryDate: "วันที่เข้า Capex · 进Capex日期", received: "วันนัดรับเงิน (ลูกค้าแจ้ง ยังไม่ใช่รับเงินจริง) · 预计收款日(非实际到账)", dueDate: "Due Date · 到期日" };
 window._capexSetDate = async (id, key, val) => {
   if (!["entryDate", "received", "dueDate"].includes(key)) return;
   const p = projects.find(x => x.id === id); if (!p) return;
@@ -17133,13 +18925,14 @@ const _capexRecvHintHTML = p => {
   if (!d && !(amt > 0)) return "";
   return `<span style="font-size:9px;color:#166534;font-weight:800;white-space:nowrap;">💵 เงินเข้าแล้ว ${d ? _capexDMY(d) : "(ยังไม่ระบุวัน·未填日期)"}·已到账</span>`;
 };
-const _capexEntryHintHTML = p => (!_capexEntryAt(p) && _capexEntryAuto(p))
-  ? `<span style="font-size:9px;color:#7c3aed;font-weight:700;white-space:nowrap;">อัตโนมัติ(วันเข้าขั้น)·自动(进阶段日)</span>` : "";
-// 📊 HTML คอลัมน์「คืบหน้า %」+ ป้าย「เอกสารครบ รอเลข RE」— ใช้ร่วมกันทั้งตอนวาดตารางและตอน patch รายแถว
+const _capexEntryHintHTML = p => _capexEntryAt(p) ? ""
+  : _capexEntryTick(p) ? `<span style="font-size:9px;color:#0f766e;font-weight:700;white-space:nowrap;">อัตโนมัติ(วันที่บัญชีติ๊กรับเอกสาร)·自动(会计勾收日)</span>`
+  : _capexEntryAuto(p) ? `<span style="font-size:9px;color:#7c3aed;font-weight:700;white-space:nowrap;">อัตโนมัติ(วันเข้าขั้น)·自动(进阶段日)</span>` : "";
+// 📊 HTML คอลัมน์「คืบหน้า %」+ ป้าย「เอกสารครบ รอออก IV」— ใช้ร่วมกันทั้งตอนวาดตารางและตอน patch รายแถว
 //    (กรอก/ล้างวันที่ในแถวเปลี่ยน pct/docsPct จริง — ถ้าไม่ patch สองจุดนี้จะค้างค่าเก่าจนเปิดการ์ดใหม่)
-//    进度%列和「件齐等RE」标共用一份HTML — 行内改日期后要同步刷新, 不然显示旧值
+//    进度%列和「件齐待开IV」标共用一份HTML — 行内改日期后要同步刷新, 不然显示旧值
 const _capexPctHTML = s => `<b style="color:${s.pct >= 100 ? "#166534" : "#b45309"};">${s.pct}%</b><br><span style="font-size:10px;color:${s.doneN < s.total ? "#b91c1c" : "#16a34a"};">${s.doneN < s.total ? "ขาด" + (s.total - s.doneN) + "·差" + (s.total - s.doneN) + "步" : "ครบ·齐"}</span>`;
-const _capexReWaitHTML = s => s.docsPct >= 100 ? `<br><span style="font-size:9.5px;color:#166534;font-weight:800;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:5px;padding:0 4px;white-space:nowrap;">📄 เอกสารครบ รอเลข RE · 件齐等RE</span>` : "";
+const _capexReWaitHTML = s => s.docsPct >= 100 ? `<br><span style="font-size:9.5px;color:#166534;font-weight:800;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:5px;padding:0 4px;white-space:nowrap;">📄 เอกสารครบ รอออก IV · 件齐待开IV</span>` : "";
 // 🎨 แต้มสี/ป้ายใหม่เฉพาะแถวเดียว หลังบันทึกวันที่ (ไม่ re-render ตาราง — กันค่าที่คนอื่นกำลังพิมพ์หาย)
 //    只重画那一行的颜色/标签, 不整表重画
 const _capexPatchRow = (p, key) => {
@@ -17156,7 +18949,7 @@ const _capexPatchRow = (p, key) => {
   if (tag) tag.innerHTML = _capexTintBadge(tint);
   const hint = document.getElementById(`cxhint-${key}-${p.id}`);
   if (hint) hint.innerHTML = key === "received" ? _capexRecvHintHTML(p) : (key === "entryDate" ? _capexEntryHintHTML(p) : "");
-  // 📊 คอลัมน์ % และป้าย「เอกสารครบ รอเลข RE」ของแถวนี้ขึ้นกับวันที่ด้วย (dueDate นับใน docsPct, received นับใน pct)
+  // 📊 คอลัมน์ % และป้าย「เอกสารครบ รอออก IV」ของแถวนี้ขึ้นกับวันที่ด้วย (dueDate นับใน docsPct, received นับใน pct)
   //    ตัวเลขสรุปท้ายตาราง/ชิปคอขวดยังรอเปิดการ์ดใหม่เหมือนเดิม · %列和件齐标同步刷新; 表尾汇总/瓶颈标签仍等重开卡
   const s2 = _capexSteps(p);
   const pctTd = document.getElementById(`cxpct-${p.id}`);
@@ -17832,8 +19625,11 @@ function _orderDeptLabel(p) {
   if (p.orderType === "Stock") return "📦 库存 · สต๊อก";
   if (p.parkPending || p.closeStatus === "รอเก็บเงิน") return "⏳ 等待收款(旧账) · รอเก็บเงิน";
   if (!p.closeStatus && _isPartialPaid(p)) return "④ 会计 · ฝ่ายบัญชี";   // 🧾 有RE号但明确只付了一部分 → 还在会计收款阶段, 不算结案(不看status=paid标志, 部分付款就是没付完) (owner 2026-10-12「结案必须付完全款」)
-  if (p.closeStatus || p.status === "paid" || hd("PAID")) return "✅ 已结案/已收款 · ปิดงาน/รับเงิน";
-  if (_billAcceptedByHuman(p) || hd("IV") || hd("BI")) return "④ 会计 · ฝ่ายบัญชี";
+  if (p.closeStatus || (p.status === "paid" && !_paidFlagRolledBack(p)) || hd("PAID")) return "✅ 已结案/已收款 · ปิดงาน/รับเงิน";
+  if ((_billAcceptedByHuman(p) && !(typeof _cxHoldSales === "function" && _cxHoldSales(p))) || hd("IV") || hd("BI")) return "④ 会计 · ฝ่ายบัญชี";
+  // 🔗 กลุ่มฝ่าย ต้องตรงกับ「📍 อยู่การ์ดไหน」— ถามจาก _whichCard ตัวเดียวกัน: การ์ดเป็นของบัญชี (会计·) ⇒ กลุ่มบัญชี (อั้ง 2026-11-30)
+  //    เคสเดิม: ใบ「เคยออก IV แล้วถูกยกเลิก」การ์ดบอกบัญชีตามต่อ แต่กลุ่มขึ้นฝ่ายขาย · 分组与所在卡用同一个函数, 不再打架
+  try { if (/会计·/.test(_whichCard(p))) return "④ 会计 · ฝ่ายบัญชี"; } catch (e) {}
   if (p.productionSkipped && !p.installerId) return "🔧 转采购排师傅 · จัดซื้อจัดช่าง";
   if (p.soReleased && !p.productionDone) return "③ 生产 · ฝ่ายผลิต";
   return "① 业务 · ฝ่ายขาย";
@@ -17866,11 +19662,13 @@ function _whichCard(p, skipIvb) {
     return "🧾 会计·曾开IV又作废待跟进 · เคยออก IV(ถูกยกเลิก) บัญชีตามต่อ";
   // 会计段(最末)
   if ((typeof _isPartialPaid === "function") && _isPartialPaid(p)) return "💰 会计·收了部分·还没结案 · รับบางส่วน ยังไม่ปิดงาน";   // 💵 有RE但只付一部分 → 还要收尾款 (owner 2026-10-12)
-  if (hd("PAID") || p.status === "paid") return "🏁 会计·已开RE待结案 · รอปิดงาน";
+  if (hd("PAID") || (p.status === "paid" && !_paidFlagRolledBack(p))) return "🏁 会计·已开RE待结案 · รอปิดงาน";
   if (hd("BI")) return _biReady(p) ? "💵 会计·已开BI待收款 · รอรับเงิน" : "🚧 会计·已放单资料不全 · วางบิลแล้วข้อมูลไม่ครบ";
   if (hd("IV")) return "🧾 会计·已开IV待放单 · รอวางบิล";
-  if (_billAcceptedByHuman(p)) return "🧾 会计·待开IV · รอออก IV";
+  if (_billAcceptedByHuman(p) && !(typeof _cxHoldSales === "function" && _cxHoldSales(p))) return "🧾 会计·待开IV · รอออก IV";   // 🔙 Capex ที่เอกสารยังไม่ถึงบัญชี ไม่อยู่การ์ดรอออก IV → ไหลลงไปขั้นของฝ่ายขายข้างล่าง
   // 📤 安装完成(或标记完成)但还没被会计接单 → 已进「待放单/追踪待放单」卡 (owner 2026-08-06: 修这列跟不上安装完成的跳转)
+  // 💰 บัญชีติ๊กรับเอกสาร Capex แล้ว → ใบอยู่การ์ด Capex ของบัญชี ไม่ได้อยู่การ์ดฝ่ายขายแล้ว (เกณฑ์เดียวกับตัวการ์ด) อั้ง 2026-11-30
+  if (typeof _capexCardOpen === "function" && _capexCardOpen(p)) return "💰 会计·Capex开票前资料(文件已在会计) · Capex เอกสารอยู่ที่บัญชี";
   if (p.stages?.STEP?.installApproved) return "📤 业务·已安装待放单(送会计) · ติดตั้งเสร็จ รอวางบิล";
   // 采购/安装段
   if (p.stepNeeded && p.productionReceived && p.installerId && !p.stages?.STEP?.installApproved) return "👷 采购·已排师傅待安装 · รอติดตั้ง";
@@ -17909,7 +19707,7 @@ function _whichCardHTML(p) {
     const got = (typeof _debtGotAmt === "function") ? _debtGotAmt(p) : 0;
     extra = `<div style="margin-top:3px;font-size:10.5px;font-weight:800;color:#b91c1c;white-space:nowrap;">⚠ ยังไม่ปิดงาน·未结案 — จ่ายแล้ว·已付 <span class="js-amt">฿${got.toLocaleString()}</span> · ค้าง·还欠 <span class="js-amt" style="background:#b91c1c;color:#fff;padding:0 6px;border-radius:5px;">฿${owed.toLocaleString()}</span></div>`;
   }
-  return `${_paidNotDoneBadge(p)}<span style="background:${bg};color:${fg};font-weight:700;padding:2px 8px;border-radius:6px;white-space:nowrap;font-size:11px;${partial ? "border:1.5px solid #ef4444;" : ""}">${escapeHTML(_whichCard(p))}</span>${extra}`;
+  return `${_paidNotDoneBadge(p)}${_pay100Badge(p, true)}<span style="background:${bg};color:${fg};font-weight:700;padding:2px 8px;border-radius:6px;white-space:nowrap;font-size:11px;${partial ? "border:1.5px solid #ef4444;" : ""}">${escapeHTML(_thFirst(_whichCard(p)))}</span>${extra}`;
 }
 // 📄 搜索的「类型」筛: SO=有SO号 / IV=已开IV / BI=已开BI
 function _docTypeMatch(p, dt) {
@@ -17921,13 +19719,27 @@ function _docTypeMatch(p, dt) {
   return true;
 }
 // 📍 卡片/阶段筛(用于搜索): 用规整过的卡片名(去掉可变的[closeStatus])
+// 🇹🇭 ชื่อการ์ด/กลุ่มฝ่ายตอน「แสดงผล」ให้ภาษาไทยขึ้นก่อน (อั้ง 2026-11-30: ค้นหาแล้วอ่านชื่อการ์ดไม่ออก เพราะจีนขึ้นก่อน)
+//    สลับเฉพาะข้อความรูปแบบ「จีน · ไทย」→「ไทย · จีน」(คงอีโมจิ/เลขนำหน้า) · ค่าภายในที่ใช้เทียบ/กรอง (_whichCard / _orderDeptLabel) ไม่เปลี่ยน
+//    显示时把「中文 · 泰文」换成「泰文 · 中文」; 内部用于比较/筛选的原字符串不变
+function _thFirst(s) {
+  s = String(s || ""); const i = s.indexOf(" · "); if (i < 0) return s;
+  let a = s.slice(0, i); const b = s.slice(i + 3);
+  const hasTh = x => /[\u0E00-\u0E7F]/.test(x), hasZh = x => /[\u4E00-\u9FFF]/.test(x);
+  if (!(hasZh(a) && !hasTh(a) && hasTh(b))) return s;
+  const pre = (/^[^\u4E00-\u9FFF\u0E00-\u0E7FA-Za-z0-9]*/.exec(a) || [""])[0];
+  const zh = a.slice(pre.length);
+  // ชื่อฝ่ายเจ้าของการ์ด (จีนเขียนไว้หน้าชื่อการ์ด เช่น 会计·) → เติมเป็นไทยหน้าชื่อด้วย จะได้รู้ว่าการ์ดของฝ่ายไหน · 部门前缀也翻成泰文
+  const dm = /^(会计|业务|生产|采购)·/.exec(zh); const dth = dm ? ({ "会计": "บัญชี", "业务": "ฝ่ายขาย", "生产": "ผลิต", "采购": "จัดซื้อ" })[dm[1]] + ": " : "";
+  return pre + dth + b + " · " + zh;
+}
 function _cardLabel(p) { return _whichCard(p).replace(/\s*\[[^\]]*\]/, "").trim(); }
 // 🃏 旁支卡: 一单除了主流程卡, 还同时在哪些「Capex/追款/等收款/服务」卡里 — 搜索结果点标签可直接跳进那张卡 (owner 2026-08-06)
 function _orthoCards(p) {
   if (!p) return [];
   const out = [];
   const add = (cond, key, label) => { try { if (cond) out.push({ key, label }); } catch (e) {} };
-  add(typeof _capexCardOpen === "function" && _capexCardOpen(p), "a-capex", "💰 Capex追踪");
+  add(typeof _capexCardBase === "function" && _capexCardBase(p), "a-capex", "💰 Capex追踪");   // ชุดเดียวกับตัวการ์ด (ทั้งติ๊กแล้ว/ยังไม่ติ๊ก) อั้ง 2026-11-30
   add(_debtCardOK(p) && !_debtIsNew(p) && (_debtHasBI(p) || _debtForceOf(p) === "old"), "a-debt", "📌 追旧账(69前)");   // 与 a-debt 卡同口径: 真实BI号 或 人工标旧账 (owner 2026-08-13)
   add(_debtInNewPool(p) && !_debtNotDue(p), "a-debt-month", "📅 月度追款(69+)");   // 与 a-debt-month 卡同口径
   add(_debtInNewPool(p) && _debtNotDue(p), "a-debt-notdue", "⏳ 未到期应收");   // 与 a-debt-notdue 卡同口径
@@ -17963,7 +19775,7 @@ const _IVB_WHERE_LB = {
   "p-ssxf":       "🔧 งานบริการรอปิด · 服务待结案",
 };
 function _ivbWhereHTML(p) {
-  let stage = ""; try { stage = _whichCard(p, true) || ""; } catch (e) { stage = ""; }
+  let stage = ""; try { stage = _thFirst(_whichCard(p, true) || ""); } catch (e) { stage = ""; }
   let oc = []; try { oc = _orthoCards(p) || []; } catch (e) { oc = []; }
   const _stg = stage
     ? `<span title="ขั้นในสายงานหลักที่ใบนี้ยืนอยู่ตอนนี้ (ไม่นับการ์ดนี้) · 主流程现在停在这一步" style="display:inline-block;font-size:10px;font-weight:700;color:#3730a3;background:#eef2ff;border:1px solid #c7d2fe;border-radius:8px;padding:1px 7px;">${stage}</span>`
@@ -17979,7 +19791,7 @@ function _populateCardFilter() {
   const sel = $("dash-filter-card"); if (!sel) return;
   const cur = sel.value;
   const cards = [...new Set(projects.map(p => _cardLabel(p)))].filter(Boolean).sort((a, b) => String(a).localeCompare(String(b), "th"));
-  sel.innerHTML = `<option value="">📍 ทุกการ์ด · 全部阶段/卡片</option>` + cards.map(c => `<option value="${escapeAttr(c)}">${escapeHTML(c)}</option>`).join("");
+  sel.innerHTML = `<option value="">📍 ทุกการ์ด · 全部阶段/卡片</option>` + cards.map(c => `<option value="${escapeAttr(c)}">${escapeHTML(_thFirst(c))}</option>`).join("");
   if (cards.includes(cur)) sel.value = cur;
 }
 function renderGlobalFind() {
@@ -18105,7 +19917,10 @@ function _gfRenderPage() {
   cols.push({ h: "📅 วันติดตั้ง · 安装日期", c: p => _canInst
     ? `<span style="display:inline-flex;gap:3px;align-items:center;white-space:nowrap;"><input type="date" value="${escapeAttr(String(p.installDate || "").slice(0, 10))}" onclick="event.stopPropagation();" onchange="event.stopPropagation();window._setInstallDate('${p.id}',this)" onblur="event.stopPropagation();window._setInstallDate('${p.id}',this)" style="font-size:11px;padding:2px 4px;border:1px solid #cbd5e1;border-radius:5px;width:118px;" /><button type="button" title="บันทึกวันติดตั้ง · 存安装日期" onclick="event.stopPropagation();window._setInstallDate('${p.id}',this.previousElementSibling)" style="font-size:11px;padding:2px 7px;border:1px solid #86efac;background:#f0fdf4;color:#166534;border-radius:5px;cursor:pointer;font-weight:700;">✓</button></span>`
     : (p.installDate ? `<span style="font-size:11px;color:#166534;font-weight:700;white-space:nowrap;">${escapeHTML(String(p.installDate).slice(0, 10))}</span>` : `<span style="color:#cbd5e1;">—</span>`) });
-  cols.push({ h: "🔧 ติดตั้งเสร็จ · 安装完成", x: "text-align:center;", c: p => { const done = (typeof _installApproved === "function") ? _installApproved(p) : !!p.stages?.STEP?.installApproved; return `<input type="checkbox" ${done ? "checked" : ""} ${_canInst ? "" : "disabled"} onclick="event.stopPropagation();window._setInstall('${p.id}','done',this.checked)" title="ติ๊ก = ติดตั้งเสร็จแล้ว · 打钩=安装好了" style="cursor:${_canInst ? "pointer" : "default"};width:15px;height:15px;">`; } });
+  cols.push({ h: "🔧 สถานะเข้าหน้างาน · 进场状态", x: "text-align:left;min-width:19rem;", c: p => {
+    const done = _installApproved(p);
+    return `<div class="job-search-visit-status">${_roundCompletionHTML(p)}<label style="white-space:nowrap;" onclick="event.stopPropagation()"><input type="checkbox" ${done ? "checked" : ""} ${_canInst ? "" : "disabled"} onchange="window._setInstall('${escapeAttr(p.id)}','done',this.checked)"> ติดตั้งหลักเสร็จ·首装完成</label></div>`;
+  } });
   const _cardBiLbl = (o) => {   // 🌐 卡片跳转芯片双语名: 优先双语表, 再工作流注册表(t·z), 再补充表, 最后原label
     if (typeof _IVB_WHERE_LB === "object" && _IVB_WHERE_LB[o.key]) return _IVB_WHERE_LB[o.key];
     const wn = Array.isArray(_WP_NODES) ? _WP_NODES.find(n => n.key === o.key) : null;
@@ -18113,7 +19928,7 @@ function _gfRenderPage() {
     const sup = { "s-rushjob": "งานด่วน·加急单", "pu-closed-unpaid": "ปิดงานแล้วยังไม่จ่ายช่าง·结案未付师傅", "a-installpay": "รอจ่ายค่าติดตั้ง·待付安装费", "a-printospay": "รอจ่ายงานพิมพ์·待付喷绘", "pu-paid": "จ่ายช่างแล้ว·师傅款已付", "pu-settle": "สรุปจ่ายค่าติดตั้ง·安装费周结算", "pu-toassign": "รอจัดช่าง·待排师傅", "pu-assigned": "จัดช่างแล้ว·已排师傅" };
     return sup[o.key] || o.label || o.key;
   };
-  cols.push({ h: "🃏 อยู่การ์ดอื่น · 还在哪些卡", c: p => { const oc = (typeof _allCardsOf === "function") ? _allCardsOf(p) : _orthoCards(p); return oc.length ? `<span style="display:inline-flex;flex-wrap:wrap;gap:3px;">${oc.map(o => `<button onclick="event.stopPropagation();window._gfGoCard('${o.key}')" title="ไปที่การ์ดนี้ · 跳到这张卡" style="font-size:10px;font-weight:700;padding:2px 7px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:8px;cursor:pointer;white-space:nowrap;">${escapeHTML(_cardBiLbl(o))} →</button>`).join("")}</span>` : `<span style="color:#cbd5e1;">—</span>`; } });   // 🔎 用全量索引(采购/生产等所有卡都覆盖), 一次搜索看到这单在哪几张卡 (owner 2026-09-17「不想一张张卡搜」)
+  cols.push({ h: "🃏 อยู่การ์ดอื่น · 还在哪些卡", x: "min-width:13rem;", c: p => { const oc = (typeof _allCardsOf === "function") ? _allCardsOf(p) : _orthoCards(p); return oc.length ? `<span style="display:flex;flex-direction:column;align-items:flex-start;gap:4px;">${oc.map(o => `<button onclick="event.stopPropagation();window._gfGoCard('${o.key}')" title="ไปที่การ์ดนี้ · 跳到这张卡" style="font-size:10px;font-weight:700;padding:2px 7px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:8px;cursor:pointer;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;">${escapeHTML(_cardBiLbl(o))} →</button>`).join("")}</span>` : `<span style="color:#cbd5e1;">—</span>`; } });   // 🔎 用全量索引(采购/生产等所有卡都覆盖), 一次搜索看到这单在哪几张卡 (owner 2026-09-17「不想一张张卡搜」)
   // 📝 跟进: 只对「已进入跟踪放单/Capex追踪」的单显示(还没安装的没有) — 点开在搜索结果里直接记, 与跟踪卡同一套 debtFollowUps
   cols.push({ h: "📝 跟进·ติดตาม", c: p => _gfInTracking(p)
     ? `<button onclick="event.stopPropagation();window._gfFuToggle('${p.id}')" title="บันทึกการติดตาม · 记跟踪(和跟踪卡同一个)" style="font-size:11px;font-weight:700;padding:3px 9px;border:none;border-radius:6px;cursor:pointer;white-space:nowrap;background:${_capexFuOpenId === p.id ? "#0f766e" : "#0d9488"};color:#fff;">📝 ${_debtFollowUps(p).length || ""}</button>`
@@ -18141,7 +19956,7 @@ function _gfRenderPage() {
   const nCol = cols.length;
   const header = `<tr style="background:#eef2ff;">${cols.map(col => _th(col.h)).join("")}</tr>`;
   const bodyRows = Object.entries(groups).map(([label, arr]) =>
-    `<tr><td colspan="${nCol}" style="background:#f1f5f9;padding:6px 10px;font-weight:700;font-size:12px;">${label} (${arr.length})</td></tr>` +
+    `<tr><td colspan="${nCol}" style="background:#f1f5f9;padding:6px 10px;font-weight:700;font-size:12px;">${_thFirst(label)} (${arr.length})</td></tr>` +
     arr.map(p => `<tr onclick="window._openJob('${p.id}')" style="cursor:pointer;border-top:1px solid #f1f5f9;">${cols.map(col => _td(col.c(p), col.x || "")).join("")}</tr>${_capexFuOpenId === p.id ? `<tr><td colspan="${nCol}" style="background:#f0fdfa;border-top:1px solid #99f6e4;padding:11px 16px;" onclick="event.stopPropagation();">${_capexFuBoxHTML(p)}</td></tr>` : ""}`).join("")
   ).join("");
   // 📄 翻页条(搜索用) — ◀上页 / 页码 / 下页▶
@@ -19073,10 +20888,19 @@ function _billAcceptedByHuman(p) {
 //    ⚠️ ใบหัก ณ ที่จ่าย (whtNumber/whtAmount) ไม่เกี่ยวกับเงื่อนไขนี้เลย — รับเงินแล้วถือว่ารับแล้ว ถึงใบหักยังไม่มาก็ตาม
 //    "已收款"判断(会计卡+追款卡共用): 有RE单号 或 status=paid 或 会计填了实收金额/收款日期
 //    原来只看RE单号 → 收了钱但还没开RE的单卡在BI卡不动; 预扣税单与此判断无关
+// A paid flag is not receipt evidence after an explicit return to billing.
+// Keep legacy paid orders unchanged unless RE is pending and IV/BI work is current.
+function _paidFlagRolledBack(p) {
+  if (!p || p.status !== "paid" || p.closeStatus) return false;
+  const re = p.stages?.PAID || {};
+  if (String(re.docNumber || "").trim() || String(re.paidDate || "").trim() || Number(re.paidAmount) > 0) return false;
+  if (Array.isArray(re.payments) && re.payments.some(pm => Number(pm?.gross) > 0 || String(pm?.date || "").trim() || String(pm?.reNum || "").trim())) return false;
+  return re.status === "pending" && ["IVWAIT", "IV", "BI"].includes(p.currentStage);
+}
 function _gotPaid(p) {
   if (!p) return false;
   if (String(p.stages?.PAID?.docNumber || "").trim()) return true;
-  if (p.status === "paid") return true;
+  if (p.status === "paid" && !_paidFlagRolledBack(p)) return true;
   const st = p.stages?.PAID || {};
   return !!String(st.paidDate || "").trim() || Number(st.paidAmount) > 0;
 }
@@ -19487,6 +21311,20 @@ function _canMarkInstall() {
   if (_inAnyDept(["ฝ่ายผลิต/หน้างาน", "ฝ่ายขาย"])) return true;   // 现场/生产 + 业务(确认完工关系到采购付安装费, owner 2026-09-05)
   return (typeof permCan === "function" && permCan("pinPriority"));       // 业务主管(其它部门里被授予的)
 }
+// ⏰ บันทึกเหตุผล「ทำไมยังไม่ติดตั้ง」ในการ์ดเลยวันนัดติดตั้ง (owner 2026-11-29) · 超期未装卡填原因(自由打字)
+window._setOverdueReason = async (id, val) => {
+  const p = projects.find(x => x.id === id); if (!p) return;
+  const v = String(val || "").trim();
+  if (v === String(p.installOverdueReason || "")) return;   // 🛡 没变不写(onchange会重复触发)
+  const by = currentUser?.name || currentUser?.email || "", at = new Date().toISOString();
+  const patch = { installOverdueReason: v, installOverdueReasonBy: v ? by : "", installOverdueReasonAt: v ? at : "", updatedAt: serverTimestamp() };
+  try {
+    await setDoc(doc(db, "projects", id), patch, { merge: true });
+    Object.assign(p, patch);
+    try { logActivity("update", "project", p.docNumber || id, `⏰ 超期未装原因: ${v.slice(0, 40) || "(清空)"}`); } catch (e) {}
+    toast("✓ บันทึกแล้ว · 已保存", "success");
+  } catch (e) { toast("บันทึกไม่สำเร็จ · 保存失败: " + (e.message || e), "error"); }
+};
 window._setInstall = async (id, field, val) => {
   if (!_canMarkInstall()) { toast("เฉพาะหัวหน้า/หน้างาน/พอล/เจ้าของ · 只有主管/现场/Paul/老板能改安装完成", "error"); return; }
   const p = projects.find(x => x.id === id); if (!p) return;
@@ -19500,6 +21338,7 @@ window._setInstall = async (id, field, val) => {
   if (field === "done") {
     // 🗓 强制: 打「安装完成」前必须有真实且已到的安装日期(防没日期/未来日期乱标) owner 2026-09-05
     if (val) {
+      { const _pb = _pay100Block(p); if (_pb) { toast(_pb, "error"); return; } }   // 💰 จ่าย 100% ยังไม่ครบ = ติ๊กติดตั้งเสร็จไม่ได้
       const _cb = _installCrewBlock(p); if (_cb) { toast(_cb, "error"); return; }   // 🚧 ยังไม่มีช่าง = ติ๊กไม่ได้
       const _d = (typeof isoDate === "function") ? (isoDate(p.installDate || "") || isoDate(p.stages?.STEP?.completedDate || "")) : "";
       if (!/^\d{4}-\d{2}-\d{2}/.test(_d)) { toast("⚠ กรอกวันติดตั้งก่อน แล้วค่อยติ๊กเสร็จ · 请先填安装日期再打钩完成", "error"); return; }
@@ -21205,7 +23044,7 @@ function _dpPullHTML(curKey, kw) {
       <td style="padding:5px 8px;white-space:nowrap;cursor:pointer;" onclick="window._openJob('${p.id}')"><b style="color:#1d4ed8;text-decoration:underline;">${escapeHTML(docLabel(p))}</b></td>
       <td style="padding:5px 8px;">${escapeHTML(p.customer || "-")}${p.branch ? `<div style="font-size:10.5px;color:#64748b;">${escapeHTML(p.branch)}</div>` : ""}</td>
       <td style="padding:5px 8px;white-space:nowrap;font-weight:800;color:#b91c1c;"><span class="js-amt">฿${Math.round(_debtOwed(p)).toLocaleString()}</span></td>
-      <td style="padding:5px 8px;">${[where, ...oc.map(o => o.label)].filter(Boolean).map(chip).join("")}${why ? `<div style="font-size:10.5px;color:#64748b;margin-top:2px;">${escapeHTML(why)}</div>` : ""}</td>
+      <td style="padding:5px 8px;">${[_thFirst(where), ...oc.map(o => (typeof _IVB_WHERE_LB === "object" && _IVB_WHERE_LB[o.key]) || o.label)].filter(Boolean).map(chip).join("")}${why ? `<div style="font-size:10.5px;color:#64748b;margin-top:2px;">${escapeHTML(why)}</div>` : ""}</td>
     </tr>`;
   };
   const tbl = rows => `<div style="overflow-x:auto;"><table cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12px;background:#fff;">${head}<tbody>${rows.slice(0, _DP_MAX).map(row).join("")}</tbody></table></div>`
@@ -21228,7 +23067,7 @@ window._dpPull = async (id, key) => {
   const inSales = (!!sAll && (sAll.items || []).some(x => x.id === id)) || /业务/.test(where);
   const noDue = to === "new" && !String(p?.stages?.BI?.dueDate || "").trim();
   const own = _ownerDispName(p.primaryOwner);
-  if (!confirm(`➕ ดึงเข้า · 拉进 ${_dfToLabel(to)}\n\n${docLabel(p)} · ${p.customer || "-"}\nยอดค้าง · 欠款 ฿${Math.round(_debtOwed(p)).toLocaleString()}\n👤 ผู้รับผิดชอบ · 负责人: ${own || "—"}${where ? `\n📍 ตอนนี้อยู่ที่ · 现在在: ${where}` : ""}`
+  if (!confirm(`➕ ดึงเข้า · 拉进 ${_dfToLabel(to)}\n\n${docLabel(p)} · ${p.customer || "-"}\nยอดค้าง · 欠款 ฿${Math.round(_debtOwed(p)).toLocaleString()}\n👤 ผู้รับผิดชอบ · 负责人: ${own || "—"}${where ? `\n📍 ตอนนี้อยู่ที่ · 现在在: ${_thFirst(where)}` : ""}`
     + (inSales ? `\n\n✅ ใบนี้ยังอยู่การ์ดฝ่ายขายเหมือนเดิม — ฝ่ายขายตามงาน บัญชีตามเงิน เห็นทั้ง 2 ที่ · 业务卡照留, 两边都看得到` : "")
     + (noDue ? `\n\n📅 ยังไม่มีวันครบกำหนดชำระ → จะไปอยู่กอง「ยังไม่กำหนดวันครบชำระ」· 没有应收日期, 会进「未定」桶` : "")
     + `\n\nดึงผิดกด ↩ ย้ายกลับ ได้ทุกเมื่อ · 拉错可 ↩ 移回\nยืนยัน? · 确定?`)) return;
@@ -21276,6 +23115,15 @@ let _debtGrpExpanded = new Set();   // 🏷 展开了哪些 group(每 group 每 
 let _DEBT_SHOW_TOPBLOCKS = false;
 window._debtToggleGrp = (ek) => { const k = decodeURIComponent(ek); if (_debtGrpExpanded.has(k)) _debtGrpExpanded.delete(k); else _debtGrpExpanded.add(k); window._noTodoScroll = true; try { _showTodo(_curDebtCard); } catch (e) {} window._noTodoScroll = false; };
 // 🏷 3层: group(折叠) → 点开看各公司(_debtRenderCompany, 各自再折叠) → 再点公司看每单 (owner 2026-09-26「同一个group放一起, 点进去才是公司, 再是单」)
+function _debtFollowAlertHTML(company, orders) {
+  if (!["a-debt", "a-debt-month"].includes(_curDebtCard)) return "";
+  return debtFollowupAlerts(orders).map(a => {
+    const state = a.days < 0 ? "is-overdue" : a.days === 0 ? "is-today" : "is-soon";
+    const title = a.days < 0 ? "เลยกำหนดติดตามด่วน" : a.days === 0 ? "ถึงกำหนดติดตามวันนี้" : `ใกล้ถึงนัดติดตาม · อีก ${a.days} วัน`;
+    const detail = `ครั้งที่ ${a.round} · นัด ${_debtDateShort(a.date)}${a.days < 0 ? ` · เลย ${-a.days} วัน` : ""}`;
+    return `<button type="button" class="debt-follow-alert ${state}" onclick="event.stopPropagation();window._debtOpenCompany('${encArg(company)}','${escapeAttr(a.ids.join(","))}')" title="${escapeAttr(company + " · " + title + " · " + detail + " · เปิดบันทึกติดตาม")}"><span class="debt-follow-icon" aria-hidden="true">${a.days < 0 ? "!" : "◷"}</span><span class="debt-follow-copy"><strong class="debt-follow-title">${escapeHTML(title)}</strong><span class="debt-follow-detail">${escapeHTML(detail)}</span><span class="debt-follow-company">${escapeHTML(company)} · ${a.ids.length} ใบ · เปิดติดตาม</span></span><span class="debt-follow-action" aria-hidden="true">›</span></button>`;
+  }).join("");
+}
 function _debtRenderByGroup(coKeys, groups, canEd, showPullIn, lkKey, opts) {
   opts = opts || {};
   const basePre = String(opts.expandPrefix || "");
@@ -21290,6 +23138,7 @@ function _debtRenderByGroup(coKeys, groups, canEd, showPullIn, lkKey, opts) {
     // 👤 负责人: 每家公司的总负责人(settings/debtCoOwner)优先, 否则取该公司单据的 debtOwner/primaryOwner; 全组去重 (owner 2026-09-27「加上负责人」)
     const _coOwnerOf = ck => { const co = String((window._debtCoOwners || {})[ck] || "").trim(); if (co && !_ownerNameResigned(co)) return co; const os = [...new Set((groups[ck] || []).map(p => String(p.debtOwner || p.primaryOwner || "").trim()).filter(Boolean))].filter(n => !_ownerNameResigned(n)); return os[0] || ""; };   // 🚫 离职负责人不显示, 取该公司在职的人 owner 2026-09-28
     const grpOwners = [...new Set(cks.map(_coOwnerOf).filter(Boolean))];
+    const followAlerts = cks.map(ck => _debtFollowAlertHTML(ck, groups[ck] || [])).join("");
     const gExpKey = "GRP:" + basePre + gk;
     const open = _debtGrpExpanded.has(gExpKey);
     const inner = open ? cks.map((ck, i) => _debtRenderCompany(ck, groups[ck], canEd, showPullIn, lkKey, i + 1, { ...opts, expandPrefix: basePre + "G:" + gk + ":" })).join("") : "";
@@ -21299,6 +23148,7 @@ function _debtRenderByGroup(coKeys, groups, canEd, showPullIn, lkKey, opts) {
         <span style="font-size:12px;color:#475569;font-weight:700;white-space:nowrap;">${nCo} บริษัท·家 · ${nOrd} ใบ·单</span>
         ${nOd ? `<span style="font-size:11px;color:#b91c1c;font-weight:700;background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;padding:1px 7px;white-space:nowrap;">🔴 ${nOd} 家逾期</span>` : ""}
         ${grpOwners.length ? `<span style="font-size:11px;color:#6d28d9;font-weight:700;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:6px;padding:1px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;" title="${escapeAttr("ผู้ดูแล·负责人: " + grpOwners.join(", "))}">👤 ${escapeHTML(grpOwners.slice(0, 3).join(", "))}${grpOwners.length > 3 ? " +" + (grpOwners.length - 3) : ""}</span>` : ""}
+        ${followAlerts ? `<div class="debt-follow-alerts" aria-label="แจ้งเตือนนัดติดตามหนี้">${followAlerts}</div>` : ""}
         <span style="margin-left:auto;font-size:14.5px;font-weight:900;color:#b91c1c;"><span class="js-amt">฿${tot.toLocaleString()}</span></span>
       </div>
       ${open ? `<div style="padding:7px 9px 3px;">${inner}</div>` : ""}
@@ -21722,7 +23572,7 @@ window._debtSaveCompany = async () => {
       if (prog) p.debtProgress = prog;
       if (_pc) { p.debtProgressAt = _nowIso; p.debtProgressBy = _me; }
       if (newFu) p.debtFollowUps = newFu;
-      p.debtNextDate = _nextDate;
+      p.debtNextDate = _nextDate; p.debtNextAt = _nowIso; p.debtNextBy = _me;
       cnt++; if (cnt >= 400) { await batch.commit(); batch = writeBatch(db); cnt = 0; }
     }
     if (cnt > 0) await batch.commit();
@@ -23088,6 +24938,37 @@ function _apCancelWho(p) {
   if (!who && !at) return `<span style="color:#cbd5e1;">—</span>`;
   return `${who ? escapeHTML(who) : ""}${who && at ? "<br>" : ""}${at ? `<span style="color:#94a3b8;">${escapeHTML(at)}</span>` : ""}`;
 }
+// 📝 取消原因·备注 单元格(批准取消SO·待取消卡) — 放到原来空着的位置, 完整显示不截断, 谁看得到都能点✏补填/改 (owner 2026-11-30)
+//    存回 cancelPendingReason(=审批事项那栏读的同一个字段); 没填/只有默认占位 → 显示「填写」钮
+function _apCancelReasonCell(p) {
+  const raw = String(p.cancelPendingReason || "").trim();
+  const isEmpty = !raw || raw === "รอยกเลิก·待取消" || raw === "待取消" || raw === "รอยกเลิก (รอสะสาง) · 待取消";
+  const edited = (p.cancelReasonEditBy || "").trim();
+  if (isEmpty) {
+    return `<button onclick="event.stopPropagation();window._apSaveCancelReason('${p.id}')" style="font-size:11px;padding:4px 11px;border:1px dashed #cbd5e1;background:#fff;color:#94a3b8;border-radius:6px;cursor:pointer;white-space:nowrap;">✏️ เพิ่มเหตุผล · 填写取消原因</button>`;
+  }
+  return `<div style="display:flex;align-items:flex-start;gap:6px;">`
+    + `<span style="flex:1;min-width:0;color:#334155;font-size:11px;line-height:1.5;white-space:normal;word-break:break-word;">${escapeHTML(raw)}`
+    + (edited ? `<span style="display:block;color:#94a3b8;font-size:9px;margin-top:1px;">✏ ${escapeHTML(edited)}</span>` : "")
+    + `</span>`
+    + `<button onclick="event.stopPropagation();window._apSaveCancelReason('${p.id}')" title="แก้ไข · 修改" style="flex:none;font-size:10.5px;padding:2px 7px;border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:6px;cursor:pointer;white-space:nowrap;">✏️</button>`
+    + `</div>`;
+}
+window._apSaveCancelReason = async (id) => {
+  const p = projects.find(x => x.id === id); if (!p) return;
+  const cur = String(p.cancelPendingReason || "").trim();
+  const seed = (cur === "รอยกเลิก·待取消" || cur === "待取消") ? "" : cur;
+  const v = prompt("เหตุผล/หมายเหตุที่จะยกเลิก · 取消原因/备注:", seed);
+  if (v === null) return;   // ยกเลิก·点了取消
+  const val = String(v).trim();
+  try {
+    await setDoc(doc(db, "projects", id), { cancelPendingReason: val, cancelReasonEditBy: currentUser?.name || currentUser?.email || "", cancelReasonEditAt: new Date().toISOString(), updatedAt: serverTimestamp() }, { merge: true });
+    p.cancelPendingReason = val; p.cancelReasonEditBy = currentUser?.name || currentUser?.email || "";
+    try { logActivity("update", "project", docLabel(p), "补填/改取消原因: " + val.slice(0, 40)); } catch (e) {}
+    toast("✓ บันทึกแล้ว · 已保存取消原因", "success");
+    _apRefresh();
+  } catch (e) { toast("ไม่สำเร็จ · 失败: " + (e.message || e), "error"); }
+};
 // 🔤 "ผู้มีสิทธิ์แก้ยอด" ฉบับหน้ารออนุมัติ — เหมือน _canApproveFixErr แต่ไม่แจกให้คนเก่าที่ perms ว่าง
 //    (ตัวเดิมยังใช้คุมปุ่มอนุมัติจริงเหมือนเดิม ไม่แตะ) · 审批台用严格版, 不放行「未设权限的老用户」
 function _apCanFixErr() {
@@ -23123,7 +25004,7 @@ function _approvalTypes() {
     //    批准动作按原因自动路由: qtnodep→免押金(客户级) 其它→普通批准 (见 _apApprove 的 opengate-any)
     { key: "opengate", emoji: "🚦", title: "อนุมัติเปิด SO · 批准开SO(缺什么审什么)", who: "เจ้าของ / คุณพอล · 老板/Paul",
       can: () => (typeof _ogCanApproveOpen === "function") && _ogCanApproveOpen(),
-      pending: p => ok(p)
+      pending: p => _ogInstallRecoveryPending(p) || (ok(p)
         && !p.soReleased && !p.condReturnActive && !hd(p, "IV") && !hd(p, "BI")   // 🚫 已在生产/会计/条件退回的不算(已过开单阶段)
         && (
           // 🆕 主流程: 已批报价单(qtApproved)、还没开SO号的新单 → Paul批准开SO(不管PO); 批了(openSoApproved)留卡等开号, 填了SO号(有号)自动离开去跑单 (owner 2026-10-07)
@@ -23132,8 +25013,8 @@ function _approvalTypes() {
           // ⏳ 没PO特殊通道 A/B/qtnodep/allso(开SO时触发, 保留) + 🛠 SX/SF(service)
           || ((typeof _ogPending === "function") && _ogPending(p)
             && ((["A", "B", "qtnodep"].includes(p.openGate?.reason) && !_ogCompliant(p)) || (p.openGate?.reason === "allso" && _ogAllsoDated(p)) || (p.openGate?.reason === "service" && !p.ogOpened)))
-        ),
-      what: p => { const r = String(p.openGate?.reason || ""), g = p.openGate || {}; if (!((typeof _ogPending === "function") && _ogPending(p)) && p.qtApproved && !_hasSoNo(p)) return p.openSoApproved ? "✅ อนุมัติแล้ว รอเปิด SO · 已批准·等开SO号(填SO号→按保存 就进跑单)" : (p.isSupplement ? "➕ ใบงานเพิ่ม(เสริม) รอคุณพอลยืนยันยอด · 增补单·等Paul确认金额" : "⏳ รออนุมัติเปิด SO · 等Paul批准开SO(所有QT都要批)"); const lbl = r === "A" ? "❗ ไม่มี PO — สัญญาเซ็นเอกสารกลับ·没PO·承诺补签回(A)" : r === "B" ? "❗ ไม่มี PO — ให้ PO ใน 7 วัน·没PO·7天内补PO(B)" : r === "qtnodep" ? "📝 ใช้ใบเสนอราคาเซ็นกลับ·签报价单免押金(Paul定此客户要不要押金)" : r === "allso" ? "🚦 โหมดชั่วคราว·暂行:全部SO都要批" : r === "service" ? ("🛠 " + (p.orderType === "SF" ? "SF 免费单" : "SX 维修") + "·批准放行(有号, 批了直接去跑单)") : "เปิด SO·开SO"; return lbl + (g.note && !String(g.note).includes("暂行") ? " — " + String(g.note).slice(0, 40) : ""); },
+        )),
+      what: p => { if (_ogInstallRecoveryPending(p)) return "🔧 ติดตั้งเสร็จแล้ว — รออนุมัติค้างเพื่อเติมข้อมูลช่าง · 已安装完成，待处理遗留审批以补录师傅"; const r = String(p.openGate?.reason || ""), g = p.openGate || {}; if (!((typeof _ogPending === "function") && _ogPending(p)) && p.qtApproved && !_hasSoNo(p)) return p.openSoApproved ? "✅ อนุมัติแล้ว รอเปิด SO · 已批准·等开SO号(填SO号→按保存 就进跑单)" : (p.isSupplement ? "➕ ใบงานเพิ่ม(เสริม) รอคุณพอลยืนยันยอด · 增补单·等Paul确认金额" : "⏳ รออนุมัติเปิด SO · 等Paul批准开SO(所有QT都要批)"); const lbl = r === "A" ? "❗ ไม่มี PO — สัญญาเซ็นเอกสารกลับ·没PO·承诺补签回(A)" : r === "B" ? "❗ ไม่มี PO — ให้ PO ใน 7 วัน·没PO·7天内补PO(B)" : r === "qtnodep" ? "📝 ใช้ใบเสนอราคาเซ็นกลับ·签报价单免押金(Paul定此客户要不要押金)" : r === "allso" ? "🚦 โหมดชั่วคราว·暂行:全部SO都要批" : r === "service" ? ("🛠 " + (p.orderType === "SF" ? "SF 免费单" : "SX 维修") + "·批准放行(有号, 批了直接去跑单)") : "เปิด SO·开SO"; return lbl + (g.note && !String(g.note).includes("暂行") ? " — " + String(g.note).slice(0, 40) : ""); },
       whatW: "320px", approve: "opengate-any", reject: "opengate" },
     // 📦 批准库存拿去用(出库) — 库存要领走用, 要 Paul/老板批准 (owner 2026-10-12「出库要加审批」)
     { key: "stockuse", emoji: "📦", title: "อนุมัติเอาสต๊อกไปใช้(ออกสต๊อก) · 批准库存拿去用(出库)", who: "เจ้าของ / คุณพอล · 老板/Paul",
@@ -23202,10 +25083,11 @@ function _approvalTypes() {
       can: () => (typeof isPaulApprover === "function") && isPaulApprover(),
       pending: p => (!p.closeStatus && p.cancelPending && cancelNeedsPaul(p) && !p.cancelApproved)   // ⏳ 还没批: 等Paul批
         || (p.cancelApproved && p.expCancelNeeded && !p.expCancelDone),   // 🗑 已批取消/坏账 + Kung还没在Express取消 → 留卡给Kung点, 不要消失 (owner 2026-10-17; 去掉"要有IV/BI"闸: 坏账单在Express开过票但系统常没录IV/BI号, 如SO6702314, 一律给Kung确认)
-      what: p => (p.cancelApproved && p.expCancelNeeded && !p.expCancelDone) ? "✅ อนุมัติแล้ว — รอ กุ้ง ยกเลิกใน Express · 已批准·等Kung在Express取消" : ((p.cancelPendingReason || "").trim() || "ยกเลิก SO · 取消SO"), approve: "cancelso", reject: "cancelso",
-      whatW: "250px",
+      what: p => (p.cancelApproved && p.expCancelNeeded && !p.expCancelDone) ? "✅ อนุมัติแล้ว — รอ กุ้ง ยกเลิกใน Express · 已批准·等Kung在Express取消" : "ยกเลิก SO · 取消SO", approve: "cancelso", reject: "cancelso",
+      whatW: "160px",
       moneyCol: "ยอดที่ยกเลิก <b>ก่อน VAT</b> · 取消金额(税前)", moneyW: "175px", money: p => _apCancelAmount(p),
-      noteCol: "ขอโดย · 申请人", note: p => _apCancelWho(p) },
+      noteCol: "📝 เหตุผล/หมายเหตุยกเลิก · 取消原因·备注 (กดแก้ได้·可补填)", note: p => _apCancelReasonCell(p),
+      extraCols: [{ h: "ขอโดย · 申请人", w: "165px", cell: p => _apCancelWho(p) }] },
   ];
 }
 // dispatch อนุมัติ/ไม่ผ่าน → เรียกฟังก์ชันเดิม แล้วรีเฟรช hub
@@ -23250,6 +25132,8 @@ window._apApprove = (typeKey, id) => {
     "opengate": () => window._ogApprove(id),                 // 🚦 特殊开单批准(A/B, 会弹截止日)
     "opengate-waive": () => window._ogWaiveCustDeposit(id),  // 📝 签报价单免押金: Paul批"此客户免押金"
     "opengate-any": () => { const _p = projects.find(x => x.id === id);   // 🚦 合并卡按状态路由: openGate待批(没PO/SX·SF)→原批准; 其余(所有QT主流程)→批准开SO
+      // Recovery approves this order only; never waive deposits for the entire customer.
+      if (_ogInstallRecoveryPending(_p)) return window._ogApprove(id);
       if (_p && _p.openGate && _p.openGate.status === "pending") return (_p.openGate.reason === "qtnodep") ? window._ogWaiveCustDeposit(id) : window._ogApprove(id);
       return window._openSoApprove(id); },
     "variation": () => window._varApprovePaul(id),           // 🧩 增减项目批准
@@ -23543,6 +25427,17 @@ function _svcGateOn(p) {
   if (!d || isNaN(d)) return false;
   return d.toISOString().slice(0, 10) >= SVC_GATE_FROM;
 }
+function _svcCompletionSuggestion(p) {
+  if (!["SS", "SX", "SF"].includes(p.orderType)) return { date: "", early: false };
+  const urls = new Set(p.servicePhotos || []);
+  const uploaded = (p.servicePhotoUploads || []).filter(photo => urls.has(photo.url)).map(photo => photo.date).sort().at(-1);
+  if (!uploaded) return { date: "", early: false };
+  const appointment = isoDate(effectiveInstallDate(p) || "");
+  return {
+    date: appointment && uploaded > appointment ? appointment : uploaded,
+    early: !!appointment && uploaded < appointment,
+  };
+}
 function _svcGateBlock(p) {
   if (!_svcGateOn(p)) return "";
   if (p.orderType === "SS") {
@@ -23636,9 +25531,21 @@ window._svcAddPhoto = (id) => {
   _pickAndUpload("__svc_photo_dummy__", true, "design", async (link) => {
     try {
       const p = projects.find(x => x.id === id);
-      const arr = Array.isArray(p && p.servicePhotos) ? p.servicePhotos.slice() : []; arr.push(link);
-      await setDoc(doc(db, "projects", id), { servicePhotos: arr, updatedAt: serverTimestamp() }, { merge: true });
-      if (p) p.servicePhotos = arr;
+      const ref = doc(db, "projects", id);
+      const date = _todayStr();
+      const patch = await runTransaction(db, async tx => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error("ไม่พบใบงาน · 工单不存在");
+        const latest = snap.data();
+        const fields = { servicePhotos: [...new Set([...(latest.servicePhotos || []), link])] };
+        if (["SS", "SX", "SF"].includes(latest.orderType)) {
+          const uploads = (latest.servicePhotoUploads || []).filter(photo => fields.servicePhotos.includes(photo.url) && photo.url !== link);
+          fields.servicePhotoUploads = [...uploads, { url: link, date }];
+        }
+        tx.update(ref, { ...fields, updatedAt: serverTimestamp() });
+        return fields;
+      });
+      if (p) Object.assign(p, patch);
       _n++;
       toast(`✅ อัปโหลดแล้ว ${_n} รูป · 已存${_n}张`, "success");
       try { renderHomeTodos(); if (window._curTodoKey) window._showTodo(window._curTodoKey); } catch (e) {}
@@ -23997,11 +25904,15 @@ function _svcCardBody(items, mode, doneItems) {
       : escapeHTML(String(p.branch || "").slice(0, 18));
     // 🖼 ป้ายจำนวนรูปกดได้ → เปิดกล่องจัดการ (ดูครบทุกรูป + เอารูปที่แนบผิดออก) — เจ้าของสั่ง 2026-08-04
     const photoCell = `${photos.slice(0, 3).map(u => `<img src="${escapeAttr(_driveImageUrl(u))}" onclick="event.stopPropagation();window._viewImg('${escapeAttr(u)}','รูป·图片')" style="width:24px;height:24px;object-fit:cover;border-radius:4px;border:1px solid #ddd;cursor:pointer;margin-right:2px;vertical-align:middle;" onerror="this.style.display='none'"/>`).join("")}${photos.length ? `<button onclick="event.stopPropagation();window._svcPhotoManage('${p.id}')" title="ดูรูปทั้งหมด / เอารูปที่ผิดออก · 看全部图·移除错图" style="font-size:10px;font-weight:700;padding:2px 6px;border:1px solid #86efac;background:#f0fdf4;color:#16a34a;border-radius:5px;cursor:pointer;margin-right:3px;">🖼 ${photos.length}</button>` : ""}${canEd ? `<button onclick="event.stopPropagation();window._svcAddPhoto('${p.id}')" title="เพิ่มรูป เลือกหลายรูปพร้อมกันได้ · 加图,可多选" style="font-size:10px;padding:2px 6px;border:1px solid #7dd3fc;background:#f0f9ff;color:#0369a1;border-radius:5px;cursor:pointer;">📤</button>` : ""}`;
+    const suggestion = _svcCompletionSuggestion(p);
+    const canReturnSx = p.orderType === "SX" && p.qcPassed && !p.productionDone && isProductionStaff();
     const serviceGateBlock = _svcGateBlock(p);
     const canCompleteService = !serviceGateBlock;
     const doneCell = canEd
-      ? `<div style="display:inline-flex;gap:4px;align-items:center;background:${canCompleteService ? "#f0fdf4" : "#f8fafc"};border:1px dashed ${canCompleteService ? "#86efac" : "#cbd5e1"};border-radius:6px;padding:3px 5px;" onclick="event.stopPropagation();"><input type="date" id="svcd-${p.id}" style="font-size:10.5px;padding:2px 3px;border:1px solid #86efac;border-radius:4px;width:115px;" /><button onclick="window._svcCompleteBtn('${p.id}')" title="${escapeAttr(serviceGateBlock)}" ${canCompleteService ? "" : "disabled"} style="font-size:10.5px;font-weight:700;padding:3px 7px;border:none;background:${canCompleteService ? "#16a34a" : "#94a3b8"};color:#fff;border-radius:5px;cursor:${canCompleteService ? "pointer" : "not-allowed"};">${canCompleteService ? "✅完成" : "⏳ " + escapeHTML(serviceGateBlock)}</button></div>`
+      ? `<div style="display:inline-flex;gap:4px;align-items:center;background:${canCompleteService ? "#f0fdf4" : "#f8fafc"};border:1px dashed ${canCompleteService ? "#86efac" : "#cbd5e1"};border-radius:6px;padding:3px 5px;" onclick="event.stopPropagation();"><input type="date" id="svcd-${p.id}" value="${escapeAttr(suggestion.date)}" style="font-size:10.5px;padding:2px 3px;border:1px solid #86efac;border-radius:4px;width:115px;" /><button onclick="window._svcCompleteBtn('${p.id}')" title="${escapeAttr(serviceGateBlock)}" ${canCompleteService ? "" : "disabled"} style="font-size:10.5px;font-weight:700;padding:3px 7px;border:none;background:${canCompleteService ? "#16a34a" : "#94a3b8"};color:#fff;border-radius:5px;cursor:${canCompleteService ? "pointer" : "not-allowed"};">${canCompleteService ? "✅完成" : "⏳ " + escapeHTML(serviceGateBlock)}</button></div>`
       : "—";
+    const photoWarning = suggestion.early ? '<div style="color:#92400e;font-size:11px;">⚠ อาจเป็นรูปก่อนซ่อม · 可能是维修前照片</div>' : "";
+    const returnSx = canReturnSx ? `<button type="button" onclick="event.stopPropagation();window._prodReturn('${p.id}')">↩ ส่งกลับฝ่ายขาย · 退回业务</button>` : "";
     return `<tr data-lk="${kwKey}" data-hay="${escapeAttr(_hay)}" style="border-top:1px solid #f3e8ff;${_fkw ? (_hit ? "background:#fffbeb;" : "display:none;") : ""}">
       <td style="padding:6px 9px;white-space:nowrap;"><span style="font-size:11px;font-weight:700;color:${tb[1]};background:${tb[2]};padding:2px 8px;border-radius:6px;">${tb[0]}</span></td>
       <td style="padding:6px 9px;white-space:nowrap;cursor:pointer;" onclick="window._openJob('${p.id}')"><b style="color:#1d4ed8;text-decoration:underline;">${escapeHTML(docLabel(p))}</b></td>
@@ -24012,7 +25923,7 @@ function _svcCardBody(items, mode, doneItems) {
       <td style="padding:6px 9px;white-space:nowrap;">${cellOwner}</td>
       <td style="padding:6px 9px;">${cellScope}</td>
       <td style="padding:6px 9px;white-space:nowrap;">${photoCell}</td>
-      <td style="padding:6px 9px;white-space:nowrap;">${isStock ? `<div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:10px;color:#16a34a;">填「拿去用日期」=完成</span>${canEd ? `<button onclick="event.stopPropagation();window._stkBack('${p.id}')" title="退回/回到库存: 清掉拿去用日期, 保持在库存列表 · กลับเข้าสต๊อก" style="font-size:10px;font-weight:700;padding:2px 7px;border:1px solid #86efac;background:#f0fdf4;color:#166534;border-radius:5px;cursor:pointer;white-space:nowrap;">↩ 回到库存·กลับเข้าสต๊อก</button>` : ""}</div>` : doneCell}</td>
+      <td style="padding:6px 9px;white-space:nowrap;">${isStock ? `<div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:10px;color:#16a34a;">填「拿去用日期」=完成</span>${canEd ? `<button onclick="event.stopPropagation();window._stkBack('${p.id}')" title="退回/回到库存: 清掉拿去用日期, 保持在库存列表 · กลับเข้าสต๊อก" style="font-size:10px;font-weight:700;padding:2px 7px;border:1px solid #86efac;background:#f0fdf4;color:#166534;border-radius:5px;cursor:pointer;white-space:nowrap;">↩ 回到库存·กลับเข้าสต๊อก</button>` : ""}</div>` : doneCell + photoWarning + returnSx}</td>
     </tr>`;
   }).join("");
   const _byT = { SS: 0, SX: 0, SF: 0 }; if (!isStock) items.forEach(p => { if (_byT[p.orderType] != null) _byT[p.orderType]++; });
@@ -24102,9 +26013,9 @@ function renderHomeTodos(srcList) {
   const ok = p => !p.closeStatus && p.status !== "cancelled" && !p.cancelPending;   // ⏳ 待取消的单从常规卡剔除, 只进「รอยกเลิก·待取消」卡
   const hd = (p, k) => !!String(p.stages?.[k]?.docNumber || "").trim();
   // 各部门「当前全部单」(互斥归属)
-  const isAcct = p => p.billingAccepted || hd(p, "IV") || hd(p, "BI") || hd(p, "PAID") || p.status === "paid" || _gotPaid(p);   // 💵 รับเงินแล้ว(แม้ยังไม่ออกเลข RE) ก็ถือว่าอยู่ฝ่ายบัญชี · 已收款(即使还没开RE)也算在会计; billingAccepted(不论接收人)一律算会计→进「待开IV」卡, 免掉夹缝(owner 2026-09-05)
+  const isAcct = p => (p.billingAccepted && !_cxHoldSales(p)) || hd(p, "IV") || hd(p, "BI") || hd(p, "PAID") || p.status === "paid" || _gotPaid(p);   // 💵 รับเงินแล้ว(แม้ยังไม่ออกเลข RE) ก็ถือว่าอยู่ฝ่ายบัญชี · 已收款(即使还没开RE)也算在会计; billingAccepted(不论接收人)一律算会计→进「待开IV」卡, 免掉夹缝(owner 2026-09-05)
   // 🏭 在生产部手上 = 已放行 且 业务还没接收生产完成品(含"做完待业务接收"), 排除条件退回到业务的
-  const isProd = p => p.soReleased && !p.prodHandoffReceived && !p.condReturnActive && p.returnedTo !== "ฝ่ายขาย" && !isAcct(p) && !_isBillOnly(p);   // 🏭 已到会计(有IV/BI/已收)的单不再算生产 · 🚫 退回业务的不算生产(回业务手了)→ 让它进全部单卡业务 (owner 2026-09-07) · 💰 只收钱的增补单不进生产
+  const isProd = p => p.soReleased && !p.prodHandoffReceived && !p.condReturnActive && p.returnedTo !== "ฝ่ายขาย" && (!isAcct(p) || p.variationProductionActive) && !_isBillOnly(p);   // 🏭 已到会计(有IV/BI/已收)的单不再算生产 · 🚫 退回业务的不算生产(回业务手了)→ 让它进全部单卡业务 (owner 2026-09-07) · 💰 只收钱的增补单不进生产
   // 🧾 "เคยออก IV แล้วเด้งกลับ SO" — งานที่ผ่านขั้นบัญชีมาแล้ว (ivEverIssued) แต่ตอนนี้ไม่มีเลขบัญชีเหลือ (IV/BI/RE ถูกยกเลิก/ลบ)
   //    → currentStage ตกกลับมา SO อัตโนมัติ → หน้าจอโยนให้ฝ่ายขาย ทั้งที่จริงเป็นงานบัญชีต้องตามต่อ (owner 2026-07-18)
   //    曾开IV又回SO: 过了会计阶段但现在没有会计单号了 → 自动回SO, 其实是会计要跟进的单
@@ -24163,7 +26074,7 @@ function renderHomeTodos(srcList) {
       const _isQtOnly = p => _ogIsSoSn(p) && !_hasSoNo(p);   // 📋 只报价、还没开SO = SO/SN型且没SO号。⚠按"有没有SO号"判, 不靠 currentStage(没SO号的单 currentStage 常是PO/STEP/IV→旧版几乎永不匹配, owner 2026-10-24「这张卡没工作」) SX/SF/SS不算QT
       const _atProd = p => ok(p) && p.orderType !== "Stock" && p.soReleased && !p.productionReceived && !p.productionDone && !p.prodHandoffReceived && !p.condReturnActive && !p.cancelCollect && !isAcct(p) && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && p.returnedTo !== "ฝ่ายขาย";   // 🏭 已送生产部·还没被接收 · 🚫 退回业务的不算"已送生产"(回业务手了)→ 落到卡业务 (owner 2026-09-07)
       const _salesStage = p => {
-        if (p.stages?.STEP?.installApproved && !p.billingAccepted) return "billwait";   // 已安装(含Capex)→都进「已安装待放单」总卡, 下面再拆普通2569/2569前/Capex (owner 2026-09-07)
+        if (p.stages?.STEP?.installApproved && (!p.billingAccepted || _cxHoldSales(p))) return "billwait";   // 🔙 +Capex ที่เอกสารยังไม่ถึงบัญชี (แม้กดรับเรื่องไว้) ยังนับเป็นรอวางบิลของฝ่ายขาย อั้ง 2026-11-30   // 已安装(含Capex)→都进「已安装待放单」总卡, 下面再拆普通2569/2569前/Capex (owner 2026-09-07)
         if (p.prodHandoffReceived) return "install";                                    // 已从生产接收回来, 待协调安装
         if (_atProd(p)) return "atprod";                                                // 已送生产部/生产中 (业务在跟)
         if (typeof _soDebtBase === "function" && _soDebtBase(p)) return "billwait";      // 🧾 已进入放单环节(追踪待放单) → 待放单, 不再留业务处理中 (owner 2026-07-31)
@@ -24178,7 +26089,9 @@ function renderHomeTodos(srcList) {
           //    ➕ ยกเว้นใบที่บัญชี「ดึงเข้าการ์ดหนี้」จากที่อื่น (debtForceKeepSales) — อั้งสั่ง 2026-10-16「ไม่ต้องออกจากการ์ดฝ่ายขาย」: ฝ่ายขายยังตามงานต่อ บัญชีตามเงินคู่กัน · 从别处拉进追款的单留在业务卡
           if (typeof _debtForceOf === "function" && _debtForceOf(p) && !p.debtForceKeepSales) return false;
           // 🔗 已交会计的 Capex 单(capexToAcct 证明齐 / capexForceTrack 强制留会计追踪)→ 从业务侧整体移出(全部单+已安装待放单+Capex子卡 一起), 保证「父卡总和=子卡总和」不打架 (owner 2026-09-14: 「改这里要连着改」)
-          if (projectNeedsCapex(p) && (p.capexToAcct || p.capexForceTrack)) return false;
+          //    🚪 2026-11-30 (อั้ง): ตัดออกเฉพาะใบที่「อยู่การ์ด Capex บัญชีจริง」(_capexCardOpen = บัญชีติ๊กเอกสารอยู่ที่บัญชีแล้ว) — ใช้ฟังก์ชันเดียวกับการ์ดบัญชี จึงไม่มีใบที่หายจากทั้งสองฝั่ง / ไม่ซ้ำสองฝั่ง
+          //       เดิมตัดด้วย capexToAcct/capexForceTrack → ใบหายจากฝ่ายขายทั้งที่เอกสารยังไม่ถึงบัญชี · 改为与会计卡同一个函数判定
+          if (typeof _capexCardOpen === "function" && _capexCardOpen(p)) return false;
           // 💰 收钱增补单(isSupplement && billOnly)= 走会计线收钱(已在会计「待开IV」卡显示), 不算业务成交单 → 从业务全部单移出, 免「父卡有·子卡s-inhand排除billOnly=对不上」(owner 2026-09-14 对账自检抓到的+1)
           if (typeof _isBillOnly === "function" && _isBillOnly(p)) return false;
           if (seen.has(p.id)) return false; seen.add(p.id); return true; });   // 去重 + 🚫SX维修/SF免费/SS看现场(不收钱)不进成交/待放单/追踪卡 → 只留在「SS/SX/SF待结案」服务卡, 不和SO/SN收钱单混 (owner 2026-09-10)
@@ -24197,9 +26110,9 @@ function renderHomeTodos(srcList) {
       // ⏰ 超期未标完成: 安装日已过但还没打勾「安装完成」→ 提醒去确认 (owner 2026-10-04 超期确认提醒)
       { key: "s-install-overdue", emoji: "⏰", title: "เลยวันนัดติดตั้งแล้ว ยังไม่ติ๊ก「ติดตั้งเสร็จ」· 安装日已过·还没标完成(去确认)", color: "#dc2626", reason: false, items: _wonHand.filter(_instOverdue) },
       // 🔌 留电线待办(业务也看): 有「留电线」进场轮次但还没做完 (owner 2026-11-09)
-      { key: "s-wiring-todo", emoji: "🔌", title: "รอร้อยสายไฟก่อนติดตั้ง · 待留电线(安装前进场)", color: "#0d9488", reason: false, items: _P.filter(p => ok(p) && (p.needWiring || _installRounds(p).some(r => r.type === "wiring" && !r.done))) },
+      { key: "s-wiring-todo", emoji: "🔌", title: "รอร้อยสายไฟก่อนติดตั้ง · 待留电线(安装前进场)", color: "#0d9488", reason: false, items: _P.filter(p => ok(p) && !p.stages?.STEP?.installApproved && _hasPendingWiring(p)) },   // 🚫 主装已完成的不再出现(留电线是安装前的事, 装完就没意义) owner 2026-11-29
       // 📤 已安装待放单(总·含Capex) = 全部装完等放单的单; 相加进「全部单」; 下面拆成 追踪2569前+追踪2569+Capex已安装 (owner 2026-09-07模型)
-      { key: "s-billwait", emoji: "📤", title: "รอวางบิล(ติดตั้งเสร็จทั้งหมด) · 已安装待放单(全部·含Capex)", color: "#16a34a", reason: false, items: _billwait },
+      { key: "s-billwait", emoji: "📤", title: "รอวางบิล(ติดตั้งเสร็จทั้งหมด) · 已安装待放单(全部·含Capex)", color: "#16a34a", reason: false, items: _billwait, rowOpts: { capexDocWait: true } },   // 🏷 ใบ Capex ที่เอกสารยังไม่ถึงบัญชี ติดป้ายในแถว (อั้ง 2026-11-30)
       // 🚨⚡🛣 常用卡移到第一行 (不计入全部单相加) · owner 2026-07-31
       // 🔀 「紧急单额度」卡已并入下面的 ⚡ 加急单卡(owner 2026-09-11「两张卡合一」) — 额度条现显示在加急卡顶部
       // 🤖 v5.571: เพิ่มงานเข้าเกณฑ์อัตโนมัติ (_rushAutoOn) ไม่ต้องติ๊กมือ · 加上自动符合加急的单
@@ -24209,7 +26122,7 @@ function renderHomeTodos(srcList) {
       { key: "_sbreak", rowBreak: true },
       // ── 第二排「生产完成等接收(生产部) + 钱/客户跟进」 (owner 2026-07-31) ──
       // 🏁 生产完成、送给业务但业务还没点接收 = 生产部的单(不计入全部单) · owner 交接点
-      { key: "s-prodhandoff", emoji: "🏁", title: "ผลิตเสร็จ รอฝ่ายขายรับ(ยังเป็นของผลิต) · 生产完成·等业务接收(生产部的·不计入全部)", color: "#0d9488", reason: false, handoff: true, items: _P.filter(p => ok(p) && p.productionDone && !p.prodHandoffReceived && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && !isAcct(p)) },   // 🏁 对齐生产部 p-done: 排除已开IV(isAcct) (owner 2026-07-31)
+      { key: "s-prodhandoff", emoji: "🏁", title: "ผลิตเสร็จ รอฝ่ายขายรับ(ยังเป็นของผลิต) · 生产完成·等业务接收(生产部的·不计入全部)", color: "#0d9488", reason: false, handoff: true, items: _P.filter(p => ok(p) && p.productionDone && !p.prodHandoffReceived && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && (!isAcct(p) || p.variationProductionActive)) },   // 🏁 对齐生产部 p-done: 排除已开IV(isAcct) (owner 2026-07-31)
       { key: "s-soedit", emoji: "✏", title: "ขอแก้ไข SO · 修改SO中", color: "#dc2626", reason: false, soEdit: true, items: _P.filter(p => ok(p) && soOpenEdit(p)) },
       // 📋 owner 2026-09-15: 追PO表 — 记录"没PO但批准开单"的单, 填补PO日期, 揪出超1个月还没PO的(还没批的没PO单在审批台, 不重复)
       { key: "s-opengate", emoji: "📋", title: "เปิดงานไม่มี PO · ตาม PO (เกิน 1 เดือนเตือน) · 没PO开单·追PO(超1月预警)", color: "#0891b2", reason: false, poTrack: true, items: _P.filter(p => ok(p) && _ogApproved(p) && ["A", "B", "qtnodep"].includes(p.openGate?.reason)) },
@@ -24218,12 +26131,12 @@ function renderHomeTodos(srcList) {
       { key: "s-debt", emoji: "📌", title: "ติดตามงานค้างรอวางบิลก่อนปี 2569 · 追踪待放单(2569前)", color: "#b91c1c", reason: false, debtTrack: true, items: _billwait.filter(p => !projectNeedsCapex(p) && (!_soDebtYr(p) || _soDebtYr(p) < 2026)) },   // 🚫 Capex单不进追踪待放单(在自己Capex卡里, 不重复) — owner 2026-09-07 修: 原注释说排除Capex但代码没排
       { key: "s-debt-month", emoji: "📅", title: "ติดตามงานค้างรอวางบิลปี 2569 · 追踪待放单(2569)", color: "#ea580c", reason: false, debtTrack: true, items: _billwait.filter(p => !projectNeedsCapex(p) && _soDebtYr(p) >= 2026) },   // 🚫 同上排除Capex
       // 💰 已安装待放单的第③支 = 走Capex的(装完等上传文件, 上传完转会计离开) — 追踪2569前+追踪2569+这张 = 已安装待放单(总) (owner 2026-09-07)
-      { key: "s-capex-installed", emoji: "💰", title: "Capex ติดตั้งแล้ว รอวางบิล(รออัปโหลดไฟล์ส่งบัญชี) · Capex已安装·等放单(等上传文件转会计)", color: "#7c3aed", reason: false, items: _salesCapex, opts: { capexHandoff: true } },
+      { key: "s-capex-installed", emoji: "💰", title: "Capex ติดตั้งแล้ว รอวางบิล(รออัปโหลดไฟล์ส่งบัญชี) · Capex已安装·等放单(等上传文件转会计)", color: "#7c3aed", reason: false, items: _salesCapex, rowOpts: { capexHandoff: true, capexDocWait: true } },
       { key: "s-commission", emoji: "💰", title: "ค่าคอมใกล้/เกินกำหนด · 我的佣金时限(快/超)", color: "#ea580c", reason: false, commList: true, items: _P.filter(p => { if (!(p.primaryOwner || "").trim() || !_ownerIsMe(p.primaryOwner)) return false; const s = commissionStatus(p); return s && (s.state === "warn" || s.state === "overdue"); }) },
       // ⏰ เฟส1 เตือนงานค้างฝั่งลูกค้า · 客户端超期跟进
       { key: "s-qtfollow", emoji: "📤", title: "QT ส่งแล้ว ลูกค้ายังไม่ยืนยัน/เปิด SO · 报价单已发·客户未确认(超期)", color: "#ea580c", reason: false, agingFollow: true,
         agingCfg: { kind: "qt", red: 7, daysOf: p => daysInCurrentStage(p), when: p => isoDate(p.stages?.QT?.startDate || p.startDate || "").slice(0, 10), link: p => p.qtDocUrl || "" },
-        items: _P.filter(p => ok(p) && p.currentStage === "QT" && (p.qtDocUrl || p.stages?.QT?.docNumber) && !p.closeStatus && p.status !== "cancelled" && daysInCurrentStage(p) >= QT_FOLLOW_DAYS) },
+        items: _P.filter(p => ok(p) && _qtFollowItem(p)) },
       // 📧📎 合并: 客户没回邮件 + 客户资料没交 (都是等客户端·超期) · owner 2026-07-31
       { key: "s-custwait", emoji: "📧", title: "รอลูกค้าตอบเมล/ส่งเอกสาร (เกินกำหนด) · 等客户回复邮件/资料(超期)", color: "#dc2626", reason: false, agingFollow: true,
         agingCfg: { kind: "custwait", red: 7,
@@ -24269,17 +26182,20 @@ function renderHomeTodos(srcList) {
       //    ↩ ถูกตีกลับไปฝ่ายอื่นแล้ว ออกจากคิวด้วย (เดิมกดตีกลับแล้วใบไม่หาย) · 已退回→移出队列
       { key: "pu-toassign", emoji: "🔧", title: "รอจัดช่าง · 待排师傅", color: "#ea580c", reason: false, installList: true,
         items: _P.filter(p => ok(p) && p.stepNeeded && p.productionReceived && !p.installerId && !p.installNoFee && !p.stages?.STEP?.installApproved && !_retAway(p) && _crewToPurch(p)),
-        crewWait: _P.filter(p => ok(p) && !p.installNoFee && !_retAway(p) && _crewPending(p)) },
+        crewWait: _P.filter(p => ok(p) && !p.installNoFee && !_retAway(p) && _crewPending(p)),
+        roundWait: _P.filter(p => _purchRoundQueue(p, "pu-toassign").length),
+        wiringWait: _P.filter(p => ok(p) && _wiringFeePending(p)),
+        get tileItems() { return Array.from(new Map([...this.items, ...this.wiringWait, ...this.roundWait].map(p => [p.id, p])).values()); } },   // 🔢 เลขบนกล่องนับงานรอใส่ค่าร้อยสายไฟด้วย (ไม่งั้นการ์ดว่างจะไม่มีใครเห็น)   // 🔌 ขายติ๊กร้อยสายไฟ แต่ยังไม่มีค่าช่างร้อยสายไฟ → กล่องเตือนบนหัวการ์ด (อัง 2026-11-24)
       { key: "pu-datealert", emoji: "🔁", title: "ฝ่ายขายเปลี่ยนวันติดตั้ง รอจัดช่างใหม่ · 业务改了安装日期·待重排师傅", color: "#dc2626", reason: false, installList: true, items: _P.filter(p => ok(p) && !_crewIsInhouse(p) && !_retAway(p) && p.installDatePurchAlert && !p.stages?.STEP?.installApproved) },   // 🏢 ช่างบริษัทไม่เข้างานจัดซื้อ (owner 2026-10-25) · ↩ 退回未重送不进 (PR#258)
       { key: "pu-as-install", emoji: "🔧", title: "แก้หลังติดตั้ง รอจัดช่าง · 售后·待排师傅", color: "#0d9488", reason: false, items: _P.filter(p => ok(p) && !_crewIsInhouse(p) && afterSalesOpen(p).some(a => a.needInstall && !a.installerId)) },   // 🏢 ช่างบริษัทไม่เข้างานจัดซื้อ (owner 2026-10-25)
-      { key: "pu-fill", emoji: "🧾", title: "กรอกค่าติดตั้ง+ข้อมูล · 填安装费用+资料(含漏填的已装单)", color: "#7c3aed", reason: false, installFill: true,
+      { key: "pu-fill", emoji: "🧾", title: "กรอกค่าติดตั้ง+ข้อมูล · 填安装费用+资料(含漏填的已装单)", color: "#7c3aed", reason: false, installFill: true, roundWait: _P.filter(p => _purchRoundQueue(p, "pu-fill").length), get tileItems() { return [...new Map([...this.items, ...this.roundWait].map(p => [p.id, p])).values()]; },
         // 常规: 生产已收、还没装、待填费 —— 逻辑保持原样一字不改
         // 🆕 夹缝(owner 2026-09-17「采购找不到这张单」): 已标安装完成 但 漏排师傅/漏填安装费(常见于跳过生产直接标完成)→ 也收进来让采购补录; 补了费→自动去pu-settle, 标「自装」→移出
         items: _P.filter(p => (ok(p) || (p.status !== "cancelled" && !!p.closeStatus && (!!p.sentToPurchArrange || _crewOf(p) === "outside"))) && p.stepNeeded && !p.installNoFee && !_instAssigns(p).some(a => a.free) && !p.installFeeMergedInto && !p.installTravelMergedInto && (
           (p.productionReceived && !p.stages?.STEP?.installApproved && !(Number(p.installPrice) > 0) && !_retAway(p) && _crewToPurch(p))
           || (p.stages?.STEP?.installApproved && !(Number(p.installPrice) > 0) && !(typeof _payHasFee === "function" && _payHasFee(p)) && !_retAway(p) && _purchRoutedByProd(p))
         )) },   // 🚪#220生产没指定前不进 + ↩已退回移出(两条分支都查_retAway, owner 2026-10-15: 退回了就离开采购卡, 不再卡死) · 🔗#218已并单不再排队 · 🆓免费单只在已排卡 (owner 2026-08-05 + อั้ง 2026-09-12); 🆕结案单若已「送采购」也收进来填费 (owner 2026-09-25: SF105910送了到不了采购)
-      { key: "pu-assigned", emoji: "👷", title: "จัดช่างแล้ว(รอติดตั้ง) · 已排师傅(待安装)", color: "#16a34a", reason: false, installList: true, items: _P.filter(p => ok(p) && p.stepNeeded && p.installerId && !p.stages?.STEP?.installApproved && !_crewIsInhouse(p) && !_retAway(p)) },   // 🔧 只要有师傅就算已排(价格可后补, 免费的也不卡) · ↩ 退回未重送不进 (PR#258) · 🏢 ช่างบริษัทฝ่ายผลิตดูแลเอง ไม่เข้าจอจัดซื้อ (owner 2026-08-05)
+      { key: "pu-assigned", emoji: "👷", title: "จัดช่างแล้ว(รอติดตั้ง) · 已排师傅(待安装)", color: "#16a34a", reason: false, installList: true, roundWait: _P.filter(p => _purchRoundQueue(p, "pu-assigned").length), get tileItems() { return [...new Map([...this.items, ...this.roundWait].map(p => [p.id, p])).values()]; }, items: _P.filter(p => ok(p) && p.stepNeeded && p.installerId && !p.stages?.STEP?.installApproved && !_crewIsInhouse(p) && !_retAway(p)) },   // 🔧 只要有师傅就算已排(价格可后补, 免费的也不卡) · ↩ 退回未重送不进 (PR#258) · 🏢 ช่างบริษัทฝ่ายผลิตดูแลเอง ไม่เข้าจอจัดซื้อ (owner 2026-08-05)
       // 💸 结案后仍欠师傅安装费的单要能付到 → 用 status!=="cancelled"(不用 ok, 结案单也留) + 结案单跳过「交采购付款」放行门(已完成=已确认); 直到真付了(paid)才消失 (owner 2026-09-17, 同追税票卡口径)
       { key: "pu-settle", emoji: "💰", title: "สรุปจ่ายค่าติดตั้ง(รายสัปดาห์) · 安装费周结算(交会计)", color: "#b45309", reason: false, installSettle: true, items: _P.filter(p => p.status !== "cancelled" && !_crewHideFromPurch(p) && (!_prodPayLockOn || _payReleased(p) || !!p.closeStatus) && _instAssigns(p).some(a => !a.settled && !a.paid && _instNeedsPay(a) && _instAsgReady(p, a))) },   // 🔌 留电线轮次做完即可结算(不等正式安装), 其他仍等 installApproved(见 _instAsgReady)   // 🏢 ช่างบริษัทไม่เข้างานจัดซื้อ (owner 2026-10-25) · 🆓 0บาทไม่เข้า queue จ่าย
       { key: "pu-settled", emoji: "💸", title: "ส่งบัญชีแล้ว รอจ่าย · 已交会计·待付款(跟踪)", color: "#0891b2", reason: false, installPay: true, items: _P.filter(p => p.status !== "cancelled" && !_crewHideFromPurch(p) && _instAssigns(p).some(a => a.settled && !a.paid)) },   // 🏢 ช่างบริษัทไม่เข้างานจัดซื้อ (แต่ถ้าเงินออก/ส่งบัญชีแล้วยังเห็น) (owner 2026-10-25)
@@ -24291,7 +26207,7 @@ function renderHomeTodos(srcList) {
       { key: "pu-uploadtodo", emoji: "📋", title: "ครบกำหนดอัปโหลดไฟล์ · 文件上传待办(缺件·安装前2天提醒)", color: "#ea580c", reason: false, uploadTodo: true, items: _P.filter(p => _uploadTodo(p)) },
       { key: "pu-closed-unpaid", emoji: "🔴", title: "ลูกค้าปิดงานแล้ว แต่ยังไม่จ่ายช่าง · 客户已结案·师傅还没付(别忘付)", color: "#dc2626", reason: false, closedUnpaidList: true, items: _P.filter(p => p.status !== "cancelled" && !_crewHideFromPurch(p) && !!p.closeStatus && _instAssigns(p).some(a => !a.paid && _instNeedsPay(a))) },   // 🏢 ช่างบริษัทไม่อยู่ในงานช่างนอก · 🆓 0บาทไม่ต้องจ่าย
       // 🛠 损坏扣款汇总(待处理 / 已完成 分开) owner 2026-11-11
-      { key: "pu-dmg-pending", emoji: "🛠", title: "ค่าเสียหายรอหัก/จัดการ · 损坏扣款·待处理(师傅去周结算扣·员工单上标已处理)", color: "#dc2626", reason: false, amtFn: p => Number(p.dmgDeduct) || 0, items: _P.filter(p => p.orderType === "SD" && p.dmgApproved && Number(p.dmgDeduct) > 0 && !p.dmgDeductDone && p.status !== "cancelled") },
+      { key: "pu-dmg-pending", emoji: "🛠", title: "ค่าเสียหายรอหัก/จัดการ · 损坏扣款·待处理(师傅去周结算扣·员工单上标已处理)", color: "#dc2626", reason: false, amtFn: p => Number(p.dmgDeduct) || 0, items: _P.filter(p => p.orderType === "SD" && (p.dmgParty === "installer" || (p.dmgApproved && Number(p.dmgDeduct) > 0)) && !p.dmgDeductDone && p.status !== "cancelled") },
       { key: "pu-dmg-done", emoji: "✅", title: "ค่าเสียหายหัก/จัดการแล้ว · 损坏扣款·已完成", color: "#16a34a", reason: false, amtFn: p => Number(p.dmgDeductedAmt || p.dmgDeduct) || 0, items: _P.filter(p => p.orderType === "SD" && p.dmgDeductDone && p.status !== "cancelled") },
       // ✅ 师傅款已付(带PS号+金额) — 采购/大家能查已付, 免以为没付 (owner 2026-09-25: 采购说没付, 其实会计已付带PS号)
       { key: "pu-paid", emoji: "✅", title: "จ่ายช่างแล้ว·师傅款已付(PS号+金额)", color: "#16a34a", reason: false, paidList: true, items: _P.filter(p => p.status !== "cancelled" && !_crewHideFromPurch(p) && _instAssigns(p).some(a => a.paid && _instNeedsPay(a))) },   // 🏢 ช่างบริษัทไม่อยู่ในงานช่างนอก (owner 2026-10-25)
@@ -24317,15 +26233,15 @@ function renderHomeTodos(srcList) {
       // 🔓 ใบ「เปิดงานคืน」(reopenForWork: ออกบิล/รับเงินแล้วแต่งานยังไม่ได้ทำ) ต้องกลับมาให้ฝ่ายผลิตเห็น แม้อยู่ขั้นบัญชีแล้ว (อัง 2026-10-28)
       const _pRecvPool = _P.filter(p => ok(p) && !["Stock", "SS"].includes(p.orderType) && p.soReleased && !p.productionReceived && !p.productionDone && !p.condReturnActive && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && (!isAcct(p) || p.reopenForWork));
       const _pTorunPool = _P.filter(p => ok(p) && !["Stock", "SS"].includes(p.orderType) && p.soReleased && p.productionReceived && !p.productionArranged && !p.productionDone && !p.condReturnActive && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && (!isAcct(p) || p.reopenForWork));
-      const _pMakingPool = _P.filter(p => ok(p) && p.orderType !== "SS" && p.productionArranged && !p.productionDone && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && (!isAcct(p) || p.reopenForWork));   // 🎨 外包设计也是生产的一道工序 → 单子留在生产部(之后还要安装/发送) (owner 2026-10-06); SS不进(aom PR#236)
+      const _pMakingPool = _P.filter(p => hasPendingPrintReroute(p) || (ok(p) && p.orderType !== "SS" && p.productionArranged && !p.productionDone && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && (!isAcct(p) || p.reopenForWork)));   // 🎨 外包设计也是生产的一道工序 → 单子留在生产部(之后还要安装/发送) (owner 2026-10-06); SS不进(aom PR#236)
       return [
       { key: "p-all", emoji: "📋", title: "รายการทั้งหมดที่อยู่ฝ่ายผลิต · （全部在生产部）", color: "#166534", reason: false, all: true, items: allProd },
       { key: "p-recv", emoji: "🔴", title: "รอรับงาน · 待接收(先点「รับงาน·领单」)", color: "#dc2626", reason: false, prodStage: true, items: _pRecvPool.filter(p => !_prodStageDone(p)), doneItems: _pRecvPool.filter(_prodStageDone) },
       { key: "p-torun", emoji: "🕒", title: "รับแล้ว รอผลิต · 已接收·待生产", color: "#0891b2", reason: false, prodStage: true, items: _pTorunPool.filter(p => !_prodStageDone(p)), doneItems: _pTorunPool.filter(_prodStageDone) },
-      { key: "p-making", emoji: "🏭", title: "อยู่ระหว่างการผลิต · 生产中", color: "#7c3aed", reason: false, prodStage: true, items: _pMakingPool.filter(p => !_prodStageDone(p)), doneItems: _pMakingPool.filter(_prodStageDone) },
-      { key: "p-done", emoji: "✅", title: "ผลิตเสร็จแล้ว ส่งต่อฝ่ายขาย · 生产完成(交业务,待接收)", color: "#16a34a", reason: false, prodStage: true, items: _P.filter(p => ok(p) && p.orderType !== "SS" && p.productionDone && !p.prodHandoffReceived && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && !isAcct(p)) },
+      { key: "p-making", emoji: "🏭", title: "อยู่ระหว่างการผลิต · 生产中", color: "#7c3aed", reason: false, prodStage: true, items: _pMakingPool.filter(p => hasPendingPrintReroute(p) || !_prodStageDone(p)), doneItems: _pMakingPool.filter(p => !hasPendingPrintReroute(p) && _prodStageDone(p)) },
+      { key: "p-done", emoji: "✅", title: "ผลิตเสร็จแล้ว ส่งต่อฝ่ายขาย · 生产完成(交业务,待接收)", color: "#16a34a", reason: false, prodStage: true, items: _P.filter(p => ok(p) && p.orderType !== "SS" && p.productionDone && !p.prodHandoffReceived && p.returnedTo !== "ฝ่ายผลิต/หน้างาน" && (!isAcct(p) || p.variationProductionActive)) },
       // 🔌 留电线待办: 有「留电线」进场轮次但还没做完 → 提醒去现场留电线+做完打钩 (owner 2026-11-09, 生产+业务都看)
-      { key: "p-wiring-todo", emoji: "🔌", title: "รอร้อยสายไฟก่อนติดตั้ง · 待留电线(安装前进场·做完打钩)", color: "#0d9488", reason: false, items: _P.filter(p => ok(p) && (p.needWiring || _installRounds(p).some(r => r.type === "wiring" && !r.done))) },
+      { key: "p-wiring-todo", emoji: "🔌", title: "รอร้อยสายไฟก่อนติดตั้ง · 待留电线(安装前进场·做完打钩)", color: "#0d9488", reason: false, items: _P.filter(p => ok(p) && !p.stages?.STEP?.installApproved && _hasPendingWiring(p)) },   // 🚫 主装已完成的不再出现 owner 2026-11-29
       // 🛠 SD 损坏重做单: 待Paul批准(批了才进生产) (owner 2026-11-11)
       { key: "p-dmg-approve", emoji: "🛠", title: "ใบของเสียทำใหม่ รออนุมัติ(คุณพอล) · 损坏重做单·待批准", color: "#dc2626", reason: false, items: _P.filter(p => p.orderType === "SD" && !p.dmgApproved && p.status !== "cancelled" && !p.closeStatus) },
       { key: "p-ssxf", emoji: "🔍", title: "งาน SS/SX/SF (ดูหน้างาน/ซ่อม/ฟรี) รอปิดงาน · SS/SX/SF(看现场/维修/免费)待结案", color: "#7c3aed", reason: false, ssxfList: true, items: _P.filter(p => ok(p) && ["SS", "SX", "SF"].includes(p.orderType)), doneItems: _svcDoneList(_P) },
@@ -24343,6 +26259,7 @@ function renderHomeTodos(srcList) {
       // 🔧 整改待派工(安装后要返工的, 业务在交采购付款时送来 → 生产部重新安排师傅/工序, 做完点整改完成) (owner 2026-09-14)
       { key: "p-rework", emoji: "🔧", title: "แก้ไข/ทำใหม่ รอจัดคิว · 整改待派工(重新安排)", color: "#ea580c", reason: false, reworkList: true, items: _P.filter(p => ok(p) && p.reworkActive && !p.closeStatus) },
       // 🎨 外包路1: 设计出真正打印图+尺寸→发分包商→转采购 (owner 2026-10-06, 设计部操作, 这列设计也看得到)
+      { key: "p-print-route-review", emoji: "↩", title: "แก้เส้นทางผู้รับเหมาเป็นงานพิมพ์ · 外包改印刷", color: "#0d9488", reason: false, outsourceRouteReview: true, items: _P.filter(p => p.status !== "cancelled" && !p.cancelPending && (p.qtItems || []).some(it => it.outsource?.active)) },
       { key: "d-outsource", emoji: "🎨", title: "ออกไฟล์พิมพ์ ส่งผู้รับเหมา · 设计出图发分包(路1·喷绘等)", color: "#0d9488", reason: false, outsourceDesign: true, items: _P.filter(p => ok(p) && Array.isArray(p.qtItems) && p.qtItems.some(it => it.outsource && it.outsource.active && (it.outsource.route || "design") === "design" && !it.outsource.sentToSub)) },
       ];
     })(),
@@ -24430,7 +26347,7 @@ function renderHomeTodos(srcList) {
         { key: "a-printospay", emoji: "🖨️", title: "ค่าพิมพ์ส่งนอก(รอจ่าย) · 待付喷绘外包(采购已交)", color: "#0e7490", reason: false, printOsPay: true, osAcctPay: true, items: _P.filter(p => p.status !== "cancelled" && _printOsSettledUnpaid(p)) },   // 💸 结案单欠师傅费也留着直到付款 (owner 2026-09-17)
         // 「等待收款(旧账)」已移到业务卡(见 defs.sales 的 a-park) · owner 2026-07-27
         // 💰 Capex 移到第二行(跨状态卡, 放追款前) — 那些单已算在主流程卡里, 不进"全部单"总和 (owner 2026-07-18)
-        { key: "a-capex", emoji: "💰", title: "Capex ตามจนออกใบเสร็จ RE · Capex跟到开RE为止", color: "#b45309", reason: false, capexList: true, items: _P.filter(_capexCardOpen) },
+        { key: "a-capex", emoji: "💰", title: "Capex เตรียมเอกสารก่อนออก IV · Capex开票前资料追踪", color: "#b45309", reason: false, capexList: true, items: _P.filter(_capexCardBase), tileItems: _P.filter(_capexCardOpen) },   // 🔢 เลขบนหน้าการ์ด = เฉพาะกอง「บัญชีรับเอกสารแล้ว」(อั้ง 2026-11-30: โชว์ทั้งหมดดูเยอะเกิน) — ข้างในยังเห็นครบ 3 กอง · 卡面数字只算「会计已收文件」   // 👀 บัญชีเห็นงาน Capex ทั้งหมด แยก 2 กลุ่มในการ์ด: 📁 เอกสารอยู่ที่บัญชีแล้ว / ⏳ ฝ่ายขายยังไม่ส่งเอกสาร (กลุ่มหลังยังอยู่การ์ดฝ่ายขายด้วย กันงานหลุด) อั้ง 2026-11-30
         // 🧾 等开减账单 — 2 แหล่งรวมกัน: (ก) รายการที่สคริปต์กระทบยอดทิ้งไว้ใน creditNoteWait (ของเดิม ไม่ขึ้นกับว่าระบบมีใบงานไหม)
         //                                (ข) ใบงานที่ฝ่ายขายมาร์กว่าต้องลดหนี้ หรือคนกดโอนเข้าเอง (_isCrWait) · 业务标记/人工加入的工单
         { key: "a-creditnote", emoji: "🧾", title: "รอออกใบลดหนี้ · 等开减账单", color: "#0891b2", reason: false, creditNoteList: true, items: (Array.isArray(creditNoteWait) ? creditNoteWait : []).filter(x => !x.resolved).map(x => ({ ...x, value: Number(x.amount) || 0 })).concat(_P.filter(_isCrWait).map(_crWaitRow)) },
@@ -24610,7 +26527,7 @@ function _reconOverlap() {
       const c = _homeTodoMap && _homeTodoMap[k]; if (!c) return;
       const arr = c.tileItems || c.items; if (!Array.isArray(arr)) return;
       const lb = String(c.title || k).split("·").pop().replace(/[(（].*$/, "").trim();
-      arr.forEach(p => { if (p && p.id) { const e = seen[p.id] || (seen[p.id] = { lb: (typeof docLabel === "function" ? docLabel(p) : (p.docNumber || p.id)), ks: [] }); if (!e.ks.includes(lb)) e.ks.push(lb); if (_debtForceOf(p) && p.debtForceKeepSales) e.keep = true; } });
+      arr.forEach(p => { if (p && p.id) { const e = seen[p.id] || (seen[p.id] = { lb: (typeof docLabel === "function" ? docLabel(p) : (p.docNumber || p.id)), ks: [] }); if (!e.ks.includes(lb)) e.ks.push(lb); if (_debtForceOf(p) && p.debtForceKeepSales) e.keep = true; if (typeof _capexDocWait === "function" && _capexDocWait(p)) e.keep = true; } });   // 👀 Capex ที่ฝ่ายขายยังไม่ส่งเอกสาร = ตั้งใจให้อยู่ทั้งการ์ดฝ่ายขาย + การ์ด Capex บัญชี (อั้ง 2026-11-30) → ไม่นับเป็นซ้ำ
     });
     // ➕ 会计「拉进追款·留业务」的单 = 有意同时在 追踪待放单 + 追款 (อั้ง 2026-10-16) → 不算重复
     const dups = Object.values(seen).filter(e => e.ks.length > 1 && !e.keep);
@@ -24788,7 +26705,7 @@ window._showTodo = key => {
         const phCell = canEdit ? _dimInp(st.osPh, "_printOsSetPh") : (ph > 0 ? `<b>${ph}</b> ม` : `<span style="color:#cbd5e1;">—</span>`);
         const pwCell = canEdit ? _dimInp(st.osPw, "_printOsSetPw") : (pw > 0 ? `<b>${pw}</b> ม` : `<span style="color:#cbd5e1;">—</span>`);
         const diffCell = canEdit
-          ? `<input type="number" step="any" value="${(st.osDiff != null && st.osDiff !== "") ? st.osDiff : ""}" onchange="window._printOsSetDiff('${p.id}',${x.idx},'${escapeAttr(x.sid)}',this.value,this)" title="差价·ส่วนต่าง: 四舍五入对账差额(±都行) → 并进总价, 会计按调整后金额付" placeholder="±" style="width:62px;font-size:12px;padding:3px 6px;border:1px solid ${(Number(st.osDiff) || 0) !== 0 ? "#fbbf24" : "#e2e8f0"};border-radius:5px;text-align:right;${(Number(st.osDiff) || 0) !== 0 ? "background:#fffbeb;" : ""}" />`
+          ? `<input class="os-diff-input" type="number" step="any" value="${(st.osDiff != null && st.osDiff !== "") ? st.osDiff : ""}" onchange="window._printOsSetDiff('${p.id}',${x.idx},'${escapeAttr(x.sid)}',this.value,this)" title="差价·ส่วนต่าง: ดีมอร์/ไดเวอร์เจ้นปัดยอดรวมเป็นบาทเต็มอัตโนมัติเมื่อเว้นว่าง · ดีมอร์/ไดเวอร์เจ้น留空自动取整，手填差价计入总价" placeholder="${_osAutoDiff(st, p.qtItems?.[x.idx]?.qty) || "±"}" style="width:62px;font-size:12px;padding:3px 6px;border:1px solid ${(Number(st.osDiff) || 0) !== 0 ? "#fbbf24" : "#e2e8f0"};border-radius:5px;text-align:right;${(Number(st.osDiff) || 0) !== 0 ? "background:#fffbeb;" : ""}" />`
           : ((Number(st.osDiff) || 0) !== 0 ? `<span style="font-size:11.5px;color:#b45309;font-weight:700;">${Number(st.osDiff) > 0 ? "+" : ""}${Number(st.osDiff).toLocaleString()}</span>` : `<span style="color:#cbd5e1;">—</span>`);
         const lastCell = isPay
           ? `${dt(st.osSettledAt)}${canUnsettle ? `<button onclick="window._printOsUnsettle('${p.id}',${x.idx},'${escapeAttr(x.sid)}')" title="退回采购填价卡(还没付才能退)" style="display:block;margin-top:3px;font-size:10px;padding:2px 6px;border:1px solid #fcd34d;background:#fffbeb;color:#b45309;border-radius:5px;cursor:pointer;">↩ ถอน·退回</button>` : ""}`
@@ -24906,23 +26823,25 @@ window._showTodo = key => {
     const cfg = c.agingCfg;
     const KIND = {
       mail: { docHead: "SO/เอกสาร·单据", whenHead: "📧 ส่งเมล·发邮件", linkLbl: "📧 เมล·邮件", hint: "👉 ลูกค้ายังไม่ตอบเมลวางบิล/ขอตอบรับ — โทร/ทวงให้ตอบ แล้วเปิดงานอัปเดต · 客户未回复放单/GR邮件·请催再进单更新" },
-      qt:   { docHead: "QT·报价单",      whenHead: "📅 รับเข้า·进入",   linkLbl: "👁 QT",       hint: "👉 QT ส่งแล้วลูกค้ายังไม่ยืนยัน/ยังไม่เปิด SO — ตามลูกค้าให้ยืนยัน · 报价单已发·客户未确认/未开SO·请跟进" },
+      qt:   { docHead: "QT·报价单",      whenHead: "📅 รับเข้า·进入",   linkLbl: "👁 QT",       hint: "👉 รวม QT รอยืนยันเดิม + QT ที่ยังไม่เปิด SO และเหลือไม่เกิน 15 วันถึงวันติดตั้งฝ่ายขาย (รวมเลยกำหนด) · 原待确认报价 + 业务安装日15天内及逾期未开SO" },
       doc:  { docHead: "SO/เอกสาร·单据", whenHead: "📅 ขอเมื่อ·索取于",  linkLbl: "👁 ดูไฟล์·看文件", hint: "👉 ขอเอกสารจากลูกค้า (รูป/PO) แล้วยังไม่ได้ — ตามลูกค้าให้ส่ง · 向客户要的资料(图/PO)还没到·请催客户" },
     };
     const kc = KIND[cfg.kind] || KIND.qt;
     window._listSearchCfg.aging = { selector: 'tr[data-hay][data-lk="aging"]' };
     const _fkw = String(window._listKw.aging || "").trim().toLowerCase();
-    const rows = c.items.map(p => ({ p, days: cfg.daysOf(p) })).sort((a, b) => b.days - a.days);
+    const rows = c.items.map(p => ({ p, days: cfg.daysOf(p), installDays: cfg.kind === "qt" ? _qtInstallDays(p) : null, installDue: cfg.kind === "qt" && _qtInstallDue(p) }))
+      .sort((a, b) => a.installDue && b.installDue ? a.installDays - b.installDays : a.installDue ? -1 : b.installDue ? 1 : b.days - a.days);
     const _h = t => `<th style="text-align:left;padding:6px 9px;font-size:11px;color:#475569;white-space:nowrap;border-bottom:2px solid #fed7aa;">${t}</th>`;
     bodyHtml = c.items.length
       ? `<div style="font-size:11.5px;color:#9a3412;margin-bottom:8px;">${kc.hint}</div>${window._listSearchBox('aging','🔍 ค้นหา SO/ลูกค้า/ผู้ดูแล · 搜 SO/客户/负责人')}
-         <div style="overflow:auto;max-height:72vh;border:1px solid #fed7aa;border-radius:8px;"><table cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr style="background:#fff7ed;">${_h(kc.docHead)}${_h("ลูกค้า · 客户")}${_h("ผู้ดูแล · 负责人")}${_h(kc.whenHead)}${_h("⏳ ค้าง·已等")}${_h("")}</tr></thead><tbody>` +
-        rows.map(({ p, days }) => {
+         <div style="overflow:auto;max-height:72vh;border:1px solid #fed7aa;border-radius:8px;"><table cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr style="background:#fff7ed;">${_h(kc.docHead)}${_h("ลูกค้า · 客户")}${_h("ผู้ดูแล · 负责人")}${_h(kc.whenHead)}${_h("⏳ ค้าง·已等")}${cfg.kind === "qt" ? _h("📅 วันติดตั้ง·安装日期") + _h("⏰ กำหนดติดตั้ง·安装期限") : ""}${_h("")}</tr></thead><tbody>` +
+        rows.map(({ p, days, installDays, installDue }) => {
           const col = days >= (cfg.red || 7) ? "#dc2626" : "#ea580c";
           const when = cfg.when ? cfg.when(p) : "";
           const lk = cfg.link ? cfg.link(p) : "";
-          const docNo = cfg.kind === "qt" ? (p.stages?.QT?.docNumber || docLabel(p)) : docLabel(p);
-          const _hay = [docNo, p.customer, p.primaryOwner].filter(Boolean).join(" ");
+          const docNo = cfg.kind === "qt" ? (p.qtNumber || p.stages?.QT?.docNumber || docLabel(p)) : docLabel(p);
+          const installLabel = installDays == null ? "—" : installDays < 0 ? `เลยกำหนด ${-installDays} วัน · 逾期${-installDays}天` : installDays === 0 ? "ติดตั้งวันนี้ · 今日安装" : `เหลือ ${installDays} วัน · 剩${installDays}天`;
+          const _hay = [docNo, p.customer, p.branch, p.primaryOwner].filter(Boolean).join(" ");
           const _hit = !_fkw || _hay.toLowerCase().includes(_fkw);
           return `<tr onclick="window._openJob('${p.id}')" data-lk="aging" data-hay="${escapeAttr(_hay)}" style="cursor:pointer;border-top:1px solid #ffedd5;${_fkw ? (_hit ? "background:#fffbeb;" : "display:none;") : ""}">
             <td style="padding:6px 9px;white-space:nowrap;"><b>${escapeHTML(docNo)}</b></td>
@@ -24930,6 +26849,7 @@ window._showTodo = key => {
             <td style="padding:6px 9px;white-space:nowrap;">${escapeHTML(p.primaryOwner || "")}</td>
             <td style="padding:6px 9px;white-space:nowrap;color:#64748b;">${when || "—"}</td>
             <td style="padding:6px 9px;white-space:nowrap;font-weight:800;color:${col};">${days} วัน·天</td>
+            ${cfg.kind === "qt" ? `<td style="padding:6px 9px;white-space:nowrap;">${escapeHTML(displayDate(p.installDate) || "—")}</td><td style="padding:6px 9px;white-space:nowrap;color:${installDays != null && installDays <= 0 ? "#dc2626" : "#b45309"};font-weight:${installDue ? "800" : "400"};">${installLabel}</td>` : ""}
             <td style="padding:6px 9px;white-space:nowrap;">${lk ? `<a href="${escapeAttr(lk)}" target="_blank" rel="noopener" onclick="event.stopPropagation();" style="color:#0369a1;font-weight:700;font-size:11.5px;">${kc.linkLbl}</a>` : ""}</td>
           </tr>`;
         }).join("") + `</tbody></table></div>`
@@ -25114,12 +27034,24 @@ window._showTodo = key => {
     //       原来 s.paid 就不上色, 但新规则下卡里剩的 s.paid 正是「收了钱还没开RE」= 本卡要盯的重点, 必须上色
     // 🔧/📄 แท็บประเภทงาน (ทั้งหมด/ยังไม่เลือก/ซ่อม/ปกติ) — ชิป/ค้นหา/ตารางทำงานภายในแท็บที่เลือก (อั้ง 2026-09-12)
     const _kb = _cxKindBar("a-capex", c.items);
-    const _cxAll = _kb.items.map(p => { const s = _capexSteps(p); return { p, s, tint: _capexTint(_capexWfAt(p, "dueDate")) }; });
+    // 👀 แยก 2 กลุ่มให้ชัด (อั้ง 2026-11-30 หลังคุยกับทีม): บัญชีต้องเห็นงาน Capex ทั้งหมด แต่ต้องรู้ว่าใบไหนเอกสารยังอยู่ที่ฝ่ายขาย
+    //    📁 เอกสารอยู่ที่บัญชีแล้ว (ติ๊กแล้ว) / ⏳ ฝ่ายขายยังไม่ส่งเอกสาร (ยังไม่ติ๊ก — ใบพวกนี้ยังอยู่การ์ดฝ่ายขายด้วย)
+    //    会计看得到全部Capex单, 但分清两组: 文件已在会计 / 业务还没交文件(这组同时还在业务卡, 免得漏单)
+    const _dtab = _CX_DOC_GRPS.some(g => g.v === window._cxDocTab) ? window._cxDocTab : "all";
+    const _dN = { all: _kb.items.length }; _CX_DOC_GRPS.forEach(g => { _dN[g.v] = _kb.items.filter(p => _cxDocGrp(p) === g.v).length; });
+    const _dT = [{ v: "all", lb: "📋 Capex ทั้งหมด · 全部", color: "#475569", bg: "#f1f5f9" }].concat(_CX_DOC_GRPS.map(g => ({ v: g.v, lb: g.th + " · " + g.zh, color: g.color, bg: g.bg })));
+    const _dBar = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;padding:7px 9px;border:1.5px solid #fde68a;border-radius:10px;background:#fffdf5;"><span style="font-size:11.5px;font-weight:800;color:#92400e;white-space:nowrap;">เอกสารอยู่ที่ไหน · 文件在哪:</span>${_dT.map(t => { const on = _dtab === t.v;
+      return `<button type="button" onclick="event.stopPropagation();window._cxDocTabSet('${t.v}')" style="cursor:pointer;font-size:12.5px;font-weight:${on ? 800 : 700};padding:6px 13px;border-radius:9px;border:2px solid ${on ? t.color : "#e2e8f0"};background:${on ? t.bg : "#fff"};color:${t.color};display:flex;align-items:center;gap:6px;white-space:nowrap;">${t.lb} <span style="background:${on ? "#fff" : "#f1f5f9"};border-radius:20px;padding:0 8px;font-weight:800;">${_dN[t.v]}</span></button>`; }).join("")}</div>`;
+    const _cxAll = _kb.items.filter(p => _dtab === "all" || _cxDocGrp(p) === _dtab).map(p => { const s = _capexSteps(p); return { p, s, tint: _capexTint(_capexWfAt(p, "dueDate")) }; });
     let _cxRows = _cxKw ? _cxAll.filter(r => wfSearchHaystack(r.p).includes(_cxKw)) : _cxAll;
     if (_cxMiss) _cxRows = _cxRows.filter(r => !r.s.st[_cxMiss]);
     // 📊 เรียง: 🔴 เลยกำหนดอยู่บนสุดเสมอ → 🟠 ≤3วัน → 🟡 ≤7วัน → ที่เหลือ (หลักการการ์ดข้อ 3-4 จากที่ประชุม)
     //    ภายในระดับเดียวกันยังเรียง "ใกล้ครบสุดขึ้นก่อน" ตามที่ owner สั่งไว้เดิม · 同级内仍是差最少的在前
-    _cxRows = [..._cxRows].sort((a, b) => ((a.tint ? a.tint.lv : 9) - (b.tint ? b.tint.lv : 9)) || (b.s.docsPct - a.s.docsPct));
+    //    2026-11-30: แบ่ง 3 กองเรียงบนลงล่าง — บัญชีรับแล้ว → ฝ่ายขายส่งแล้วรอบัญชีกดรับ → ฝ่ายขายยังไม่ส่ง · แต่ละกองมีแถวหัวกองคั่น · 三堆自上而下, 各有标题行
+    const _gOrd = p => _CX_DOC_GRPS.findIndex(g => g.v === _cxDocGrp(p));
+    _cxRows = [..._cxRows].sort((a, b) => (_gOrd(a.p) - _gOrd(b.p)) || ((a.tint ? a.tint.lv : 9) - (b.tint ? b.tint.lv : 9)) || (b.s.docsPct - a.s.docsPct));
+    const _grpHead = (gv, cnt) => { const g = _CX_DOC_GRPS.find(x => x.v === gv); return `<tr><td colspan="${CAPEX_TABLE_STEPS.length + 9}" style="padding:8px 10px;font-size:12.5px;font-weight:800;position:sticky;left:0;background:${g.bg};color:${g.color};border-top:3px solid ${g.bd};">${g.th} · ${g.zh} — ${cnt} ใบ${g.note}</td></tr>`; };
+    const _grpN = {}; _cxRows.forEach(r => { const g = _cxDocGrp(r.p); _grpN[g] = (_grpN[g] || 0) + 1; });
     // 🧮 ชิปสรุปคอขวด: ขั้นไหนขาดกี่ใบ (นับจากทั้งการ์ด ไม่ใช่ตามที่กรอง) — กดชิป = กรองขั้นนั้น, กดซ้ำ = เลิกกรอง
     const _cxChips = CAPEX_TABLE_STEPS.filter(x => x.id !== "received")
       .map(x => ({ id: x.id, label: x.h.replace(/<br>/g, " "), n: _cxAll.filter(r => !r.s.st[x.id]).length }))
@@ -25129,17 +27061,18 @@ window._showTodo = key => {
     // ลูกค้า + วันที่เข้า Capex + ขั้นทั้งหมด + คืบหน้า + ปุ่ม
     // ⚠️ 「วันที่เข้า Capex」เป็นคอลัมน์แสดงผลนอก CAPEX_TABLE_STEPS โดยตั้งใจ — ถ้าใส่เข้าลิสต์ ตัวหาร docsPct จะกลายเป็น 14
     //    ทำให้ทุกใบที่เคยครบ 100% ตกลงมาทันที · 「进Capex日期」故意不放进步骤表, 否则分母13→14, 全部单掉出100%
-    const _cxCols = CAPEX_TABLE_STEPS.length + 7;   // +负责人列 +类型列 +已选/未选列
+    const _cxCols = CAPEX_TABLE_STEPS.length + 9;   // +ชื่อสถานที่(สาขา) · 地点(分店)
     bodyHtml = c.items.length
-      ? _kb.html + `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-          <input id="capex-search" type="text" value="${escapeAttr(window._capexKw || "")}" placeholder="🔍 ค้นหา เลขที่/ลูกค้า · 搜单号/客户" oninput="window._capexSearch(this.value)" onclick="event.stopPropagation();" style="flex:1;min-width:180px;max-width:320px;font-size:12.5px;padding:6px 10px;border:1.5px solid #fcd34d;border-radius:8px;background:#fffbeb;" />
+      ? _dBar + _kb.html + `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <input id="capex-search" type="text" value="${escapeAttr(window._capexKw || "")}" placeholder="🔍 ค้นหา เลขที่/ลูกค้า/ชื่อสถานที่ · 搜单号/客户/地点" oninput="window._capexSearch(this.value)" onclick="event.stopPropagation();" style="flex:1;min-width:180px;max-width:320px;font-size:12.5px;padding:6px 10px;border:1.5px solid #fcd34d;border-radius:8px;background:#fffbeb;" />
           <div style="font-size:11.5px;color:#64748b;">${(_cxKw || _cxMiss) ? `พบ <b style="color:#b45309;">${_cxRows.length}</b>/${c.items.length} ใบ · 找到${_cxRows.length}单 · ` : ""}⬜=ยังขาด·还差 · ✅=ครบ·已好 · ${canEditCx ? "กดช่อง✅⬜สลับได้·点格子切换进度 · กรอกวันที่ในแถวได้เลย·日期直接在行里填 · " : ""}กดแถวเปิด·点行打开补件 · เรียง🔴เลยกำหนดบนสุด·超期在最上</div>
           <button onclick="event.stopPropagation();window._exportCapexAll()" style="white-space:nowrap;font-size:11.5px;padding:4px 10px;background:#fff;border:1px solid #fcd34d;color:#b45309;border-radius:6px;cursor:pointer;font-weight:700;">📤 ส่งออก Capex ทั้งหมด · 导出全部Capex(含不在720的)</button></div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:6px;"><span style="font-size:11px;color:#92400e;font-weight:700;white-space:nowrap;">🧮 คอขวด(ขั้นไหนขาดกี่ใบ กดเพื่อกรอง) · 瓶颈(点击筛选):</span>${_cxChips}</div>
         <div style="overflow:auto;max-height:72vh;border:1px solid #fde68a;border-radius:8px;"><table cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#fffbeb;">
-        ${_h("เลขที่/ลูกค้า · 单号/客户", "text-align:left;left:0;z-index:3;")}${_h(_cxFHead("a-capex", "pick", "เลือกแล้ว/ยังไม่เลือก<br>已选/未选"), "background:#f0fdfa;")}${_h(_cxFHead("a-capex", "kind", "🔧/📄 ประเภท<br>类型(ซ่อม/ปกติ)"), "background:#f0fdfa;")}${_h("👤 ผู้ดูแล<br>负责人(跟踪)")}${_h("วันที่เข้า Capex<br>进Capex日期", "background:#f5f3ff;")}${CAPEX_TABLE_STEPS.map(x => _h(x.h, "background:" + CAPEX_GRP_BG[x.g] + ";position:sticky;top:0;")).join("")}${_h("คืบหน้า<br>进度")}${_h("")}</tr></thead><tbody>` +
+        ${_h("เลขที่/ลูกค้า · 单号/客户", "text-align:left;left:0;z-index:3;")}${_h("ชื่อสถานที่ · 地点", "text-align:left;min-width:160px;")}${_h(_cxFHead("a-capex", "pick", "เลือกแล้ว/ยังไม่เลือก<br>已选/未选"), "background:#f0fdfa;")}${_h(_cxFHead("a-capex", "kind", "🔧/📄 ประเภท<br>类型(ซ่อม/ปกติ)"), "background:#f0fdfa;")}${_h("👤 ผู้ดูแล<br>负责人(跟踪)")}${_h("📁 เอกสารอยู่ที่บัญชี<br>文件在会计", "background:#ecfdf5;")}${_h("วันที่เข้า Capex<br>进Capex日期", "background:#f5f3ff;")}${CAPEX_TABLE_STEPS.map(x => _h(x.h, "background:" + CAPEX_GRP_BG[x.g] + ";position:sticky;top:0;")).join("")}${_h("คืบหน้า<br>进度")}${_h("")}</tr></thead><tbody>` +
         (_cxRows.length ? "" : `<tr><td colspan="${_cxCols}" style="padding:18px;text-align:center;color:#94a3b8;">🔍 ${_cxKw ? `ไม่พบ "${escapeHTML(window._capexKw || "")}" · 未找到 — ลองคำอื่น · 换个词试试` : "ไม่มีใบที่ตรงตัวกรอง · 没有符合筛选的单 — กดชิปซ้ำเพื่อเลิกกรอง · 再点标签取消筛选"}</td></tr>`) +
-        _cxRows.map(({ p, s, tint }) => {
+        _cxRows.map(({ p, s, tint }, _ri) => {
+          const _gv = _cxDocGrp(p), _gh = (_ri === 0 || _cxDocGrp(_cxRows[_ri - 1].p) !== _gv) ? _grpHead(_gv, _grpN[_gv]) : "";   // แถวหัวกอง · 分堆标题行
           const cell = (inner, kind, idx) => canEditCx
             ? `<td onclick="event.stopPropagation();window._capexToggleCell('${p.id}','${kind}','${idx}')" title="คลิกสลับ · 点击切换" style="text-align:center;cursor:pointer;user-select:none;">${inner}</td>`
             : `<td style="text-align:center;">${inner}</td>`;
@@ -25162,19 +27095,21 @@ window._showTodo = key => {
           };
           // ⚠ ยังไม่เลือกประเภท → ทั้งแถวเหลืองอ่อน + ขีดแดงซ้าย ให้เห็นเด่น ๆ (ช่องแรก sticky ต้องทาสีตามด้วย ไม่งั้นขาวโบ๋)
           const _kbg = _cxKindOf(p) ? "#fff" : "#fefce8";
-          return `<tr style="border-top:1px solid #fef3c7;${_cxKindOf(p) ? "" : "background:#fefce8;box-shadow:inset 3px 0 0 #dc2626;"}">
-            <td onclick="window._openJob('${p.id}')" style="padding:5px 8px;cursor:pointer;position:sticky;left:0;z-index:1;background:${_kbg};"><b>${escapeHTML(docLabel(p))}</b><br><span style="color:#64748b;font-size:11px;">${escapeHTML((p.customer || "").slice(0, 18))}</span><span id="cxre-${p.id}">${_capexReWaitHTML(s)}</span></td>
+          return _gh + `<tr style="border-top:1px solid #fef3c7;${_cxKindOf(p) ? "" : "background:#fefce8;box-shadow:inset 3px 0 0 #dc2626;"}${_gv === "acct" ? "" : "background:" + (_gv === "sent" ? "#ecfeff" : "#fffbeb") + ";"}">
+            <td onclick="window._openJob('${p.id}')" style="padding:5px 8px;cursor:pointer;position:sticky;left:0;z-index:1;background:${_kbg};"><b>${escapeHTML(docLabel(p))}</b><br><span style="color:#64748b;font-size:11px;">${escapeHTML((p.customer || "").slice(0, 18))}</span><span id="cxre-${p.id}">${_capexReWaitHTML(s)}</span>${_capexDocWaitBadge(p)}</td>
+            <td style="padding:5px 8px;min-width:160px;max-width:260px;white-space:normal;overflow-wrap:anywhere;">${escapeHTML(String(p.branch || "").trim() || "—")}</td>
             <td class="c" style="padding:4px 6px;white-space:nowrap;text-align:center;background:#f0fdfa;" onclick="event.stopPropagation();">${_cxPickCell(p)}</td>
             <td style="padding:4px 6px;white-space:nowrap;background:#f0fdfa;" onclick="event.stopPropagation();">${_cxKindCell(p)}</td>
             <td style="padding:4px 6px;white-space:nowrap;" onclick="event.stopPropagation();">${(typeof _canAssignDebtHandler === "function" && _canAssignDebtHandler())
               ? `<select onchange="event.stopPropagation();window._debtSetOrderHandler('${p.id}',this.value)" title="ผู้ติดตาม(เชื่อมกับผู้ดูแลตามงาน) · 跟踪负责人" style="font-size:11px;padding:2px 4px;border-radius:6px;font-weight:700;cursor:pointer;width:96px;max-width:96px;${_ownerSelCss(p.debtOwner || p.primaryOwner || "")}">${_debtHandlerOptions(p.debtOwner || p.primaryOwner || "")}</select>`
               : `<span style="font-size:11px;font-weight:700;color:#475569;">${escapeHTML(_ownerDispName(p.debtOwner || p.primaryOwner) || "—")}</span>`}</td>
+            <td style="padding:4px 6px;text-align:center;background:#ecfdf5;" onclick="event.stopPropagation();">${_cxDocAcctCell(p)}</td>
             ${_dcell("entryDate", "background:#f5f3ff;")}
             ${CAPEX_TABLE_STEPS.map(x => { const m = /^check([1-4])$/.exec(x.id); if (m) return cell(_ck(s.st[x.id]), "confirm", Number(m[1]) - 1); if (x.id === "dueDate" || x.id === "received") return _dcell(x.id, "background:" + CAPEX_GRP_BG[x.g] + ";"); return cell(_ck(s.st[x.id]), "file", x.id); }).join("")}
             <td id="cxpct-${p.id}" style="text-align:center;white-space:nowrap;">${_capexPctHTML(s)}</td>
-            <td style="text-align:center;white-space:nowrap;"><button onclick="event.stopPropagation();window._openWF('${p.id}','capex')" title="เช็คลิสต์เต็ม · 完整清单" style="background:#b45309;color:#fff;border:none;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:700;cursor:pointer;">📋</button> <button onclick="event.stopPropagation();window._capexFuToggle('${p.id}')" title="บันทึกการติดตาม · 跟踪记录" style="background:${_capexFuOpenId === p.id ? "#0f766e" : "#0d9488"};color:#fff;border:none;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:700;cursor:pointer;">📝${_debtFollowUps(p).length || ""}</button>${p.capexToAcct ? ` <button onclick="event.stopPropagation();window._capexToAcctToggle('${p.id}','sales')" title="ส่งกลับการ์ดฝ่ายขาย(ยังไม่มีหลักฐานที่บัญชี) · 退回业务卡(证明还没在会计)" style="background:#fff;color:#6d28d9;border:1px solid #a78bfa;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:700;cursor:pointer;">↩ ฝ่ายขาย·退业务</button>` : ""}</td>
+            <td style="text-align:center;white-space:nowrap;"><button onclick="event.stopPropagation();window._openWF('${p.id}','capex')" title="เช็คลิสต์เต็ม · 完整清单" style="background:#b45309;color:#fff;border:none;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:700;cursor:pointer;">📋</button> <button onclick="event.stopPropagation();window._capexFuToggle('${p.id}')" title="บันทึกการติดตาม · 跟踪记录" style="background:${_capexFuOpenId === p.id ? "#0f766e" : "#0d9488"};color:#fff;border:none;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:700;cursor:pointer;">📝${_debtFollowUps(p).length || ""}</button>${(canEditCx && p.capexDocAcct) ? ` <button onclick="event.stopPropagation();window._cxDocReturn('${p.id}')" title="คืนฝ่ายขาย — เอาติ๊ก「เอกสารอยู่ที่บัญชี」ออก ใบกลับไปการ์ดฝ่ายขาย · 退回业务: 取消「文件在会计」勾选, 单回业务卡" style="background:#fff;color:#b91c1c;border:1px solid #fca5a5;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:700;cursor:pointer;">↩ คืน·退回</button>` : ""}</td>
           </tr>${_capexFuOpenId === p.id ? `<tr><td colspan="${_cxCols}" style="background:#f0fdfa;border-top:1px solid #99f6e4;padding:11px 16px;" onclick="event.stopPropagation();">${_capexFuBoxHTML(p)}</td></tr>` : ""}`; }).join("") + `</tbody></table></div>
-        <div style="font-size:11px;color:#64748b;margin-top:5px;line-height:1.6;">💰 Capex ที่ยังไม่ออกใบเสร็จ <b>${c.items.length}</b> ใบ (ในนี้เอกสารยังขาด <b>${_cxAll.filter(r => r.s.docsPct < 100).length}</b> ใบ) · 未开RE的Capex ${c.items.length} 单(其中还缺文件 ${_cxAll.filter(r => r.s.docsPct < 100).length} 单)<br>🧾 <b>งานอยู่ในการ์ดนี้จนกว่าจะมีเลขที่ใบเสร็จ RE</b> — เอกสารครบ/มีวันนัดรับเงินก็ยังอยู่ · <b>开了RE(收据号)才移出本卡</b>, 文件齐/有收款日期都还留着<br>🚪 ใบที่ปิดงาน/ยกเลิกแล้วหลุดจากการ์ดเอง — รวมถึงใบที่<b>บันทึกรับเงินครบทั้งยอด</b> ระบบจะปิดงาน「รับชำระเรียบร้อย」ให้อัตโนมัติแล้วออกจากการ์ดแม้ยังไม่กรอกเลข RE · 已结案/取消的单自动移出 — 含<b>收款记满全额</b>的单(系统自动结案移出, 即使还没填RE号)<br>➡ พอกรอก「วันที่ได้รับเงิน」งานจะไปโผล่ที่การ์ด「รอออก IV · 待开IV」ให้เปิดบิลต่อ (เฉพาะใบที่ยังไม่ถึงมือบัญชี — ออก IV/BI ไปแล้วไม่ต้องไปซ้ำ) (Minor: ได้เงินก่อนค่อยออกใบกำกับ) · 填了收款日期 → 同时进「待开IV」卡(仅限还没到会计的单, 已开IV/BI的不重复进)<br>📅 ช่องวันที่ทั้ง 3 ช่อง (เข้า Capex / Due Date / วันที่ได้รับเงิน) แก้ในแถวได้เลย ไม่ต้องเปิดงาน · 三个日期都能在行里直接改<br>🎨 สีตาม Due Date: 🔴 เลยกำหนดแล้ว·已超期 · 🟠 เหลือ ≤3 วัน·剩3天内 · 🟡 เหลือ 4-7 วัน·剩4-7天 · ⚪ เกิน 7 วัน ไม่ทำสี·超过7天不上色 (กรอก Due Date ใหม่แล้วสีเปลี่ยนทันที ส่วนลำดับแถวเรียงใหม่ตอนเปิดการ์ดครั้งถัดไป · 改到期日颜色马上变, 排序下次开卡才更新)</div>`
+        ${_capexSalesOnlyHTML(c.items)}${_capexCardHelpHTML(c.items.length, _cxAll.filter(r => r.s.docsPct < 100).length)}`
       : `<div style="color:#94a3b8;font-size:13px;">— ไม่มี Capex ค้าง · 暂无 Capex 待办 —</div>`;
   } else if (c.cancelPendingList) {
     // ⏳ รอยกเลิก(รอสะสาง): กด「สะสางเสร็จ」→ ปิดงานเป็นยกเลิก หายจากการ์ด; หรือ「เลิกรอยกเลิก」กลับสู่ขั้นตอนปกติ
@@ -25391,6 +27326,13 @@ window._showTodo = key => {
     bodyHtml = `<div style="font-size:11.5px;color:#6b21a8;margin-bottom:8px;line-height:1.5;">📋 บันทึกการส่งงานให้บัญชี (ส่ง→รับ→ตีกลับ) เก็บถาวรตรวจย้อนหลังได้ · 记录每张SO交给会计的动向(送会计/接收/退回),永久保留供日后查</div>
       <div style="font-size:12px;font-weight:800;color:#9333ea;margin:4px 0 6px;">⏳ กำลังรอบัญชีรับ · 当前待会计接收 (${c.items.length})</div>${_pendHtml}
       <div style="font-size:12px;font-weight:800;color:#475569;margin:4px 0 6px;">🗂 ประวัติการส่งงานทั้งหมด · 全部交接历史 (${_allHo.length})</div>${window._listSearchBox('handoff', '🔍 ค้นหา SO/ลูกค้า · 搜 SO/客户')}${_histHtml}`;
+  } else if (c.outsourceRouteReview) {
+    const rows = [];
+    for (const p of c.items) (p.qtItems || []).forEach((it, idx) => {
+      if (!it.outsource?.active) return;
+      rows.push(`<tr><td>${escapeHTML(docLabel(p))}</td><td>${escapeHTML(it.desc || it.productName || "")}</td><td>${escapeHTML(it.size || "")}</td><td>${escapeHTML(it.outsource.subName || "")}</td><td>${_osRerouteButton(p, it, idx)}</td></tr>`);
+    });
+    bodyHtml = `<p>เปลี่ยนเฉพาะรายการเดิม ไม่เปิด SO ใหม่ · 仅改明细，不重开订单。รายการที่มีประวัติจ่ายห้ามเปลี่ยน</p><table class="data-table"><thead><tr><th>SO</th><th>รายการ·项目</th><th>ขนาด·尺寸</th><th>ร้าน·供应商</th><th>จัดการ·操作</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
   } else if (c.outsourceDesign) {
     // 🎨 外包路1: 设计出真正打印图+尺寸→发分包商→转采购付款 (owner 2026-10-06, 仅设计部/admin 可操作)
     const canDo = permIsAdmin() || _inDept("ฝ่ายออกแบบ") || (typeof permHasPerms === "function" && !permHasPerms());
@@ -25405,7 +27347,7 @@ window._showTodo = key => {
           <td style="padding:6px 8px;white-space:nowrap;">${canDo ? `<select onchange="window._osPickSub('${p.id}',${idx},this.value)" style="font-size:12px;padding:4px 6px;border:1.5px solid ${(o.subId || o.subName) ? "#86efac" : "#fca5a5"};border-radius:6px;background:#fff;max-width:170px;"><option value="">— เลือกผู้รับเหมา·选分包商 —</option>${(subcontractors || []).map(s => `<option value="${escapeAttr(s.id)}" ${o.subId === s.id ? "selected" : ""}>${escapeHTML(s.name || "")}</option>`).join("")}<option value="__new">✏️ พิมพ์เอง·手输新</option></select>${(o.subName && !o.subId) ? `<div style="font-size:11px;color:#166534;font-weight:700;">✓ ${escapeHTML(o.subName)}</div>` : ""}` : `<span style="font-size:12px;font-weight:700;color:#b45309;">📦 ${escapeHTML(o.subName || "—")}</span>`}</td>
           <td style="padding:6px 8px;white-space:nowrap;">${pu ? `<a href="${escapeAttr(pu)}" target="_blank" rel="noopener" style="color:#166534;font-weight:700;font-size:11.5px;">👁 ดูไฟล์·看图</a>` : `<span style="color:#dc2626;font-size:11px;font-weight:700;">⚠ ยังไม่มีไฟล์·无图</span>`}${canDo ? `<br><button type="button" onclick="window._osUploadPrint('${p.id}',${idx})" style="font-size:10.5px;padding:2px 8px;margin-top:3px;border:1px solid #7dd3fc;background:#f0f9ff;color:#0369a1;border-radius:5px;cursor:pointer;font-weight:700;">📤 ${pu ? "เปลี่ยนไฟล์·换图" : "อัปโหลดไฟล์พิมพ์·传打印图"}</button>` : ""}</td>
           <td style="padding:6px 8px;"><input ${canDo ? "" : "disabled"} value="${escapeAttr(o.printSize || "")}" onchange="window._osSetPrintSize('${p.id}',${idx},this.value)" placeholder="ขนาดพิมพ์จริง·实际打印尺寸" style="width:160px;font-size:12px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:5px;" /></td>
-          <td style="padding:6px 8px;white-space:nowrap;">${canDo ? `<button class="btn-primary" style="font-size:11.5px;padding:4px 11px;background:#0d9488;border-color:#0d9488;" onclick="window._osSendToSub('${p.id}',${idx})">✅ ส่งผู้รับเหมาแล้ว·已发分包</button>` : `<span style="color:#94a3b8;font-size:11px;">รอฝ่ายออกแบบ·待设计</span>`}</td>
+          <td style="padding:6px 8px;white-space:nowrap;">${canDo ? `<button class="btn-primary" style="font-size:11.5px;padding:4px 11px;background:#0d9488;border-color:#0d9488;" onclick="window._osSendToSub('${p.id}',${idx})">✅ ส่งผู้รับเหมาแล้ว·已发分包</button>` : `<span style="color:#94a3b8;font-size:11px;">รอฝ่ายออกแบบ·待设计</span>`}<br>${_osRerouteButton(p, it, idx)}</td>
         </tr>`);
       });
     });
@@ -25436,7 +27378,7 @@ window._showTodo = key => {
           <td style="padding:6px 8px;font-size:11px;white-space:nowrap;color:#b45309;font-weight:700;">${routeTxt}</td>
           <td style="padding:6px 8px;white-space:nowrap;">${subSel}</td>
           <td style="padding:6px 8px;white-space:nowrap;text-align:right;"><input type="number" step="any" min="0" ${canDo ? "" : "readonly"} value="${escapeAttr(amount || "")}" onchange="window._osSetPurchAmount('${p.id}',${idx},this.value)" placeholder="金额·ราคา" style="width:92px;font-size:12px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:5px;text-align:right;" />${paid > 0 ? `<div style="font-size:10px;color:#16a34a;font-weight:700;">จ่าย·已付 ฿${paid.toLocaleString()} · เหลือ·剩 ฿${remain.toLocaleString()}</div>` : ""}</td>
-          <td style="padding:6px 8px;white-space:nowrap;">${canDo ? (o.paid ? `<span style="font-size:11px;color:#16a34a;font-weight:700;">✅ จ่ายครบ·付清${o.lastPS ? "<br><span style='color:#0369a1;'>PS " + escapeHTML(o.lastPS) + "</span>" : ""}</span>` : `<button type="button" onclick="window._osPayOne('${p.id}',${idx})" style="font-size:11px;padding:4px 11px;border:1px solid #67e8f9;background:#ecfeff;color:#0e7490;border-radius:6px;cursor:pointer;font-weight:700;">💰 จ่าย·分期付</button>`) : ""}</td>
+          <td style="padding:6px 8px;white-space:nowrap;">${canDo ? (o.paid ? `<span style="font-size:11px;color:#16a34a;font-weight:700;">✅ จ่ายครบ·付清${o.lastPS ? "<br><span style='color:#0369a1;'>PS " + escapeHTML(o.lastPS) + "</span>" : ""}</span>` : `<button type="button" onclick="window._osPayOne('${p.id}',${idx})" style="font-size:11px;padding:4px 11px;border:1px solid #67e8f9;background:#ecfeff;color:#0e7490;border-radius:6px;cursor:pointer;font-weight:700;">💰 จ่าย·分期付</button>`) : ""}<br>${_osRerouteButton(p, it, idx)}</td>
         </tr>`);
       });
     });
@@ -25569,24 +27511,51 @@ window._showTodo = key => {
       ${_cw.length > 20 ? `<div style="font-size:11px;color:#7f1d1d;margin-top:3px;">…และอีก ${_cw.length - 20} ใบ · 还有${_cw.length - 20}单</div>` : ""}
       <div style="font-size:11px;color:#7f1d1d;margin-top:6px;">งานพวกนี้ยังไม่เข้าคิวจัดช่าง จนกว่าฝ่ายผลิตจะกดเลือก 🏢/🚚 · 生产部没指定前不会进排师傅队列</div>
     </div>` : "";
-    bodyHtml = _crewWaitHTML + (c.items.length
+    // 🔌 กล่องเตือน「ร้อยสายไฟ ยังไม่ได้ใส่ค่าช่าง」— ฝ่ายขายติ๊กไว้ตอนเปิดงาน → จัดซื้อใส่ค่าช่างร้อยสายไฟ หรือกด「ร้อยเอง ไม่มีค่า」(อัง 2026-11-24)
+    const _ww = Array.isArray(c.wiringWait) ? c.wiringWait : [];
+    const _canW = typeof canAssignInstaller === "function" && canAssignInstaller();
+    const _wBtn = "font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;cursor:pointer;white-space:nowrap;margin-left:6px;";
+    const _wiringWaitHTML = _ww.length ? `<div style="margin-bottom:11px;padding:9px 12px;background:#f0fdfa;border:1.5px dashed #5eead4;border-radius:9px;">
+      <div style="font-size:12px;font-weight:800;color:#0f766e;margin-bottom:5px;">🔌 ร้อยสายไฟ ยังไม่ได้ใส่ค่าช่าง · 留电线·还没填师傅费 (${_ww.length} ใบ·单)</div>
+      ${_ww.slice(0, 20).map(p => {
+        const _wd = _wiringDone(p);
+        return `<div style="font-size:12px;color:#134e4a;padding:3px 0;display:flex;align-items:center;flex-wrap:wrap;gap:2px;"><span style="cursor:pointer;" onclick="window._openJob('${p.id}')"><b style="text-decoration:underline;">${escapeHTML(docLabel(p))}</b> · ${escapeHTML(String(p.customer || "").slice(0, 22))}</span>${_wd ? `<span style="font-size:10.5px;font-weight:700;color:#166534;background:#dcfce7;border-radius:5px;padding:0 6px;margin-left:6px;">✓ ร้อยสายไฟเสร็จแล้ว·已留电线</span>` : ""}${_canW ? `<button type="button" onclick="event.stopPropagation();window._openInstTechs('${p.id}','pu-toassign',{addWiring:true})" style="${_wBtn}border:1px solid #5eead4;background:#fff;color:#0f766e;">➕ ใส่ค่าร้อยสายไฟ·填费</button><button type="button" onclick="event.stopPropagation();window._wiringNoFee('${p.id}')" style="${_wBtn}border:1px solid #cbd5e1;background:#fff;color:#475569;">👷 ร้อยเอง ไม่มีค่า·自己人</button>` : ""}</div>`;
+      }).join("")}
+      ${_ww.length > 20 ? `<div style="font-size:11px;color:#134e4a;margin-top:3px;">…และอีก ${_ww.length - 20} ใบ · 还有${_ww.length - 20}单</div>` : ""}
+      <div style="font-size:11px;color:#134e4a;margin-top:6px;">ฝ่ายขายติ๊ก「ต้องร้อยสายไฟก่อนติดตั้ง」ไว้ · ใส่แถวช่างแล้วเลือก「ค่านี้ของรอบไหน」= ร้อยสายไฟ ค่านี้จะไปการ์ดสรุปจ่ายทันทีที่ร้อยสายไฟเสร็จ · 业务勾了留电线; 加一行师傅并选「属于留电线那次」, 留电线做完就进周结算</div>
+    </div>` : "";
+    const waitingRounds = (c.roundWait || []).flatMap(p => _purchRoundQueue(p, c.key)
+      .map(r => _purchRoundRowHTML(p, r, c.key, canAsg, _fkw))).join("");
+    bodyHtml = _crewWaitHTML + _wiringWaitHTML + (c.items.length || waitingRounds.length
       ? `<div style="font-size:11.5px;color:#9a3412;margin-bottom:6px;">👉 点行打开排师傅/填安装价 · กดเปิดเพื่อจัดช่าง</div>${window._listSearchBox('instlist','🔍 ค้นหา SO/ลูกค้า/ผู้ดูแล/ช่าง · 搜 SO/客户/负责人/师傅')}<div style="overflow:auto;max-height:72vh;border:1px solid #fed7aa;border-radius:8px;"><table cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr style="background:#fff7ed;">${_h("SO · SO号")}${_h("ลูกค้า · 客户")}${_h("ผู้ดูแล · 负责人")}${_h("ช่าง·师傅")}${_h("📞 เบอร์·电话")}${_h("📅 วันติดตั้ง·安装日期")}${_h("สถานะ·状态")}</tr></thead><tbody>` +
-        c.items.map(p => {
+        waitingRounds + c.items.map(p => {
           const inst = _installerById(p.installerId); const nm = inst?.name || p.installerName || "";
           const installed = !!p.stages?.STEP?.installApproved;
-          const asgN = _instAssigns(p).length;   // 👷 จำนวนช่างที่จัดแล้ว (นับ installAssignments) · 已排师傅数
+          const asgN = _instAssigns(p).filter(a => _assignmentRoundSeq(a) === 1).length;   // 👷 จำนวนช่างที่จัดแล้ว (นับ installAssignments) · 已排师傅数
           const _hay = [docLabel(p), p.customer, p.primaryOwner, nm].filter(Boolean).join(" ");
           const _hit = !_fkw || _hay.toLowerCase().includes(_fkw);
-          return `<tr onclick="window._openJob('${p.id}')" data-lk="instlist" data-hay="${escapeAttr(_hay)}" style="cursor:pointer;border-top:1px solid #ffedd5;${_fkw ? (_hit ? "background:#fffbeb;" : "display:none;") : ""}">
-            <td style="padding:6px 9px;white-space:nowrap;"><b>${escapeHTML(docLabel(p))}</b></td>
+          return `<tr data-visit-so="${escapeAttr(p.id)}" data-visit-no="${_visitNumber(p, 1)}" onclick="window._openJob('${p.id}')" data-lk="instlist" data-hay="${escapeAttr(_hay)}" style="cursor:pointer;border-top:1px solid #ffedd5;${_fkw ? (_hit ? "background:#fffbeb;" : "display:none;") : ""}">
+            <td style="padding:6px 9px;white-space:nowrap;"><b>${escapeHTML(docLabel(p))} · รอบ ${_visitNumber(p, 1)}</b></td>
             <td style="padding:6px 9px;">${escapeHTML((p.customer || "").slice(0, 20))}</td>
             <td style="padding:6px 9px;white-space:nowrap;">${escapeHTML(p.primaryOwner || "")}</td>
-            <td style="padding:6px 9px;white-space:nowrap;">${nm ? `<b style="color:#166534;">${escapeHTML(nm)}</b>` : `<span style="color:#dc2626;font-weight:700;">รอจัด·待排</span>`}${_instAssigns(p).some(a => a.free) ? ` <span style="display:inline-block;font-size:9.5px;font-weight:800;color:#0f766e;background:#ccfbf1;border:1px solid #5eead4;border-radius:5px;padding:0 5px;" title="ช่างซ่อมงานตัวเอง/เคลม ไม่คิดเงิน · 免费(自己返修)">🆓 ฟรี·免费</span>` : ""}${_sharedCostTag(p)}${canAsg ? `<br><button type="button" onclick="event.stopPropagation();window._openInstTechs('${p.id}','${c.key}')" style="margin-top:4px;font-size:11px;padding:3px 8px;border:1px solid #c4b5fd;background:#faf5ff;color:#6d28d9;border-radius:6px;cursor:pointer;font-weight:700;">✏️ เพิ่ม/แก้ช่าง·加改师傅${asgN ? ` (${asgN})` : ""}</button>` : ""}</td>
+            <td style="padding:6px 9px;white-space:nowrap;">${nm ? `<b style="color:#166534;">${escapeHTML(nm)}</b>` : `<span style="color:#dc2626;font-weight:700;">รอจัด·待排</span>`}${_instAssigns(p).some(a => a.free) ? ` <span style="display:inline-block;font-size:9.5px;font-weight:800;color:#0f766e;background:#ccfbf1;border:1px solid #5eead4;border-radius:5px;padding:0 5px;" title="ช่างซ่อมงานตัวเอง/เคลม ไม่คิดเงิน · 免费(自己返修)">🆓 ฟรี·免费</span>` : ""}${_sharedCostTag(p)}${canAsg ? `<br><button type="button" onclick="event.stopPropagation();window._openInstTechs('${p.id}','${c.key}',{roundSeq:1})" style="margin-top:4px;font-size:11px;padding:3px 8px;border:1px solid #c4b5fd;background:#faf5ff;color:#6d28d9;border-radius:6px;cursor:pointer;font-weight:700;">✏️ เพิ่ม/แก้ช่าง·加改师傅${asgN ? ` (${asgN})` : ""}</button>` : ""}</td>
             <td style="padding:6px 9px;white-space:nowrap;">${escapeHTML(inst?.phone || "")}</td>
-            <td style="padding:6px 9px;white-space:nowrap;"><span style="font-weight:600;color:#166534;" title="安装日期(第1次)">${p.installDate ? displayDate(p.installDate) : `<span style="color:#cbd5e1;">—</span>`}</span>${_instDatesHTML(p)}</td>
+            <td style="padding:6px 9px;white-space:nowrap;"><span style="font-weight:600;color:#166534;" title="安装日期(第1次)">${p.installDate ? displayDate(p.installDate) : `<span style="color:#cbd5e1;">—</span>`}</span>${c.key === "pu-datealert" ? _instDatesHTML(p) : ""}</td>
             <td style="padding:6px 9px;white-space:nowrap;">${installed ? `<span style="color:#16a34a;font-weight:700;">✅ ติดตั้งแล้ว·已装</span>` : (nm ? `<span style="color:#2563eb;">รอติดตั้ง·待安装</span>` : `<span style="color:#ea580c;">รอจัดช่าง·待排师傅</span>`)}${(c.key === "pu-assigned" && _canInstPay && !installed) ? _instAssigns(p).filter(a => _instPayable(a) && !a.free && !a.paid).map(a => `<div class="amt-keep" style="margin-top:4px;"><button type="button" onclick="event.stopPropagation();window._payInstallerOne('${p.id}','${escapeAttr(a.id || "0")}')" title="付订金(装前): 最多50%·不用安装照; 付清尾款要装完有照 · มัดจำก่อนติดตั้ง ≤50% ไม่ต้องมีรูป" style="font-size:10.5px;padding:2px 9px;border:1px solid #67e8f9;background:#ecfeff;color:#0e7490;border-radius:5px;cursor:pointer;font-weight:700;white-space:nowrap;">💰 มัดจำ·付订金(≤50%)</button>${_instPaidAmt(a) > 0 ? `<div style="font-size:9.5px;color:#16a34a;font-weight:700;margin-top:2px;">จ่ายแล้ว·已付 ฿${_instPaidAmt(a).toLocaleString()} · เหลือ·剩 ฿${_instRemain(a).toLocaleString()}</div>` : ""}${_instEditDepBtn(p, a)}</div>`).join("") : ""}</td>
           </tr>`; }).join("") + `</tbody></table></div>`
       : `<div style="color:#94a3b8;font-size:13px;">— ไม่มีงาน · 暂无 —</div>`);
+    // Keep visits of the same SO together and ordered, including the legacy main row.
+    const visitDOM = document.createElement("div"); visitDOM.innerHTML = bodyHtml;
+    visitDOM.querySelectorAll("tbody").forEach(tbody => {
+      const groups = new Map();
+      [...tbody.children].forEach(row => {
+        const key = row.dataset.visitSo || Symbol();
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(row);
+      });
+      groups.forEach(rows => rows.sort((a, b) => (Number(a.dataset.visitNo) || Number.MAX_SAFE_INTEGER) - (Number(b.dataset.visitNo) || Number.MAX_SAFE_INTEGER)).forEach(row => tbody.appendChild(row)));
+    });
+    bodyHtml = visitDOM.innerHTML;
   } else if (c.installFill) {
     // 🧾 采购: 填安装费用+资料 (列表页, 一行行直接填) — 仅采购/admin 可编辑
     const canEdit = canAssignInstaller();
@@ -25613,6 +27582,9 @@ window._showTodo = key => {
           <td style="padding:5px 8px;white-space:nowrap;">${canEdit ? `<button class="btn-primary" style="font-size:11px;padding:3px 9px;background:#7c3aed;border-color:#7c3aed;" onclick="window._saveInstallFill('${p.id}')">💾 บันทึก·存</button><button type="button" onclick="window._fillMarkNoFee('${p.id}')" title="ช่างหงต๋าทำเอง ไม่มีค่าติดตั้งจ่ายภายนอก → เอาออกจากรายการนี้ · 自装无外付安装费→移出列表" style="font-size:10.5px;padding:3px 7px;border:1px solid #cbd5e1;background:#f8fafc;color:#475569;border-radius:6px;cursor:pointer;margin-left:4px;">🏠 ช่างหงต๋า·自装</button>` : ""}</td>
         </tr>`; }).join("") + `</tbody></table></div>`
       : `<div style="color:#94a3b8;font-size:13px;">— ไม่มีงานติดตั้ง · 暂无安装单 —</div>`;
+    const roundRows = (c.roundWait || []).flatMap(p => _purchRoundQueue(p, "pu-fill").map(r => _purchRoundRowHTML(p, r, "pu-fill", canEdit, _fkw))).join("");
+    if (roundRows && !c.items.length) bodyHtml = `<input type="text" value="${escapeAttr(window._fillKw || "")}" placeholder="ค้นหา SO / รอบ / ช่าง" oninput="window._fillSearch(this.value)" />`;
+    if (roundRows) bodyHtml += `<h4>รอบที่เสร็จ รอกรอกค่าจ้าง·进场待填费</h4><table><thead><tr><th>SO / รอบ</th><th>ลูกค้า</th><th>ผู้ดูแล</th><th>ช่าง</th><th>โทร</th><th>วันที่</th><th>สถานะ / รูป</th></tr></thead><tbody>${roundRows}</tbody></table>`;
   } else if (c.closedUnpaidList) {
     // 🔴 客户已结案·师傅还没付 — 提醒卡(别忘付师傅) · owner 2026-09-17: 两路独立, 收客户钱结案了也要继续盯师傅款
     window._listSearchCfg.cxunpaid = { selector: 'tr[data-lk="cxunpaid"]' };
@@ -25630,7 +27602,7 @@ window._showTodo = key => {
           const _hay = [docLabel(p), p.customer, nm].filter(Boolean).join(" ");
           const _hit = !_fkw || _hay.toLowerCase().includes(_fkw);
           return `<tr data-lk="cxunpaid" data-hay="${escapeAttr(_hay)}" onclick="window._openJob('${p.id}')" style="cursor:pointer;border-top:1px solid #fee2e2;${_fkw ? (_hit ? "background:#fffbeb;" : "display:none;") : ""}">
-            <td style="padding:5px 9px;white-space:nowrap;"><b style="color:#1d4ed8;text-decoration:underline;">${escapeHTML(docLabel(p))}</b></td>${_instRRTd(p, a)}${_instPSTd(p, a)}
+            <td style="padding:5px 9px;white-space:nowrap;"><b style="color:#1d4ed8;text-decoration:underline;">${escapeHTML(docLabel(p))}</b> · รอบ ${_visitNumber(p, _assignmentRoundSeq(a))}</td>${_instRRTd(p, a)}${_instPSTd(p, a)}
             <td style="padding:5px 9px;">${escapeHTML(String(p.customer || "").slice(0, 20))}</td>
             <td style="padding:5px 9px;white-space:nowrap;">👷 ${escapeHTML(String(nm).slice(0, 20))}</td>
             <td style="padding:5px 9px;text-align:right;font-weight:700;color:#dc2626;white-space:nowrap;">฿${_instRemain(a).toLocaleString()}${_instPaidAmt(a) > 0 ? `<div style="font-size:9.5px;font-weight:600;color:#16a34a;">จ่ายมัดจำแล้ว·已付 ฿${_instPaidAmt(a).toLocaleString()} / รวม·应付 ฿${_instAsgAmt(a).toLocaleString()}</div>` : ""}</td>
@@ -25655,7 +27627,7 @@ window._showTodo = key => {
         <div style="overflow:auto;max-height:72vh;border:1px solid #86efac;border-radius:8px;"><table cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr style="background:#f0fdf4;">${_h("SO·单号")}${_h("📄 RR")}${_h("ลูกค้า·客户")}${_h("ช่าง·师傅")}${_h("จ่ายแล้ว·付款金额")}${_h("💳 PS号")}${_h("วันจ่าย·付款日期")}${_h("🧾 凭证号")}${_h("บันทึกโดย·登记人")}</tr></thead><tbody>` +
         rowsData.map(({ p, a }) => {
           const nm = a.installerName || ((typeof _installerById === "function" ? _installerById(a.installerId) : null) || {}).name || "";
-          const ps = String(a.paidPS || p.installPaidPS || "").trim();
+          const ps = _instAsgPS(p, a);
           const _hay = [docLabel(p), p.customer, nm, ps].filter(Boolean).join(" ");
           const _hit = !_fkw || _hay.toLowerCase().includes(_fkw);
           return `<tr data-lk="paidlist" data-hay="${escapeAttr(_hay)}" onclick="window._openJob('${p.id}')" style="cursor:pointer;border-top:1px solid #dcfce7;${_fkw ? (_hit ? "background:#fffbeb;" : "display:none;") : ""}">
@@ -25719,19 +27691,18 @@ window._showTodo = key => {
     const blocks = Object.entries(byInst).map(([iid, list]) => {
       const inst = (iid.startsWith("__noid__") || typeof _installerById !== "function") ? null : _installerById(iid);
       const nm = inst?.name || list[0].a.installerName || (iid.startsWith("__noid__") ? iid.slice(8) : iid);
-      const _dmgSd = settle ? _dmgPendingForInst(iid) : null;   // 🛠 这个师傅有没有待扣损坏款
       const tot = list.reduce((s, x) => s + _instRemain(x.a), 0);   // 💰 ยอดคงค้างจริง = 应付 − จ่ายไปแล้ว (เดิมใช้ยอดเต็ม → ใบที่จ่ายมัดจำ 50% แล้วโชว์เต็ม 200% จ่ายซ้ำได้) (owner 2026-10-25)
-      const noPhotoN = settle ? list.filter(x => !_hasInstallPhotoForPayment(x.p)).length : 0;   // 📸 缺安装照(不能交会计); 用付款版(含SS/photoUrl, 不误判SS单无图) owner 2026-10-24
+      const noPhotoN = settle ? list.filter(x => !_hasInstallPhotoForPayment(x.p, x.a)).length : 0;   // 📸 缺安装照(不能交会计); 用付款版(含SS/photoUrl, 不误判SS单无图) owner 2026-10-24
       // 📤 采购交会计日期(待付侧, 显示在师傅头部, 收起也看得到) — 不同批可能多个日期 (owner 2026-09-26)
       const _setDates = !settle ? [...new Set(list.map(x => String(x.a.settledAt || "").slice(0, 10)).filter(Boolean))].sort() : [];
       const _setDateTag = _setDates.length ? `<span title="วันที่จัดซื้อส่งบัญชี · 采购交会计的日期" style="color:#0891b2;font-weight:800;font-size:11.5px;background:#ecfeff;border:1px solid #a5f3fc;border-radius:6px;padding:2px 8px;white-space:nowrap;">📤 ส่งบัญชี·交会计 ${escapeHTML(_setDates[_setDates.length - 1])}${_setDates.length > 1 ? " +" + (_setDates.length - 1) : ""}</span>` : "";
-      const rows = list.map(({ p, a }) => { const okPhoto = _hasInstallPhotoForPayment(p); const installPics = (p.orderType === "SS") ? _sitePhotoUrls(p) : _installPhotoUrls(p); const soTot = _instSoTotal(p); const _sk = p.id + ":" + (a.id || "0");
+      const rows = list.map(({ p, a }) => { const okPhoto = _hasInstallPhotoForPayment(p, a); const installPics = _assignmentPhotos(p, a); const seq = _assignmentRoundSeq(a); const visitDate = _assignmentVisitDate(p, a); const soTot = _instSoTotal(p); const _sk = p.id + ":" + (a.id || "0");
         const _rrpsHtml = _instRRPSHtml(p, a);   /* 📄 RR号输入+PS显示 owner 2026-10-06 */ const _hay = [docLabel(p), p.customer, nm, a.installerName].filter(Boolean).join(" "); const _hit = !_fkw || _hay.toLowerCase().includes(_fkw); return `<tr data-lk="settle" data-hay="${escapeAttr(_hay)}" style="border-top:1px solid #f1f5f9;${settle && !okPhoto ? "background:#fef2f2;" : ""}${_fkw ? (_hit ? "background:#fffbeb;" : "display:none;") : ""}">
         <td style="padding:4px 6px;text-align:center;"><input type="checkbox" class="settle-chk" data-iid="${escapeAttr(iid)}" data-sk="${escapeAttr(_sk)}" onclick="event.stopPropagation()" style="width:15px;height:15px;cursor:pointer;" /></td>
-        <td style="padding:4px 8px;white-space:nowrap;"><b>${escapeHTML(docLabel(p))}</b>${a.fromRound ? `<span title="${escapeAttr("ครั้งที่ " + a.roundSeq + (a.roundNote ? " · " + a.roundNote : "") + " · 第" + a.roundSeq + "次进场收费(非首装)")}" style="display:inline-block;margin-left:5px;font-size:9.5px;font-weight:800;color:#6d28d9;background:#f3e8ff;border:1px solid #d8b4fe;border-radius:5px;padding:0 5px;white-space:nowrap;">🔁 ครั้งที่${a.roundSeq}·第${a.roundSeq}次</span>` : ""}${(settle && canDo) ? `<button type="button" onclick="event.stopPropagation();window._openInstTechs('${p.id}')" title="改安装师傅/安装费·แก้ช่าง/ค่าติดตั้ง" style="margin-left:6px;font-size:10.5px;padding:1px 6px;border:1px solid #c4b5fd;background:#faf5ff;color:#6d28d9;border-radius:5px;cursor:pointer;font-weight:700;">✏️ 改师傅/费</button>` : ""}${(!settle && (permIsAdmin() || (typeof isPaulApprover === "function" && isPaulApprover()) || (typeof canAssignInstaller === "function" && canAssignInstaller()))) ? `<button type="button" onclick="event.stopPropagation();window._unsettleOrder('${p.id}','${escapeAttr(a.id || "0")}')" title="退回上一步: 撤回这一笔交会计→回到周结算(还没付才能退)·ถอนคืนรายการนี้กลับไปสรุปจ่าย" style="margin-left:6px;font-size:10.5px;padding:1px 6px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;border-radius:5px;cursor:pointer;font-weight:700;">↩ ถอนคืน·退回上一步</button>` : ""}</td>${_instRRTd(p, a)}${_instPSTd(p, a)}
-        <td style="padding:4px 8px;white-space:nowrap;">${(() => { const _no = _prodDoneNo(p); return _no ? `<span style="font-size:11px;font-weight:800;color:#0369a1;background:#e0f2fe;border-radius:5px;padding:1px 6px;">${escapeHTML(_no)}</span>` : (_payNeedsProdNo(p) ? `<span style="font-size:10.5px;font-weight:800;color:#dc2626;background:#fef2f2;border:1px solid #fca5a5;border-radius:5px;padding:1px 6px;white-space:nowrap;">⛔ ไม่มีเลขผลิต·缺生产号</span>` : `<span style="color:#94a3b8;font-size:11px;">— (ข้ามผลิต·跳过生产)</span>`); })()}</td>
+        <td style="padding:4px 8px;white-space:nowrap;"><b>${escapeHTML(docLabel(p))}</b> · รอบ ${_visitNumber(p, seq)}${(settle && canDo) ? `<button type="button" onclick="event.stopPropagation();window._openInstTechs('${p.id}')" title="改安装师傅/安装费·แก้ช่าง/ค่าติดตั้ง" style="margin-left:6px;font-size:10.5px;padding:1px 6px;border:1px solid #c4b5fd;background:#faf5ff;color:#6d28d9;border-radius:5px;cursor:pointer;font-weight:700;">✏️ 改师傅/费</button>` : ""}${(!settle && (permIsAdmin() || (typeof isPaulApprover === "function" && isPaulApprover()) || (typeof canAssignInstaller === "function" && canAssignInstaller()))) ? `<button type="button" onclick="event.stopPropagation();window._unsettleOrder('${p.id}','${escapeAttr(a.id || "0")}')" title="退回上一步: 撤回这一笔交会计→回到周结算(还没付才能退)·ถอนคืนรายการนี้กลับไปสรุปจ่าย" style="margin-left:6px;font-size:10.5px;padding:1px 6px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;border-radius:5px;cursor:pointer;font-weight:700;">↩ ถอนคืน·退回上一步</button>` : ""}${settle && a.id ? _dmgRowActions(p, a, canDo) : ""}</td>${_instRRTd(p, a)}${_instPSTd(p, a)}
+        <td style="padding:4px 8px;white-space:nowrap;">${(() => { if (_completedWiringFee(p, a)) return "🔌 งานร้อยสายไฟ·留电线"; const _no = _prodDoneNo(p); return _no ? `<span style="font-size:11px;font-weight:800;color:#0369a1;background:#e0f2fe;border-radius:5px;padding:1px 6px;">${escapeHTML(_no)}</span>` : (_payNeedsProdNo(p) ? `<span style="font-size:10.5px;font-weight:800;color:#dc2626;background:#fef2f2;border:1px solid #fca5a5;border-radius:5px;padding:1px 6px;white-space:nowrap;">⛔ ไม่มีเลขผลิต·缺生产号</span>` : `<span style="color:#94a3b8;font-size:11px;">— (ข้ามผลิต·跳过生产)</span>`); })()}</td>
         <td style="padding:4px 8px;">${escapeHTML((p.customer || "").slice(0, 18))}</td>
-        <td style="padding:4px 8px;white-space:nowrap;">${(p.installDate || "").slice(0, 10) || "—"}</td>
+        <td style="padding:4px 8px;white-space:nowrap;">${escapeHTML((visitDate || "").slice(0, 10)) || "—"}</td>
         <td style="padding:4px 8px;text-align:right;">฿${(Number(a.price) || 0).toLocaleString()}</td>
         <td style="padding:4px 8px;text-align:right;color:#64748b;white-space:nowrap;">฿${(Number(a.extraCost) || 0).toLocaleString()}</td>
         <td style="padding:4px 8px;text-align:right;white-space:nowrap;">${Number(a.discount) > 0 ? `<span style="text-decoration:line-through;color:#cbd5e1;font-size:10px;">฿${_instBaseAmt(a).toLocaleString()}</span> ` : ""}<span style="font-weight:700;color:#b45309;">฿${_instAsgAmt(a).toLocaleString()}</span>${Number(a.discount) > 0 ? `<br><span title="${escapeAttr(a.discountReason || "")}" style="font-size:9.5px;color:#dc2626;">➖ลด ฿${(Number(a.discount) || 0).toLocaleString()}${a.discountReason ? " · " + escapeHTML(String(a.discountReason).slice(0, 16)) : ""}</span>` : ""}${(_instPaidAmt(a) > 0) ? `<br><span style="font-size:9.5px;color:#16a34a;font-weight:700;">จ่ายแล้ว·已付 ฿${_instPaidAmt(a).toLocaleString()} · เหลือ·剩 ฿${_instRemain(a).toLocaleString()}</span>${(Array.isArray(a.payments) && a.payments.length) ? a.payments.map((pm, i) => `<br><span style="font-size:9px;color:#64748b;">งวด${i + 1}·第${i + 1}期 ฿${(Number(pm.amt) || 0).toLocaleString()}${pm.ps ? " · PS" + escapeHTML(String(pm.ps)) : ""}${pm.at ? " · " + String(pm.at).slice(0, 10) : ""}</span>`).join("") : ""}` : ""}${_instEditDepBtn(p, a)}${(settle && canDo && !a.free && !(_instPaidAmt(a) > 0)) ? `<br><button type="button" onclick="event.stopPropagation();window._instSetDiscount('${p.id}','${escapeAttr(a.id || "0")}')" style="font-size:9.5px;padding:0 6px;border:1px solid #fca5a5;background:#fff5f5;color:#b91c1c;border-radius:4px;cursor:pointer;font-weight:700;margin-top:2px;">➖ 减价·ลดราคา</button>` : ""}</td>
@@ -25748,7 +27719,6 @@ window._showTodo = key => {
           <span onclick="var bd=this.closest('.settle-block').querySelector('.settle-body');if(bd){var op=bd.style.display!=='none';bd.style.display=op?'none':'';this.querySelector('.settle-caret').textContent=op?'▸':'▾';}" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;" title="展开/收起·กาง/พับ"><span class="settle-caret" style="font-size:11px;color:#92400e;">▸</span><b style="color:#92400e;">👷 ${escapeHTML(nm)}</b></span><span style="color:#64748b;font-size:12px;">${escapeHTML(inst?.phone || "")}</span>
           <span style="margin-left:auto;color:#b45309;font-weight:700;">รวม·共 ${list.length} ใบ·单 — ฿${tot.toLocaleString()}</span>${_setDateTag}${noPhotoN ? `<span title="มัดจำส่งบัญชี/จ่ายได้เลย; ตอนจ่ายงวดสุดท้าย(ให้ครบ)ถึงต้องมีรูป · 订金可先交会计/先付, 付清尾款才要安装照" style="color:#b45309;font-weight:700;font-size:11.5px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:2px 8px;">📸 ${noPhotoN} ใบยังไม่มีรูป (งวดสุดท้ายต้องมี) · ${noPhotoN}单还没安装照(付清尾款要补)</span>` : ""}${btn}<button type="button" onclick="window._instVoucher('${escapeAttr(iid)}','print')" title="生成系统付款凭证(带系统号)·可打印" style="font-size:12px;padding:4px 10px;background:#fff;color:#0d9488;border:1px solid #0d9488;border-radius:6px;cursor:pointer;font-weight:700;margin-left:6px;">🧾 付款凭证</button><button type="button" onclick="window._instVoucher('${escapeAttr(iid)}','excel')" title="导出Excel(同一凭证号)" style="font-size:12px;padding:4px 10px;background:#fff;color:#15803d;border:1px solid #86efac;border-radius:6px;cursor:pointer;font-weight:700;margin-left:4px;">📊 Excel</button>
         </div>
-        ${_dmgSd ? `<div style="background:#fef2f2;border-top:1px solid #fecaca;padding:7px 11px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:#b91c1c;font-weight:700;">⚠ มีค่าเสียหายต้องหักช่างนี้ · 此师傅有损坏扣款 <span style="background:#fee2e2;border-radius:5px;padding:1px 7px;">฿${(Number(_dmgSd.dmgDeduct) || 0).toLocaleString()}</span> <span style="font-weight:400;color:#7f1d1d;">(${escapeHTML(docLabel(_dmgSd))}${_dmgSd.dmgReason ? " · " + escapeHTML(String(_dmgSd.dmgReason).slice(0, 30)) : ""})</span>${canDo ? `<button type="button" onclick="window._dmgApplyToInstaller('${escapeAttr(iid)}')" style="margin-left:auto;font-size:11.5px;font-weight:700;padding:3px 10px;border:1px solid #dc2626;background:#dc2626;color:#fff;border-radius:6px;cursor:pointer;">➖ หักจากค่าช่าง·从师傅费扣</button>` : ""}</div>` : ""}
         <div class="settle-body" style="display:none;overflow:auto;max-height:72vh;"><table cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f8fafc;color:#475569;"><th style="text-align:center;padding:4px 6px;"><input type="checkbox" title="全选/清空·เลือกทั้งหมด" onclick="var b=this.checked;this.closest('table').querySelectorAll('.settle-chk').forEach(function(c){if(c.offsetParent!==null)c.checked=b;});window._osUpdateSum&&window._osUpdateSum(this);" style="width:15px;height:15px;cursor:pointer;" /></th><th style="text-align:left;padding:4px 8px;">SO</th><th style="text-align:left;padding:4px 8px;">📄 RR</th><th style="text-align:left;padding:4px 8px;">💳 PS</th><th style="text-align:left;padding:4px 8px;">🔢 เลขผลิต·生产号</th><th style="text-align:left;padding:4px 8px;">ลูกค้า·客户</th><th style="text-align:left;padding:4px 8px;">วันติดตั้ง·安装日期</th><th style="text-align:right;padding:4px 8px;">ค่าติดตั้ง·安装费</th><th style="text-align:right;padding:4px 8px;">เดินทาง·路费</th><th style="text-align:right;padding:4px 8px;">รวมคนนี้·本人小计</th><th style="text-align:right;padding:4px 8px;">ยอดทั้งงาน·全单</th>${settle ? `<th style="text-align:center;padding:4px 8px;">📸รูป·安装照</th>` : `<th style="text-align:left;padding:4px 8px;">📤 ส่งบัญชีเมื่อ·采购交会计时间</th>`}</tr></thead><tbody>${rows}</tbody></table></div>
       </div>`;
     }).join("");
@@ -26326,7 +28296,7 @@ window._showTodo = key => {
             <td style="${_td2}">${escapeHTML(String(p.branch || "").slice(0, 18))}</td>
             <td style="${_td2}"><div>${escapeHTML(String(p.statusText || ""))}</div>${_over}</td>
             <td style="${_td2}white-space:nowrap;">${_flowStepHTML(p)}</td>
-            <td style="${_td2}white-space:nowrap;"><span style="background:#fef3c7;color:#92400e;font-weight:700;padding:2px 7px;border-radius:6px;font-size:10px;white-space:nowrap;">${escapeHTML(_whichCard(p))}</span></td>
+            <td style="${_td2}white-space:nowrap;"><span style="background:#fef3c7;color:#92400e;font-weight:700;padding:2px 7px;border-radius:6px;font-size:10px;white-space:nowrap;">${escapeHTML(_thFirst(_whichCard(p)))}</span></td>
             <td style="${_td2}white-space:nowrap;">${_installCellHTML(p)}</td>
             <td style="${_td2}">${nm}</td>
             <td style="${_td2}white-space:nowrap;font-weight:600;color:#166534;">${p.installDate ? displayDate(p.installDate) : `<span style="color:#cbd5e1;">— ยังไม่ระบุ·未定</span>`}</td>
@@ -26496,12 +28466,12 @@ window._showTodo = key => {
     // 📅 c.rowOpts (การ์ดบัญชี รอออก IV / ออก IV แล้ว / BI) → คอลัมน์เลขที่เอกสาร + วันครบกำหนดแก้ในแถว
     // 🚧 การ์ด「ข้อมูลไม่ครบ」— ใบที่ย้ายไปการ์ดหนี้แล้วยังอยู่ที่นี่ด้วย (เอกสารยังไม่ครบจริง) จึงต้องมีตัวกรองให้เห็นว่าทำไปถึงไหน
     //    资料不全卡: 移走的单仍留在本卡, 加个过滤器看进度
-    let _items = c.items, _tabs = "", _opts = c.rowOpts;
+    let _items = c.items, _tabs = "", _opts = c.key.startsWith("p-") ? { ...c.rowOpts, showDeliveryDate: true } : c.rowOpts;
     // 💰 การ์ดฝ่ายขาย「Capex ติดตั้งแล้ว รอวางบิล」→ แท็บ ทั้งหมด/ยังไม่เลือก/🔧ซ่อม/📄ปกติ + คอลัมน์เลือกประเภทในแถว (อั้ง 2026-09-12)
     //    ใช้ฟิลด์ p.capexKind ชุดเดียวกับการ์ดบัญชี 💰 Capex — เลือกที่ไหนก็เห็นทั้งสองการ์ด · 与会计 Capex 卡同一字段, 两边同步
     if (c.key === "s-capex-installed") {
       const _kb = _cxKindBar(c.key, c.items);
-      _items = _kb.items; _tabs = _kb.html; _opts = { ...(c.rowOpts || {}), capexKind: true };
+      _items = _kb.items; _tabs = _kb.html + `<p><a href="tutorials/capex.html" target="_blank" rel="noopener">📖 คู่มือ CAPEX ฝ่ายขายและบัญชี</a></p>`; _opts = { ...(c.rowOpts || {}), capexKind: true, docAcct: true };   // 📁 + คอลัมน์ติ๊ก「เอกสารอยู่ที่บัญชี」— บัญชีติ๊กจากการ์ดนี้ได้ด้วย ติ๊กแล้วใบย้ายเข้าการ์ดบัญชี (อั้ง 2026-11-30)
     }
     if (c.key === "a-bi-bad" && canDebtForce()) {
       const _done = c.items.filter(p => _debtForceOf(p)), _todo = c.items.filter(p => !_debtForceOf(p));
@@ -26511,6 +28481,11 @@ window._showTodo = key => {
       const tab = (v, lb, n) => `<button type="button" onclick="window._dfSetFilter('${v}')" style="font-size:11.5px;font-weight:${_dfFilter === v ? 800 : 600};padding:4px 11px;border:1px solid ${_dfFilter === v ? "#ea580c" : "#e5e7eb"};background:${_dfFilter === v ? "#fff7ed" : "#fff"};color:${_dfFilter === v ? "#c2410c" : "#64748b"};border-radius:7px;cursor:pointer;white-space:nowrap;">${lb} (${n})</button>`;
       _tabs = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:7px;">${tab("all", "ทั้งหมด·全部", c.items.length)}${tab("todo", "ยังไม่ย้าย·未移动", _todo.length)}${tab("done", "ย้ายไปการ์ดหนี้แล้ว·已移入追款", _done.length)}</div>`;
     }
+    // ⏰ การ์ดเลยวันนัดติดตั้ง → ช่องกรอก「ทำไมยังไม่ติดตั้ง」ในคอลัมน์หมายเหตุ (owner 2026-11-29) · 超期未装卡:备注列变成填原因的输入框
+    // 📁 การ์ดบัญชี「ทั้งหมด」→ คอลัมน์ติ๊ก「เอกสารอยู่ที่บัญชี」+ ชื่อคนติ๊ก/เวลา · ฟิลด์เดียวกับการ์ด 💰 Capex ติ๊กที่ไหนก็เห็นทั้งสองการ์ด (อั้ง 2026-11-30)
+    //    会计「全部单」卡加「文件在会计」勾选列, 与 Capex 卡同一字段, 两边同步
+    if (c.key === "a-all") _opts = { ...(c.rowOpts || {}), docAcct: true };
+    if (c.key === "s-install-overdue") _opts = { ...(c.rowOpts || {}), overdueReason: true };
     // 🏦 การ์ด RE: บอกให้ชัดว่าใบไหนอยู่ในนี้ — กันคนงงว่าทำไมใบที่เก็บครบแล้วหาย (ตอนนี้หายจากยอด「ทั้งหมด」ด้วย)
     const _reHint = c.key === "a-re"
       ? `<div style="font-size:11.5px;color:#065f46;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:7px 10px;margin-bottom:8px;line-height:1.5;">🏦 ในการ์ดนี้ = ออกใบเสร็จ/รับเงินแล้ว แต่<b>ยังเก็บไม่ครบ</b> · เก็บครบเมื่อไหร่ใบจะออกจากการ์ดนี้ <b>และหักออกจากยอด「ทั้งหมด」ด้วย</b> (แถวแรกจึงบวกกันได้เท่ากันเสมอ)<br>⚠️ ใบที่<b>ยอดบิลยังไม่ได้กรอก</b> (ยอด ฿0 และไม่มีเงินเข้า) ระบบไม่ถือว่าเก็บครบ จะค้างอยู่ในการ์ดนี้ให้ไปเติมยอดก่อน<br><span style="color:#047857;">本卡 = 已开RE/已收款但<b>还没收满</b>; 收满即离卡, 同时退出「全部单」→ 第一排永远相加相等 · 账单金额没填(฿0且没收钱)不算收满, 留在这里等补金额</span></div>`
@@ -26530,7 +28505,7 @@ window._showTodo = key => {
   if (c.installFill || c.installSettle || c.installPay || c.closedUnpaidList || c.paidList) bodyHtml = `<div class="amt-keep">${bodyHtml}</div>`;
   d.innerHTML = `<div style="border:1px solid #e5e7eb;border-radius:10px;padding:12px;background:#fff;">
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
-      <b style="font-size:14px;color:${c.color};">${c.emoji} ${c.title} · ${c.whtTile ? `${c.whtN} ใบ·张 (${c.items.length} งาน·单)` : `${(c.tileItems || c.items).length} 单`}</b>
+      <b style="font-size:14px;color:${c.color};">${c.emoji} ${c.title} · ${c.whtTile ? `${c.whtN} ใบ·张 (${c.items.length} งาน·单)` : `${(c.tileItems || c.items).length} 单${c.capexList ? " (นับเฉพาะบัญชีรับเอกสารแล้ว · 只算会计已收文件)" : ""}`}</b>
       ${_bpBtn ? `<span style="margin-left:auto;">${_bpBtn}</span>` : ""}
       <button onclick="window._closeTodo()" style="${_bpBtn ? "" : "margin-left:auto;"}background:#eef2ff;border:1.5px solid #c7d2fe;color:#3730a3;border-radius:6px;padding:4px 11px;cursor:pointer;font-size:12px;font-weight:700;">← กลับไปหน้าการ์ด · 返回卡片</button>
     </div>${_debtSrcBar(key)}${_dfShowBar ? `<div id="df-bar" style="margin-bottom:8px;">${_dfBarInner(key)}</div>` : ""}` + bodyHtml + `</div>`;
@@ -27452,8 +29427,8 @@ function _sharedCostTag(p) {
   }
   return out.join("");
 }
-function _instLegacyPatch(assigns) {   // sync field เดิมจาก assignments (เรียกทุกครั้งที่เขียน)
-  const a = Array.isArray(assigns) ? assigns : [];
+function _instLegacyPatch(assigns) {   // Legacy fields describe only the main installation; all-round totals use _instSoTotal.
+  const a = Array.isArray(assigns) ? assigns.filter(x => _assignmentRoundSeq(x) === 1) : [];
   return {
     installerId: a[0]?.installerId || "",
     installerName: a.map(x => x.installerName || "").filter(Boolean).join(", "),
@@ -27872,6 +29847,13 @@ window._instTechRow = (a) => {
   const free = !!a.free;                       // 🆓 ช่างซ่อมงานตัวเอง/เคลม ไม่คิดเงิน · 免费(自己返修)
   const noTravel = !!a.noTravel;               // 🚫 งานนี้ไม่มีค่าเดินทาง (ค่าติดตั้งยังคิด) · 无路费
   const noInstall = !!a.noInstall;             // 🚫 งานนี้ไม่มีค่าติดตั้ง (ค่าเดินทางยังคิด) · 无安装费
+  // 🔁 ค่านี้ของรอบไหน (อัง 2026-11-24: ช่างเข้าหลายรอบ แต่ละรอบคนละงาน) — จ่ายได้เมื่อรอบนั้นเสร็จ · 这笔费用属于哪一次进场
+  const _rp = window._instTechCurP || null;
+  const _fr = _rp ? _asgRound(_rp, a) : null;
+  const _frLbl = _rp ? `รอบ ${_visitNumber(_rp, _assignmentRoundSeq(a))} · ${_visitTypeLabel(_visitTimeline(_rp).find(r => Number(r.seq) === _assignmentRoundSeq(a))?.type)}` : "—";
+  const roundBox = (a.fromRound || locked || !_rp)   // แถวจากตารางรอบ/ส่งบัญชีแล้ว = ล็อก แสดงอย่างเดียว
+    ? `<div style="margin-top:6px;font-size:11px;color:#0f766e;font-weight:700;">🔁 ค่านี้ของ·属于: ${_frLbl}</div>`
+    : `<div style="margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:11.5px;color:#0f766e;font-weight:700;white-space:nowrap;">🔁 ค่านี้ของรอบไหน·属于哪次进场</span><select class="it-round" title="ร้อยสายไฟ = จ่ายได้ทันทีที่รอบนั้นเสร็จ · ติดตั้ง/แก้งาน = จ่ายได้เมื่อรอบนั้นเสร็จหรือติดตั้งหลักยืนยันแล้ว" style="font-size:12px;padding:3px 5px;border:1px solid #5eead4;border-radius:6px;background:#f0fdfa;max-width:100%;">${_asgRoundOptions(_rp, a)}</select></div>`;
   const idis = (locked || free || noInstall) ? "disabled" : "";   // ค่าติดตั้ง ล็อกเพิ่มเมื่อ「ไม่มีค่าติดตั้ง」
   const xdis = (locked || free || noTravel) ? "disabled" : "";   // ค่าเดินทาง ล็อกเพิ่มเมื่อ「ไม่มีค่าเดินทาง」
   const opts = `<option value="">— ช่าง·师傅 —</option><option value="__self" ${a.installerId === "__self" ? "selected" : ""}>🏠 ช่างบริษัททำเอง·自装 (ไม่มีค่าติดตั้ง·无安装费)</option>` + (Array.isArray(installers) ? installers : []).map(i => `<option value="${escapeAttr(i.id)}" ${a.installerId === i.id ? "selected" : ""}>${_instLabel(i)}</option>`).join("");
@@ -27894,7 +29876,7 @@ window._instTechRow = (a) => {
     ${_shareBtn("it-share", mem, "🔧", "ติดตั้ง", "安装费", "งานอื่นที่จ่ายค่าติดตั้งรวมมาที่ใบนี้ — ใบที่พ่วงจะถูกตั้งค่าติดตั้งเป็น ฿0 จ่ายครั้งเดียว · 多单共用安装费,被并单安装费归0")}
     ${_shareBtn("it-tshare", tmem, "🚗", "เดินทาง", "路费", "งานอื่นที่จ่ายค่าเดินทางรวมมาที่ใบนี้ (ทริปเดียวไปหลายสาขา) — ใบที่พ่วงจะถูกตั้งค่าเดินทางเป็น ฿0 · 多单共用路费(一趟多店),被并单路费归0")}
   </div>`;
-  return `<div class="it-row" data-share="${escapeAttr(mem.join(","))}" data-share0="${escapeAttr(mem.join(","))}" data-tshare="${escapeAttr(tmem.join(","))}" data-tshare0="${escapeAttr(tmem.join(","))}" data-asg-id="${escapeAttr(a.id || "")}" data-free="${free ? "1" : ""}" data-notravel="${noTravel ? "1" : ""}" data-noinstall="${noInstall ? "1" : ""}" data-settled="${a.settled ? "1" : ""}" data-paid="${a.paid ? "1" : ""}" data-settledat="${escapeAttr(a.settledAt || "")}" data-settledby="${escapeAttr(a.settledBy || "")}" data-batchid="${escapeAttr(a.batchId || "")}" data-paidat="${escapeAttr(a.paidAt || "")}" data-paidby="${escapeAttr(a.paidBy || "")}" data-name="${escapeAttr(a.installerName || "")}" style="padding:8px 0;border-bottom:1px solid #f1f5f9;${free ? "background:#f0fdfa;border-radius:8px;" : ""}">
+  return `<div class="it-row" data-share="${escapeAttr(mem.join(","))}" data-share0="${escapeAttr(mem.join(","))}" data-tshare="${escapeAttr(tmem.join(","))}" data-tshare0="${escapeAttr(tmem.join(","))}" data-asg-id="${escapeAttr(a.id || "")}" data-free="${free ? "1" : ""}" data-notravel="${noTravel ? "1" : ""}" data-noinstall="${noInstall ? "1" : ""}" data-forround="${a.forRound == null ? "" : escapeAttr(String(a.forRound))}" data-forroundset="${a.forRound === undefined ? "" : "1"}" data-settled="${a.settled ? "1" : ""}" data-paid="${a.paid ? "1" : ""}" data-settledat="${escapeAttr(a.settledAt || "")}" data-settledby="${escapeAttr(a.settledBy || "")}" data-batchid="${escapeAttr(a.batchId || "")}" data-paidat="${escapeAttr(a.paidAt || "")}" data-paidby="${escapeAttr(a.paidBy || "")}" data-name="${escapeAttr(a.installerName || "")}" style="padding:8px 0;border-bottom:1px solid #f1f5f9;${free ? "background:#f0fdfa;border-radius:8px;" : ""}">
     <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr auto auto;gap:6px;align-items:center;">
       <select class="it-installer" ${dis} style="font-size:12.5px;padding:5px;border:1px solid #cbd5e1;border-radius:6px;">${opts}</select>
       <input class="it-price" type="number" value="${(free || noInstall) ? 0 : (a.price ?? "")}" placeholder="0" ${idis} style="font-size:12.5px;padding:5px;border:1px solid #cbd5e1;border-radius:6px;" />
@@ -27903,7 +29885,7 @@ window._instTechRow = (a) => {
       ${tail}
     </div>
     ${mem.length ? `<div style="font-size:10.5px;color:#1d4ed8;margin-top:4px;">🔗 ค่าติดตั้งใบนี้ครอบ ${mem.length} งาน: ${escapeHTML(mem.join(", "))} · 本单安装费含${mem.length}单</div>` : ""}
-    ${locked ? "" : `<label style="display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:11.5px;color:#0f766e;font-weight:700;cursor:pointer;"><input type="checkbox" class="it-free" ${free ? "checked" : ""} /> 🆓 ไม่คิดเงิน (ช่างซ่อมงานตัวเอง/เคลม) · 免费(自己返修)</label><input class="it-freereason" type="text" value="${escapeAttr(a.freeReason || "")}" placeholder="เหตุผล·原因 เช่น ซ่อมงานตัวเอง" style="display:${free ? "block" : "none"};margin-top:5px;width:100%;font-size:11.5px;padding:4px 7px;border:1px solid #99f6e4;border-radius:6px;background:#f0fdfa;box-sizing:border-box;" /><label style="display:inline-flex;align-items:center;gap:5px;margin-top:6px;margin-left:14px;font-size:11.5px;color:#b45309;font-weight:700;cursor:pointer;"><input type="checkbox" class="it-notravel" ${noTravel ? "checked" : ""} /> 🚫 ไม่มีค่าเดินทาง · 无路费</label>${noTravel ? "<span style='margin-left:8px;font-size:10.5px;font-weight:800;color:#166534;background:#dcfce7;border:1px solid #86efac;border-radius:5px;padding:1px 6px;'>✓ ไม่มีค่าเดินทาง·无路费</span>" : ""}<label style="display:inline-flex;align-items:center;gap:5px;margin-top:6px;margin-left:14px;font-size:11.5px;color:#7c3aed;font-weight:700;cursor:pointer;"><input type="checkbox" class="it-noinstall" ${noInstall ? "checked" : ""} /> 🚫 ไม่มีค่าติดตั้ง · 无安装费</label>${noInstall ? "<span style='margin-left:8px;font-size:10.5px;font-weight:800;color:#5b21b6;background:#ede9fe;border:1px solid #c4b5fd;border-radius:5px;padding:1px 6px;'>✓ ไม่มีค่าติดตั้ง·无安装费</span>" : ""}`}
+    ${locked ? "" : `<label style="display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:11.5px;color:#0f766e;font-weight:700;cursor:pointer;"><input type="checkbox" class="it-free" ${free ? "checked" : ""} /> 🆓 ไม่คิดเงิน (ช่างซ่อมงานตัวเอง/เคลม) · 免费(自己返修)</label><input class="it-freereason" type="text" value="${escapeAttr(a.freeReason || "")}" placeholder="เหตุผล·原因 เช่น ซ่อมงานตัวเอง" style="display:${free ? "block" : "none"};margin-top:5px;width:100%;font-size:11.5px;padding:4px 7px;border:1px solid #99f6e4;border-radius:6px;background:#f0fdfa;box-sizing:border-box;" /><label style="display:inline-flex;align-items:center;gap:5px;margin-top:6px;margin-left:14px;font-size:11.5px;color:#b45309;font-weight:700;cursor:pointer;"><input type="checkbox" class="it-notravel" ${noTravel ? "checked" : ""} /> 🚫 ไม่มีค่าเดินทาง · 无路费</label>${noTravel ? "<span style='margin-left:8px;font-size:10.5px;font-weight:800;color:#166534;background:#dcfce7;border:1px solid #86efac;border-radius:5px;padding:1px 6px;'>✓ ไม่มีค่าเดินทาง·无路费</span>" : ""}<label style="display:inline-flex;align-items:center;gap:5px;margin-top:6px;margin-left:14px;font-size:11.5px;color:#7c3aed;font-weight:700;cursor:pointer;"><input type="checkbox" class="it-noinstall" ${noInstall ? "checked" : ""} /> 🚫 ไม่มีค่าติดตั้ง · 无安装费</label>${noInstall ? "<span style='margin-left:8px;font-size:10.5px;font-weight:800;color:#5b21b6;background:#ede9fe;border:1px solid #c4b5fd;border-radius:5px;padding:1px 6px;'>✓ ไม่มีค่าติดตั้ง·无安装费</span>" : ""}`}${roundBox}
     <div class="it-costs" style="margin:5px 0 0;padding-left:8px;border-left:2px solid #ede9fe;">
       <div style="font-size:10px;color:#94a3b8;margin-bottom:3px;">ค่าอื่นของช่างคนนี้ (จ่ายให้ช่าง) · 该师傅其它费用</div>
       <div class="ci-wrap">${costLines}</div>
@@ -27912,19 +29894,32 @@ window._instTechRow = (a) => {
     <div style="margin-top:6px;"><input class="it-note" type="text" value="${escapeAttr(a.note || "")}" placeholder="📝 หมายเหตุช่างคนนี้ (พิมพ์ลงใบจ่าย) · 此师傅备注(印在付款凭证这行)" ${dis} style="width:100%;box-sizing:border-box;font-size:11.5px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;" /></div>
   </div>`;
 };
-window._openInstTechs = (id, backKey) => {
+window._openInstTechs = (id, backKey, opts) => {
   if (!canAssignInstaller()) { toast("เฉพาะฝ่ายจัดซื้อ · 仅采购可操作", "error"); return; }
   const p = projects.find(x => x.id === id); if (!p) return;
   window._instShareSelfDoc = p.docNumber || "";   // 🔗 กัน picker เลือกตัวเอง · 排除本单
   const asg = _instAssigns(p);
-  const rows = (asg.length ? asg : [{}]).map(a => window._instTechRow(a)).join("");
+  // 🔌 เปิดจากกล่องเตือนร้อยสายไฟ → เพิ่มแถวใหม่ที่ติ๊ก「ค่าร้อยสายไฟ」ไว้ให้แล้ว · 从留电线提醒打开→自动加一行已勾留电线费
+  window._instTechCurP = p;   // 🔁 ให้แถวช่างรู้รอบของงานนี้ (ช่อง「ค่านี้ของรอบไหน」)
+  const selectedRound = opts?.roundSeq != null ? _visitTimeline(p).find(r => Number(r.seq) === Number(opts.roundSeq)) : null;
+  if (opts?.roundSeq != null && !selectedRound) { toast("ไม่พบรอบงานที่เลือก", "error"); return; }
+  const hasRoundAssignment = selectedRound && asg.some(a => (a.fromRound ? a.roundSeq : a.forRound) === selectedRound.seq);
+  const _wRow = selectedRound && !hasRoundAssignment
+    ? [{ forRound: selectedRound.seq, installerId: selectedRound.installerId || "", installerName: selectedRound.installerName || "", price: selectedRound.charge ? Number(selectedRound.fee) || 0 : 0, note: selectedRound.note || "" }]
+    : opts && opts.addWiring ? [{ pickWiring: true }] : [];
+  const visibleAsg = selectedRound ? asg.filter(a => _assignmentRoundSeq(a) === Number(selectedRound.seq)) : asg;
+  const rows = (visibleAsg.length ? visibleAsg.concat(_wRow) : (_wRow.length ? _wRow : [{}])).map(a => window._instTechRow(a)).join("");
   const otherLines = (Array.isArray(p.installOtherCosts) ? p.installOtherCosts : []).map(c => window._instCostLineHTML(c, "io-row", false)).join("");
   const ov = document.createElement("div");
   ov.id = "inst-techs-ov";
+  if (selectedRound) ov.dataset.roundSeq = String(selectedRound.seq);
+  ov.dataset.assignmentSnapshot = _instSnapshot(p.installAssignments);
+  ov.dataset.roundSnapshot = _instSnapshot(p.installRounds);
+  ov.dataset.otherCostSnapshot = _instSnapshot(p.installOtherCosts);
   ov.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;";
   ov.innerHTML = `<div style="background:#fff;border-radius:14px;max-width:560px;width:100%;padding:18px 20px;max-height:88vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3);">
     <div style="font-size:16px;font-weight:800;color:#7c3aed;margin-bottom:4px;">👷 จัดช่าง + ค่าติดตั้ง (หลายคนได้) · 安排师傅+安装费(可多人)</div>
-    <div style="font-size:12.5px;color:#475569;margin-bottom:10px;">${escapeHTML(docLabel(p))} · ${escapeHTML((p.customer || "").slice(0, 24))}</div>
+    <div style="font-size:12.5px;color:#475569;margin-bottom:10px;">${escapeHTML(docLabel(p))}${selectedRound ? " · รอบ " + _visitNumber(p, selectedRound.seq) : ""} · ${escapeHTML((p.customer || "").slice(0, 24))}</div>
     <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr auto auto;gap:6px;font-size:11px;color:#64748b;font-weight:700;padding-bottom:4px;border-bottom:2px solid #ddd6fe;"><div>ช่าง·师傅</div><div>ค่าติดตั้ง·安装费</div><div>ค่าเดินทาง·路费</div><div>พ่วง (แยกค่า)·并单(分开)</div><div></div></div>
     <div id="it-rows">${rows}</div>
     <button type="button" id="it-add" style="margin-top:8px;font-size:12.5px;padding:5px 12px;border:1px dashed #a78bfa;background:#faf5ff;color:#6d28d9;border-radius:7px;cursor:pointer;">➕ เพิ่มช่าง · 加师傅</button>
@@ -27945,6 +29940,7 @@ window._openInstTechs = (id, backKey) => {
     </div>
   </div>`;
   document.body.appendChild(ov);
+  if (selectedRound) ov.querySelectorAll(".it-round").forEach(el => { el.value = String(selectedRound.seq); el.disabled = true; });
   const close = () => ov.remove();
   const sumAmt = els => Array.from(els).reduce((s, i) => s + (Number(i.value) || 0), 0);
   const recalc = () => {
@@ -28001,7 +29997,7 @@ window._openInstTechs = (id, backKey) => {
     if (shareBtn) { window._instShareOpen(shareBtn); return; }
   });
   ov.querySelector("#it-cancel").addEventListener("click", close);
-  ov.querySelector("#it-add").addEventListener("click", () => { ov.querySelector("#it-rows").insertAdjacentHTML("beforeend", window._instTechRow({})); recalc(); });
+  ov.querySelector("#it-add").addEventListener("click", () => { ov.querySelector("#it-rows").insertAdjacentHTML("beforeend", window._instTechRow(selectedRound ? { forRound: selectedRound.seq } : {})); recalc(); });
   ov.querySelector("#it-save").addEventListener("click", () => window._saveInstTechs(id, ov, backKey));
   recalc();
 };
@@ -28065,15 +30061,25 @@ window._saveInstTechs = async (id, ov, backKey) => {
   if (!canAssignInstaller()) { toast("เฉพาะฝ่ายจัดซื้อ · 仅采购", "error"); return; }
   const p = projects.find(x => x.id === id); if (!p) return;
   if (typeof _ogPending === "function" && _ogPending(p)) { toast("⛔ ใบนี้รอคุณพอลอนุมัติก่อน — ยังจัดช่างไม่ได้ · 此单等Paul批准后才能排师傅", "error"); return; }   // 🚦 openGate没批→禁止排师傅 (Paul 2026-10-09)
-  const out = [], mergePlans = [], travelPlans = [];   // 🔗 งานที่พ่วง/เลิกพ่วง ต้องไปแก้ใบลูกด้วย — ค่าติดตั้งกับค่าเดินทางแยกชุดกัน
+  // 💰 จ่าย 100% ยังไม่ครบ = จัดซื้อจัดช่างเพิ่มไม่ได้ (ถอดช่างออกทั้งหมดยังทำได้) · 未付清不能排师傅
+  { const _pb = _pay100Block(p); if (_pb && [...ov.querySelectorAll(".it-installer")].some(el => String(el.value || "").trim())) { toast(_pb, "error"); return; } }
+  const selectedSeq = Number(ov.dataset.roundSeq) || 0;
+  if (selectedSeq && [...ov.querySelectorAll(".it-installer")].some(el => el.value === "__self")) { toast("รอบนี้ใช้ช่างบริษัท ให้เปลี่ยนประเภทช่างในหน้ารอบงาน", "error"); return; }
+  const out = selectedSeq ? _instAssigns(p).filter(a => _assignmentRoundSeq(a) !== selectedSeq).map(a => ({ ...a })) : [];
+  const mergePlans = [], travelPlans = [];   // 🔗 งานที่พ่วง/เลิกพ่วง ต้องไปแก้ใบลูกด้วย — ค่าติดตั้งกับค่าเดินทางแยกชุดกัน
   let _selfInstall = false;   // 🏠 选了「自装」选项 → 标order自装无费(离开采购卡), 不建真师傅记录 (owner 2026-10-24)
   ov.querySelectorAll(".it-row").forEach(r => {
+    const locked = _instAssigns(p).find(a => a.id === r.dataset.asgId && (a.settled || a.paid));
+    if (locked) { out.push({ ...locked }); return; }
     const iid = r.querySelector(".it-installer")?.value || "";
     if (iid === "__self") { _selfInstall = true; return; }   // 🏠 自装: 跳过本行(不建师傅), 下面给单标 installNoFee
     const isFree = r.querySelector(".it-free") ? r.querySelector(".it-free").checked : (r.dataset.free === "1");   // 🆓 免费(自己返修)
     const freeReason = isFree ? (r.querySelector(".it-freereason")?.value || "").trim() : "";
     const noTravel = r.querySelector(".it-notravel") ? r.querySelector(".it-notravel").checked : (r.dataset.notravel === "1");   // 🚫 无路费
     const noInstall = r.querySelector(".it-noinstall") ? r.querySelector(".it-noinstall").checked : (r.dataset.noinstall === "1");   // 🚫 无安装费
+    // 🔁 ค่านี้ของรอบไหน: "" = ติดตั้งหลัก · ตัวเลข = seq รอบ · "wiring-new" = สร้างรอบร้อยสายไฟใหม่ตอนบันทึก (อัง 2026-11-24)
+    const _rsel = r.querySelector(".it-round");
+    const roundVal = selectedSeq ? String(selectedSeq) : (_rsel ? _rsel.value : (r.dataset.forroundset === "1" ? (r.dataset.forround || "") : null));   // null = ล็อก/ไม่เคยเลือก → ไม่แตะ
     const price = (isFree || noInstall) ? 0 : (Number(r.querySelector(".it-price")?.value) || 0);
     const extra = (isFree || noTravel) ? 0 : (Number(r.querySelector(".it-extra")?.value) || 0);
     const oldName = r.dataset.name || "";
@@ -28095,6 +30101,7 @@ window._saveInstTechs = async (id, ov, backKey) => {
       id: r.dataset.asgId || ("a" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36)),
       installerId: iid, installerName: inst?.name || oldName || "", note: noteVal,
       price, extraCost: extra, costItems, free: isFree, freeReason, noTravel, noInstall,
+      ...(roundVal === null ? {} : { forRound: roundVal === "" ? null : (roundVal === "wiring-new" ? "wiring-new" : Number(roundVal)) }),
       mergeChildren: mergeNow, travelChildren: tMergeNow,
       settled: r.dataset.settled === "1", settledAt: r.dataset.settledat || "", settledBy: r.dataset.settledby || "", batchId: r.dataset.batchid || "",
       paid: r.dataset.paid === "1", paidAt: r.dataset.paidat || "", paidBy: r.dataset.paidby || "",
@@ -28104,19 +30111,46 @@ window._saveInstTechs = async (id, ov, backKey) => {
         paidAmount: Number(_prevAsg.paidAmount) || 0, payments: Array.isArray(_prevAsg.payments) ? _prevAsg.payments : [],
         paidPS: _prevAsg.paidPS || "", prodDoneNo: _prevAsg.prodDoneNo || "", rrNo: _prevAsg.rrNo || "",
       } : {}),
-      ...(_prevAsg && _prevAsg.fromRound ? { fromRound: true, roundSeq: _prevAsg.roundSeq, roundNote: _prevAsg.roundNote || "" } : {}),
+      ...(_prevAsg && _prevAsg.fromRound && !selectedSeq ? { fromRound: true, roundSeq: _prevAsg.roundSeq, roundNote: _prevAsg.roundNote || "" } : {}),
     });
   });
+  // 🔌 เลือก「ร้อยสายไฟ (สร้างรอบใหม่)」→ สร้างรอบร้อยสายไฟในตารางรอบ (ไม่เก็บเงินในตารางรอบ — ค่าอยู่ที่แถวช่างนี้แทน) แล้วผูกแถวเข้ารอบนั้น
+  let _newRounds = null;
+  const _wNew = out.filter(a => a.forRound === "wiring-new");
+  if (_wNew.length) {
+    const arr = [..._installRounds(p)];
+    let w = arr.find(r => r && r.type === "wiring");   // มีรอบร้อยสายไฟแล้ว (เช่นมีคนติ๊กเสร็จระหว่างเปิดหน้าต่าง) → ใช้รอบนั้น ไม่สร้างซ้ำ
+    if (!w) {
+      const seq = arr.length ? Math.max(...arr.map(x => Number(x.seq) || 1)) + 1 : 2;
+      w = { seq, type: "wiring", done: false, charge: false, fee: 0, installerId: _wNew[0].installerId || "", installerName: _wNew[0].installerName || "", date: "", note: "", by: currentUser?.name || currentUser?.email || "", at: new Date().toISOString() };
+      arr.push(w); _newRounds = arr;
+    }
+    _wNew.forEach(a => { a.forRound = w.seq; });
+  }
+  const assignedRounds = (_newRounds || _installRounds(p)).map(r => {
+    const assigned = out.filter(a => a.installerId && (a.fromRound ? a.roundSeq : a.forRound) === r.seq);
+    return assigned.length
+      ? { ...r, awaitingInstaller: false, installerId: assigned[0].installerId, installerName: assigned.map(a => a.installerName || "").filter(Boolean).join(", ") }
+      : r;
+  });
+  if (assignedRounds.some((r, i) => r !== (_newRounds || _installRounds(p))[i])) _newRounds = assignedRounds;
   const otherCosts = Array.from(ov.querySelectorAll("#it-other-wrap .io-row")).map(cr => { const memberDocs = String(cr.dataset.share || "").split(",").filter(Boolean); const o = { label: (cr.querySelector(".ci-label")?.value || "").trim(), amount: Number(cr.querySelector(".ci-amount")?.value) || 0 }; if (memberDocs.length) o.memberDocs = memberDocs; return o; }).filter(c => c.label || c.amount);
   const now = new Date().toISOString();
   // 📝 备注改成每位师傅一个(存在 assignment.note), 不再写整单 installNote (owner 2026-09-22)
-  const patch = { installAssignments: out, installOtherCosts: otherCosts, ..._instLegacyPatch(out), updatedAt: serverTimestamp(), updatedBy: currentUser?.name || currentUser?.email || "-" };
+  const patch = { installAssignments: out, installOtherCosts: otherCosts, ..._instLegacyPatch(out), ...(_newRounds ? { installRounds: _newRounds } : {}), updatedAt: serverTimestamp(), updatedBy: currentUser?.name || currentUser?.email || "-" };
   if (_selfInstall && !out.length) { patch.installNoFee = true; patch.installNoFeeBy = currentUser?.name || currentUser?.email || ""; patch.installNoFeeAt = new Date().toISOString(); }   // 🏠 自装(且没别的师傅)→ 标无费离开采购卡
   if (out.length && !p.installAssignedAt) { patch.installAssignedAt = now; patch.installAssignedBy = currentUser?.name || ""; }
   try {
-    await setDoc(doc(db, "projects", id), patch, { merge: true });
+    await runTransaction(db, async tx => {
+      const ref = doc(db, "projects", id);
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error("ไม่พบ SO");
+      const latest = snap.data();
+      if (_instSnapshot(latest.installAssignments) !== ov.dataset.assignmentSnapshot || _instSnapshot(latest.installRounds) !== ov.dataset.roundSnapshot || _instSnapshot(latest.installOtherCosts) !== ov.dataset.otherCostSnapshot) throw new Error("ข้อมูลช่างหรือรอบเปลี่ยนแล้ว กรุณาปิดและเปิดหน้าจัดช่างใหม่");
+      tx.set(ref, patch, { merge: true });
+    });
     Object.assign(p, patch);
-    logActivity("update", "project", p.docNumber || id, `采购排师傅: ${out.length}人 合计฿${(patch.installPrice + patch.installExtraCost).toLocaleString()}`);
+    logActivity("update", "project", p.docNumber || id, `采购排师傅: ${out.length}人 合计฿${_instSoTotal(p).toLocaleString()}`);
     // 🔗 พ่วงค่าติดตั้ง → ไปตั้งใบลูกเป็น ฿0 (ทำหลังใบหลักบันทึกสำเร็จ ถ้าใบหลักพังจะได้ไม่ล้างยอดใบลูกทิ้งฟรีๆ)
     //    🚗 ทำ 2 รอบ: ค่าติดตั้งก่อน แล้วค่าเดินทาง — ใบลูกใบเดียวถูกพ่วงทั้ง 2 ค่าได้ รอบหลังอ่านของที่รอบแรกเขียนไว้แล้ว
     //       (รอบแรก Object.assign ใบลูกใน memory ให้เรียบร้อยก่อน รอบสองจึงไม่ทับกัน) · 分两轮跑: 先安装费后路费
@@ -28147,11 +30181,19 @@ function _payNeedsProdNo(p) {
   if (/^\d{4}-\d{2}-\d{2}/.test(ia) && ia < PRODNO_GATE_FROM) return false;
   return true;
 }
-function _payProdNoOK(p) { return !_payNeedsProdNo(p) || !!_prodDoneNo(p); }   // 号齐 or 免检 = 可付
+function _completedWiringFee(p, a) {
+  const rounds = _installRounds(p);
+  const round = a.fromRound ? rounds.find(r => r.seq === a.roundSeq) : _asgRound(p, a);
+  if (round) return round.type === "wiring" && !!round.done;
+  if (!_asgLegacyWiring(a)) return false;
+  const wiring = rounds.filter(r => r.type === "wiring");
+  return wiring.length === 1 && !!wiring[0].done;
+}
+function _payProdNoOK(p, a) { return !_payNeedsProdNo(p) || !!_prodDoneNo(p) || _completedWiringFee(p, a); }   // 号齐 or 免检 = 可付
 // 这单有没有要付给师傅的安装费(还没交会计+还没付)
 function _payHasFee(p) { try { return (typeof _instAssigns === "function") && _instAssigns(p).some(a => !a.settled && !a.paid && _instNeedsPay(a)); } catch (e) { return false; } }   // 🆓 0บาทไม่นับเป็น "มีค่าช่างต้องจ่าย" (owner 2026-10-25)
 // 需要业务确认「交采购付款」吗 = 已安装完成 + 有师傅费待付
-function _payNeedsRelease(p) { return !!p?.stages?.STEP?.installApproved && _payHasFee(p); }
+function _payNeedsRelease(p) { return _instAssigns(p).some(a => !a.settled && !a.paid && _instNeedsPay(a) && _instAsgReady(p, a)); }
 // 业务已放行(可进采购结算卡)吗: 点过按钮 or 生效日前的老单自动放行
 function _payReleased(p) {
   if (p?.payToPurch) return true;
@@ -28183,7 +30225,16 @@ function _installPhotoUrls(p) {
   return [...new Set([..._installSitePhotoUrls(p), ..._viewImgUrls(p?.modifyPhotos || "")])];
 }
 function _hasInstallPhoto(p) { return _installSitePhotoUrls(p).length > 0; }
-function _hasInstallPhotoForPayment(p) { return _sitePhotoUrls(p).length > 0; }
+function _assignmentRoundSeq(a) { return Number(a.fromRound ? a.roundSeq : (a.forRound ?? a.roundSeq)) || 1; }
+function _assignmentPhotos(p, a) {
+  if (!_installRounds(p).length && _assignmentRoundSeq(a) === 1) return p.orderType === "SS" ? _sitePhotoUrls(p) : _installPhotoUrls(p);
+  const seq = _assignmentRoundSeq(a);
+  return [...new Set((p.files || []).filter(f => f.tags?.site && Number(f.installRoundSeq) === seq).flatMap(f => _fcSplitUrls(f.url)))];
+}
+function _hasInstallPhotoForPayment(p, a) {
+  if (!_installRounds(p).length && _assignmentRoundSeq(a) === 1) return _sitePhotoUrls(p).length > 0;
+  return _assignmentPhotos(p, a).length > 0;
+}
 // 📤 送采购安排 (owner 2026-09-18): 业务已打勾安装完成, 但还没排师傅+没安装费, 且没进采购排师傅/填费流程(stepNeeded=false 或 被标了自装installNoFee)→ 业务点这个按钮把单推进采购「填安装费」卡
 function _needSendToPurch(p) {
   try {
@@ -28252,40 +30303,50 @@ window._freeInstallVerify = async (id) => {
 };
 const _instIsMine = (a, iid) => (a.installerId || ("__noid__" + (a.installerName || "未排"))) === iid;
 // 🛠 SD 损坏扣款: 找这个师傅待扣的损坏单(已批准·师傅过错·有扣款额·还没扣)
-function _dmgPendingForInst(iid) {
-  if (!iid || String(iid).startsWith("__noid__")) return null;
-  return (projects || []).find(p => p.orderType === "SD" && p.dmgApproved && p.dmgParty === "installer" && p.dmgInstaller === iid && Number(p.dmgDeduct) > 0 && !p.dmgDeductDone && p.status !== "cancelled") || null;
+function _dmgRowActions(p, a, canDo) {
+  const sourceNo = String(p.docNumber || "").trim().toUpperCase();
+  if (!sourceNo || !a.installerId) return "";
+  return projects.filter(sd => sd.orderType === "SD" && sd.dmgParty === "installer" && sd.dmgInstaller === a.installerId &&
+    sd.status !== "cancelled" && !sd.dmgDeductDone && String(sd.dmgSo || "").trim().toUpperCase() === sourceNo)
+    .map(sd => {
+      const label = escapeHTML(docLabel(sd));
+      if (!sd.dmgApproved) return `<div style="color:#b91c1c">⚠ ${label} รอคุณพอลอนุมัติ</div>`;
+      if (!canDo || a.paid || a.settled || a.free || Number(a.paidAmount) > 0 || !(Number(sd.dmgDeduct) > 0)) return "";
+      return `<button type="button" data-sd="${escapeAttr(sd.id)}" data-source="${escapeAttr(p.id)}" data-assignment="${escapeAttr(a.id)}" onclick="event.stopPropagation();window._dmgApplyToInstaller(this.dataset)">หักค่าเสียหาย ${label}</button>`;
+    }).join("");
 }
-// ➖ 一键把损坏扣款做成「安装费减价」从师傅某笔未结算的款里扣 (owner 2026-11-11)
-window._dmgApplyToInstaller = async (iid) => {
-  if (!(typeof canAssignInstaller === "function" && canAssignInstaller())) { toast("เฉพาะฝ่ายจัดซื้อ · 仅采购可扣", "error"); return; }
-  const sd = _dmgPendingForInst(iid); if (!sd) { toast("ไม่มีใบของเสียค้างหัก · 没有待扣的损坏单", "info"); return; }
-  const ded = Math.max(0, (Number(sd.dmgDeduct) || 0) - (Number(sd.dmgDeductedAmt) || 0));   // 还剩多少要扣(防多次扣超额)
-  if (ded <= 0) { toast("已扣完 · หักครบแล้ว", "info"); return; }
-  let target = null;   // 找这个师傅一笔还没交会计/没付的安装款来扣
-  for (const p of (projects || [])) {
-    for (const a of _instAssigns(p)) {
-      if (_instIsMine(a, iid) && !a.settled && !a.paid && !(Number(a.paidAmount) > 0) && !a.free && _instBaseAmt(a) - (Number(a.discount) || 0) > 0) { target = { p, a }; break; }
-    }
-    if (target) break;
+window._dmgApplyToInstaller = async ({sd: sdId, source, assignment}) => {
+  if (!canAssignInstaller()) return;
+  const sd = projects.find(p => p.id === sdId), job = projects.find(p => p.id === source);
+  if (!sd || !job || sdId === source) return;
+  function plan(order, project) {
+    const rows = _instAssigns(project);
+    const row = validateSdDeduction(order, project, rows, assignment);
+    const applied = Math.round(Number(order.dmgDeductedAmt || 0) * 100);
+    const result = deductionPlan({approvedCents: Math.round(Number(order.dmgDeduct) * 100), appliedCents: applied,
+      assignment: {...row, availableCents: Math.round(_instAsgAmt(row) * 100)}});
+    if (!result.applyCents) throw new Error("ไม่มียอดคงเหลือให้หัก");
+    return {rows, row, applied, ...result};
   }
-  if (!target) { toast("ช่างยังไม่มีค่าติดตั้งค้างให้หัก (รอมีงานค่อยหัก) · 该师傅暂无待付安装费可扣(等他有工再扣)", "error"); return; }
-  const base = _instBaseAmt(target.a), already = Number(target.a.discount) || 0;
-  const applyAmt = Math.round(Math.min(ded, base - already) * 100) / 100;
-  if (applyAmt <= 0) { toast("ไม่มียอดให้หัก · 无可扣额度", "error"); return; }
-  if (!confirm(`หักค่าเสียหาย ฿${applyAmt.toLocaleString()} จากค่าช่างใบ ${docLabel(target.p)} (ใบของเสีย ${docLabel(sd)})?\n从 ${docLabel(target.p)} 的师傅费里扣损坏款 ฿${applyAmt.toLocaleString()} (损坏单 ${docLabel(sd)})?${applyAmt < ded ? "\n⚠ ยอดนี้ไม่พอหักครบ หักได้แค่นี้ · 这笔不够扣全额, 先扣这些" : ""}`)) return;
-  const me = currentUser?.name || currentUser?.email || "", now = new Date().toISOString();
   try {
-    const newAsg = _instAssigns(target.p).map(x => String(x.id || "0") === String(target.a.id || "0") ? { ...x, discount: Math.round((already + applyAmt) * 100) / 100, discountReason: `🛠 ค่าเสียหายทำใหม่ · 损坏扣款 ${docLabel(sd)}` } : x);
-    await setDoc(doc(db, "projects", target.p.id), { installAssignments: newAsg, updatedAt: serverTimestamp() }, { merge: true });
-    target.p.installAssignments = newAsg;
-    const full = applyAmt >= ded;
-    await setDoc(doc(db, "projects", sd.id), { dmgDeductDone: full, dmgDeductedAmt: (Number(sd.dmgDeductedAmt) || 0) + applyAmt, dmgDeductedFrom: target.p.docNumber || target.p.id, dmgDeductDoneAt: now, dmgDeductDoneBy: me, updatedAt: serverTimestamp() }, { merge: true });
-    sd.dmgDeductDone = full; sd.dmgDeductedAmt = (Number(sd.dmgDeductedAmt) || 0) + applyAmt;
-    try { logActivity("update", "project", docLabel(sd), `🛠 损坏扣款 ฿${applyAmt} 从 ${docLabel(target.p)} 师傅费扣${full ? "(完成)" : "(部分)"}`); } catch (e) {}
-    toast(`✅ หักแล้ว ฿${applyAmt.toLocaleString()}${full ? "" : " (ยังเหลือ·还差 ฿" + (ded - applyAmt).toLocaleString() + ")"} · 已扣`, "success");
-    try { renderHomeTodos(); } catch (e) {}
-  } catch (e) { toast("ไม่สำเร็จ · 失败: " + (e.message || e), "error"); }
+    const before = plan(sd, job);
+    if (!confirm(`หัก ฿${before.applyCents/100} จาก ${docLabel(job)} รอบ ${_visitNumber(job,_assignmentRoundSeq(before.row))} สำหรับ ${docLabel(sd)}?`)) return;
+    const sourceRef = doc(db,"projects",source), sdRef = doc(db,"projects",sdId);
+    await runTransaction(db, async tx => {
+      const [orderSnap, projectSnap] = await Promise.all([tx.get(sdRef), tx.get(sourceRef)]);
+      if (!orderSnap.exists() || !projectSnap.exists()) throw new Error("ไม่พบใบต้นทางหรือใบ SD");
+      const order = orderSnap.data(), project = projectSnap.data();
+      const next = plan(order,project);
+      if (next.applied !== before.applied || next.applyCents !== before.applyCents || next.remainingCents !== before.remainingCents ||
+          _instSnapshot(next.row) !== _instSnapshot(before.row)) throw new Error("ข้อมูลเปลี่ยนแล้ว กรุณาตรวจยอดอีกครั้ง");
+      const discount = (Math.round(Number(next.row.discount || 0)*100) + next.applyCents)/100;
+      const rows = next.rows.map(row => row === next.row ? {...row, discount, discountReason: [row.discountReason,docLabel(sd)].filter(Boolean).join(" · ")} : row);
+      tx.update(sourceRef,{installAssignments: rows, updatedAt: serverTimestamp()});
+      tx.update(sdRef,{dmgDeductDone: next.remainingCents === 0, dmgDeductedAmt:(next.applied+next.applyCents)/100,
+        dmgDeductedFrom: project.docNumber, dmgDeductDoneAt:new Date().toISOString(), dmgDeductDoneBy:currentUser?.name || currentUser?.email || "", updatedAt:serverTimestamp()});
+    });
+    toast("บันทึกยอดหักค่าช่างแล้ว","success");
+  } catch (error) { toast(error.message,"error"); }
 };
 // ☑ 读某师傅块里勾选了哪几单(从DOM实时读) — null=没有勾选框(如从别处调)→当全部; Set=勾选的key(可能空) (owner 2026-09-17「可以选择付哪几笔」)
 function _settleSelKeys(iid) {
@@ -28339,7 +30400,11 @@ window._instSetRR = async (pid, val) => {
 function _instAsgRR(p, a) {
   const own = String((a && a.rrNo) || "").trim();
   if (own) return own;
-  return _instAssigns(p).length <= 1 ? String(p?.stages?.STEP?.rrNumber || "").trim() : "";
+  return _assignmentRoundSeq(a || {}) === 1 && _instAssigns(p).length <= 1 ? String(p?.stages?.STEP?.rrNumber || "").trim() : "";
+}
+function _instAsgPS(p, a) {
+  const own = a?.paidPS || (Array.isArray(a?.payments) && a.payments.length ? a.payments[a.payments.length - 1].ps : "");
+  return String(own || (_assignmentRoundSeq(a || {}) === 1 && _instAssigns(p).length <= 1 ? p?.installPaidPS : "") || "").trim();
 }
 // ✍️ เขียน RR ของรายการจ่าย (ไม่ทับรายการอื่น) — ใบที่มีช่างคนเดียว เซฟลงช่องเดิมของใบด้วย รายงานเก่าจะได้ยังเห็น
 window._instSetAsgRR = async (pid, asgId, val) => {
@@ -28360,7 +30425,7 @@ window._instSetAsgRR = async (pid, asgId, val) => {
     return;
   }
   const patch = { installAssignments: newA, updatedAt: serverTimestamp() };
-  if (newA.length === 1) patch.stages = { STEP: { rrNumber: v } };
+  if (newA.length === 1 && _assignmentRoundSeq(newA[0]) === 1) patch.stages = { STEP: { rrNumber: v } };
   try {
     await setDoc(doc(db, "projects", pid), patch, { merge: true });
     Object.assign(p, { installAssignments: newA });
@@ -28373,7 +30438,7 @@ window._instSetAsgRR = async (pid, asgId, val) => {
 function _instRRPSHtml(p, a, hidePs) {
   const canRR = (typeof canAssignInstaller === "function" && canAssignInstaller()) || permIsAdmin() || _inDept("ฝ่ายบัญชี") || (typeof isAccountantAccept === "function" && isAccountantAccept());
   const rr = _instAsgRR(p, a);
-  const ps = String((a && a.paidPS) || (a && Array.isArray(a.payments) && a.payments.length ? a.payments[a.payments.length - 1].ps : "") || p?.installPaidPS || "").trim();
+  const ps = _instAsgPS(p, a);
   const psHtml = hidePs ? "" : (ps ? `<span style="font-size:10px;color:#0369a1;font-weight:700;" title="เลขที่จ่าย PS·付款号">PS ${escapeHTML(ps)}</span>` : `<span style="font-size:9.5px;color:#cbd5e1;">PS —</span>`);
   return `<div style="margin-top:3px;display:flex;gap:5px;align-items:center;flex-wrap:wrap;"><span style="font-size:10px;color:#64748b;font-weight:700;">RR</span><input type="text" value="${escapeAttr(rr)}" ${canRR ? "" : "readonly"} onchange="window._instSetAsgRR('${p.id}','${escapeAttr(String((a && a.id) || ""))}',this.value)" onclick="event.stopPropagation()" placeholder="RR号·ที่ม RR" style="width:98px;font-size:10px;padding:1px 5px;border:1px solid #cbd5e1;border-radius:4px;" />${psHtml}</div>`;
 }
@@ -28464,7 +30529,7 @@ function _instEditDepBtn(p, a) {
   return `<br><button type="button" onclick="event.stopPropagation();window._instEditDeposit('${p.id}','${escapeAttr(a.id || "0")}')" title="แก้/ยกเลิกมัดจำที่กรอกผิด·改或取消输错的订金" style="font-size:9px;padding:1px 6px;border:1px solid #fcd34d;background:#fffbeb;color:#b45309;border-radius:4px;cursor:pointer;font-weight:700;margin-top:2px;">✏️ แก้/ยกเลิกมัดจำ·改/取消订金</button>`;
 }
 function _instPSTd(p, a) {
-  const ps = String((a && a.paidPS) || (a && Array.isArray(a.payments) && a.payments.length ? a.payments[a.payments.length - 1].ps : "") || p?.installPaidPS || "").trim();
+  const ps = _instAsgPS(p, a);
   const canPS = permIsAdmin() || _inDept("ฝ่ายบัญชี") || (typeof isAccountantAccept === "function" && isAccountantAccept()) || (typeof canAssignInstaller === "function" && canAssignInstaller());
   // 💳 已付过款的行 → PS栏可编辑(会计后填, 空时黄底提示还没填); 没付款的照显 —
   if (canPS && a && _instPaidAmt(a) > 0) {
@@ -28492,8 +30557,9 @@ window._payInstallerOne = async (pid, asgId) => {
   // 🆕 (owner 2026-10-15 / Paul) งวดสุดท้าย(จ่ายให้ครบ)=ต้องมีรูปติดตั้ง(+เลขผลิตถ้าล็อก); มัดจำ/ก่อนจบงานจ่ายสะสมได้ ≤ 50% ของยอดเต็ม
   { const _asgFull = _instAsgAmt(a), _willPaid = prevPaid + amt, _isFinal = _willPaid >= _asgFull - 0.01;
     if (_isFinal) {
-      if (!_hasInstallPhotoForPayment(p)) { toast("⛔ งวดสุดท้าย(จ่ายให้ครบ)ต้องมีรูปติดตั้งก่อน · 付清尾款必须先有安装照片(订金可先付)", "error"); return; }
-      if (_prodPayLockOn && !_payProdNoOK(p)) { toast("⛔ ยังไม่มีเลขผลิต · 缺生产完成号,先让生产部点「生产完成」出号", "error"); return; }
+      if (_assignmentRoundSeq(a) > 1 && !_instAsgReady(p, a)) { toast("รอบนี้ยังไม่เสร็จ จ่ายได้เฉพาะมัดจำไม่เกิน 50%", "error"); return; }
+      if (!_hasInstallPhotoForPayment(p, a)) { toast("⛔ งวดสุดท้าย(จ่ายให้ครบ)ต้องมีรูปติดตั้งก่อน · 付清尾款必须先有安装照片(订金可先付)", "error"); return; }
+      if (_prodPayLockOn && !_payProdNoOK(p, a)) { toast("⛔ ยังไม่มีเลขผลิต · 缺生产完成号,先让生产部点「生产完成」出号", "error"); return; }
     } else if (_willPaid > _asgFull * 0.5 + 0.01) {
       toast("⛔ มัดจำ/ก่อนจบงานจ่ายได้ไม่เกิน 50% ของยอดเต็ม · 订金(做完前)累计最多付50%, 剩下等有安装照再付清", "error"); return;
     } }
@@ -28537,30 +30603,41 @@ window._settleInstaller = async (iid) => {
   const now = new Date().toISOString(), batchId = iid + "_" + now.slice(0, 10), by = currentUser?.name || currentUser?.email || "";
   const affected = []; let blockedN = 0, blockedNoNo = 0;
   projects.forEach(p => {
-    if (p.status === "cancelled" || !p.stages?.STEP?.installApproved) return;   // 🆕 结案单也能汇总结算(欠师傅费不因结案消失, 与周结算卡口径一致), 只排除取消 (owner 2026-09-17)
+    if (p.status === "cancelled") return;   // 🆕 结案单也能汇总结算(欠师傅费不因结案消失, 与周结算卡口径一致), 只排除取消 (owner 2026-09-17)
     const asg = _instAssigns(p);
-    const mine = asg.filter(a => _instIsMine(a, iid) && !a.settled && !a.paid && _instNeedsPay(a) && (!_sel || _sel.has(p.id + ":" + (a.id || "0"))));   // ✅ 分期付过的尾款单也能一起汇总交会计 (owner 2026-10-10「所有采购要付的都应该可以汇总」); 金额只算剩余尾款(见下_instRemain)
-    if (!mine.length) return;
+    const candidates = asg.filter(a => _instAsgReady(p, a) && _instIsMine(a, iid) && !a.settled && !a.paid && _instNeedsPay(a) && (!_sel || _sel.has(p.id + ":" + (a.id || "0"))));   // ✅ 分期付过的尾款单也能一起汇总交会计 (owner 2026-10-10「所有采购要付的都应该可以汇总」); 金额只算剩余尾款(见下_instRemain)
     // 🆕 (owner 2026-10-15 / Paul) ส่งบัญชีได้โดยไม่ต้องมีรูปติดตั้ง (เผื่อจ่ายมัดจำก่อนติดตั้ง) — ด่านรูปอยู่ที่ตอนจ่ายงวดสุดท้ายแล้ว · 交会计不再卡安装照(订金可先交), 照片关卡移到付清尾款那步
-    if (_prodPayLockOn && !_payProdNoOK(p)) { blockedNoNo += mine.length; return; }    // ⛔ 锁开启时: 没生产完成号(且非跳过生产)→ 挡住; 测试模式(关)不挡
+    // รอบร้อยสายไฟที่ระบุชัดและเสร็จแล้วส่งเข้าคิวบัญชีได้ก่อนออกเลขผลิต
+    const mine = candidates.filter(a => !_prodPayLockOn || _payProdNoOK(p, a));
+    blockedNoNo += candidates.length - mine.length;
+    if (!mine.length) return;
     const _no = _prodDoneNo(p);   // 🔢 记进结算记录, 付款可追溯
-    const newAssigns = asg.map(a => (_instIsMine(a, iid) && !a.settled && !a.paid && _instNeedsPay(a)) ? { ...a, settled: true, settledAt: now, settledBy: by, batchId, prodDoneNo: _no } : a);
+    const selectedAssignments = new Set(mine);
+    const newAssigns = asg.map(a => selectedAssignments.has(a) ? { ...a, settled: true, settledAt: now, settledBy: by, batchId, prodDoneNo: _no } : a);
     affected.push({ p, newAssigns, amt: mine.reduce((s, a) => s + _instRemain(a), 0), n: mine.length, no: _no });   // 💰 分期付过的只汇总「剩余尾款」(_instRemain=应付−已付), 全额没付过的=全额
   });
   const inst = (iid.startsWith("__noid__") || typeof _installerById !== "function") ? null : _installerById(iid);
   const nm = inst?.name || (affected[0] && _instAssigns(affected[0].p).find(a => _instIsMine(a, iid))?.installerName) || (iid.startsWith("__noid__") ? iid.slice(8) : iid);
   if (!affected.length) { const _m = blockedNoNo ? `⛔ ${blockedNoNo} รายการยังไม่มีเลขผลิต — ให้ฝ่ายผลิตกด「生产完成」ออกเลขก่อน · 缺生产完成号,请生产部先点生产完成出号` : blockedN ? `⛔ ${blockedN} รายการยังไม่มีรูปติดตั้ง — จ่ายไม่ได้ · 缺安装照不能交` : "ไม่มีรายการ · 无可结算"; toast(_m, (blockedN || blockedNoNo) ? "error" : ""); return; }
   const tot = affected.reduce((s, x) => s + x.amt, 0), cnt = affected.reduce((s, x) => s + x.n, 0);
+  affected.forEach(x => { x.beforeAssignments = _instSnapshot(_instAssigns(x.p)); });
   let msg = `สรุปจ่ายค่าติดตั้ง · 汇总交会计\n\n师傅 ${nm}：${cnt} รายการ, 合计 ฿${tot.toLocaleString()}`;
-  msg += `\n\n🔢 生产完成号:\n${affected.map(x => "• " + docLabel(x.p) + "  " + (x.no || "(ข้ามผลิต·跳过生产)")).join("\n")}`;
+  msg += `\n\n🔢 生产完成号:\n${affected.map(x => "• " + docLabel(x.p) + "  " + (x.no || (x.p.productionSkipped ? "(ข้ามผลิต·跳过生产)" : "(ยังไม่มีเลขผลิต·暂无生产号)"))).join("\n")}`;
   if (blockedN) msg += `\n\n⚠ ข้าม ${blockedN} รายการที่ยังไม่มีรูปติดตั้ง · 跳过${blockedN}项缺安装照`;
   if (blockedNoNo) msg += `\n\n⚠ ข้าม ${blockedNoNo} รายการที่ยังไม่มีเลขผลิต(生产完成号) · 跳过${blockedNoNo}项缺生产完成号`;
   msg += `\n\n确认汇总交给会计付款?`;
   if (!confirm(msg)) return;
   try {
-    const b = writeBatch(db);
-    affected.forEach(x => b.set(doc(db, "projects", x.p.id), { installAssignments: x.newAssigns, ..._instLegacyPatch(x.newAssigns), updatedAt: serverTimestamp() }, { merge: true }));
-    await b.commit();
+    await runTransaction(db, async tx => {
+      const refs = affected.map(x => doc(db, "projects", x.p.id));
+      const snapshots = await Promise.all(refs.map(ref => tx.get(ref)));
+      snapshots.forEach((snap, i) => {
+        if (!snap.exists() || _instSnapshot(_instAssigns(snap.data())) !== affected[i].beforeAssignments) {
+          throw new Error("สถานะค่าช่างเปลี่ยนแล้ว กรุณาเปิดรายการใหม่ก่อนส่งบัญชี · 师傅付款状态已变更，请刷新后重试");
+        }
+      });
+      affected.forEach((x, i) => tx.set(refs[i], { installAssignments: x.newAssigns, ..._instLegacyPatch(x.newAssigns), updatedAt: serverTimestamp() }, { merge: true }));
+    });
     affected.forEach(x => Object.assign(x.p, { installAssignments: x.newAssigns, ..._instLegacyPatch(x.newAssigns) }));
     toast(`📤 สรุปส่งบัญชี · 已汇总交会计 ${cnt} รายการ (${nm})${blockedN ? ` — ข้าม ${blockedN} 缺照` : ""}`, "success");
     logActivity("update", "installer", nm, `采购汇总安装费交会计: ${cnt}项 ฿${tot.toLocaleString()} · 生产号:${affected.map(x => x.no || "跳过").join(",")}`);
@@ -28602,10 +30679,12 @@ window._payInstaller = async (iid) => {
     const asg = _instAssigns(p);
     const mine = asg.filter(a => _instIsMine(a, iid) && a.settled && !a.paid && (!_sel || _sel.has(p.id + ":" + (a.id || "0"))));
     if (!mine.length) return;
-    if (!_hasInstallPhotoForPayment(p)) { blockedN += mine.length; return; }   // 🆕 จ่ายเต็ม=งวดสุดท้าย ต้องมีรูปติดตั้ง · 全额付清=尾款,要安装照
-    if (_prodPayLockOn && !_payProdNoOK(p)) { blockedNoNo += mine.length; return; }
-    const newAssigns = asg.map(a => { if (!(_instIsMine(a, iid) && a.settled && !a.paid)) return a; const payNow = _instRemain(a); return { ...a, paid: true, paidAt: now, paidBy: by, paidAmount: _instAsgAmt(a), payments: [...(Array.isArray(a.payments) ? a.payments : []), { amt: payNow, at: now, by, ps: "" }] }; });   // 💰 整笔付清: paidAmount=应付, 记一笔付款(PS稍后填)
-    affected.push({ p, newAssigns, amt: mine.reduce((s, a) => s + _instRemain(a), 0), n: mine.length });   // 本次实付=剩余(若之前分期付过, 只付剩下的)
+    const withPhoto = mine.filter(a => (_assignmentRoundSeq(a) === 1 || _instAsgReady(p, a)) && _hasInstallPhotoForPayment(p, a)); blockedN += mine.length - withPhoto.length;   // 🆕 จ่ายเต็ม=งวดสุดท้าย ต้องมีรูปติดตั้ง · 全额付清=尾款,要安装照
+    const eligible = withPhoto.filter(a => !_prodPayLockOn || _payProdNoOK(p, a));
+    blockedNoNo += withPhoto.length - eligible.length;
+    if (!eligible.length) return;
+    const newAssigns = asg.map(a => { if (!eligible.includes(a)) return a; const payNow = _instRemain(a); return { ...a, paid: true, paidAt: now, paidBy: by, paidAmount: _instAsgAmt(a), payments: [...(Array.isArray(a.payments) ? a.payments : []), { amt: payNow, at: now, by, ps: "" }] }; });   // 💰 整笔付清: paidAmount=应付, 记一笔付款(PS稍后填)
+    affected.push({ p, newAssigns, amt: eligible.reduce((s, a) => s + _instRemain(a), 0), n: eligible.length });   // 本次实付=剩余(若之前分期付过, 只付剩下的)
   });
   if (!affected.length) { const _m = blockedNoNo ? `⛔ ${blockedNoNo} รายการยังไม่มีเลขผลิต(生产完成号) · 缺生产完成号` : blockedN ? `⛔ ${blockedN} รายการยังไม่มีรูปติดตั้ง — จ่ายเต็มต้องมีรูป · 缺安装照不能付清(先上传安装照)` : "ไม่มีรายการรอจ่าย · 无待付"; toast(_m, (blockedN || blockedNoNo) ? "error" : ""); return; }
   const inst = (iid.startsWith("__noid__") || typeof _installerById !== "function") ? null : _installerById(iid);
@@ -28632,7 +30711,7 @@ window._payToPurch = async (id) => {
   const p = projects.find(x => x.id === id); if (!p) return;
   const canDo = permIsAdmin() || (typeof permCan === "function" && permCan("edit")) || (typeof canReleaseThisOrder === "function" && canReleaseThisOrder(p));
   if (!canDo) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
-  if (!p.stages?.STEP?.installApproved) { toast("ต้องติดตั้งเสร็จก่อน · 请先标安装完成再交采购", "error"); return; }
+  if (!_instAssigns(p).some(a => _instAsgReady(p, a))) { toast("ต้องมีรอบที่เสร็จก่อน · 请先完成进场", "error"); return; }
   if (p.payToPurch) { toast("ยืนยันแล้ว · 已交采购付款", "info"); return; }
   if (!confirm(`ยืนยันงานเสร็จ → ส่งจัดซื้อจ่ายค่าติดตั้งช่าง?\n确认完工 → 交采购付安装商款?\n\n${docLabel(p)}`)) return;
   const now = new Date().toISOString(), by = currentUser?.name || currentUser?.email || "";
@@ -28716,7 +30795,7 @@ window._instVoucher = async (iid, mode) => {
   }
   // 🔗 一起去安装/费用覆盖的其它单(mergeChildren=安装费并单; travelChildren=路费并单) → 印在凭证上, 让付款人看到这笔费也涵盖这些单 (owner 2026-09-26 SF105910)
   const _docCust = no => { const cp = projects.find(pp => String(pp.docNumber || "").trim() === String(no).trim()); return cp ? String(cp.customer || "").slice(0, 18) : ""; };
-  const rows = list.map((x, i) => { const cov = [...new Set([...(Array.isArray(x.a.mergeChildren) ? x.a.mergeChildren : []), ...(Array.isArray(x.a.travelChildren) ? x.a.travelChildren : [])].map(s => String(s || "").trim()).filter(Boolean))]; const _full = _instAsgAmt(x.a), _paid = _instPaidAmt(x.a), _rem = _instRemain(x.a); const _partNote = _paid > 0 ? ` (ยอดเต็ม·应付฿${_full.toLocaleString()} จ่ายแล้ว·已付฿${_paid.toLocaleString()} งวดนี้·本次฿${_rem.toLocaleString()})` : ""; return { i: i + 1, so: docLabel(x.p), cust: String(x.p.customer || "").slice(0, 40), branch: String(x.p.branch || "").slice(0, 40), date: String(x.p.installDate || "").slice(0, 10), prodNo: _prodDoneNo(x.p) || "", price: Number(x.a.price) || 0, extra: Number(x.a.extraCost) || 0, amt: _rem, okBy: _nickName(x.p.stages?.STEP?.installApprovedBy || ""), okDate: String(x.p.stages?.STEP?.installApprovedAt || "").slice(0, 10), runDate: String(x.p.prodHandoffReceivedAt || "").slice(0, 10), note: String((x.a && x.a.note) || x.p.installNote || "") + _partNote, covered: cov, coveredTxt: cov.map(c => c + (_docCust(c) ? "(" + _docCust(c) + ")" : "")).join(", ") }; });
+  const rows = list.map((x, i) => { const cov = [...new Set([...(Array.isArray(x.a.mergeChildren) ? x.a.mergeChildren : []), ...(Array.isArray(x.a.travelChildren) ? x.a.travelChildren : [])].map(s => String(s || "").trim()).filter(Boolean))]; const _full = _instAsgAmt(x.a), _paid = _instPaidAmt(x.a), _rem = _instRemain(x.a); const _partNote = _paid > 0 ? ` (ยอดเต็ม·应付฿${_full.toLocaleString()} จ่ายแล้ว·已付฿${_paid.toLocaleString()} งวดนี้·本次฿${_rem.toLocaleString()})` : ""; return { i: i + 1, so: docLabel(x.p) + " · รอบ " + _visitNumber(x.p, _assignmentRoundSeq(x.a)), cust: String(x.p.customer || "").slice(0, 40), branch: String(x.p.branch || "").slice(0, 40), date: String(_assignmentVisitDate(x.p, x.a) || "").slice(0, 10), prodNo: _prodDoneNo(x.p) || "", price: Number(x.a.price) || 0, extra: Number(x.a.extraCost) || 0, amt: _rem, okBy: _nickName(x.p.stages?.STEP?.installApprovedBy || ""), okDate: String(x.p.stages?.STEP?.installApprovedAt || "").slice(0, 10), runDate: String(x.p.prodHandoffReceivedAt || "").slice(0, 10), note: String((x.a && x.a.note) || x.p.installNote || "") + _partNote, covered: cov, coveredTxt: cov.map(c => c + (_docCust(c) ? "(" + _docCust(c) + ")" : "")).join(", ") }; });
   if (mode === "excel") {
     // owner 2026-09-18: 凭证去掉「生产号」列
     const data = rows.map(r => ({ "No.": r.i, "SO/单号": r.so, "ติดตั้งพร้อม·一起安装": r.coveredTxt, "ลูกค้า·客户": r.cust, "สาขา·分店": r.branch, "วันติดตั้ง·安装日期": r.date, "วันรันงาน·业务接收": r.runDate, "通过安装(业务)": r.okBy, "确认日期": r.okDate, "ค่าติดตั้ง·安装费": r.price, "เดินทาง·路费": r.extra, "รวม·金额": r.amt, "หมายเหตุ·备注": r.note }));
@@ -28928,9 +31007,7 @@ window._todoAccept = async (id) => {
   let patch = null, msg = "";
   if (p.returnedTo) {
     if (!(permCan("edit") || permIsAdmin())) { toast("ไม่มีสิทธิ์ · 无权限", "error"); return; }
-    patch = p.returnedTo === "ฝ่ายผลิต/หน้างาน"
-      ? { returnedTo: "", productionReceived: false }
-      : { returnedTo: "" };
+    patch = { returnedTo: "" };
     msg = "รับเรื่องคืนแล้ว · 已收到退回";
   } else if (p.billReplyResult === "approved" && !p.billingAccepted) {
     if (!isAccountantAccept()) { toast("เฉพาะบัญชี · 仅会计可接受放单", "error"); return; }
@@ -29030,6 +31107,18 @@ window._prodHandoffReceive = (id) => {
 // ===================== 🛠 派工·选产品 (生产主管接单后选产品 → 系统按产品库工序拆开派到各部门) =====================
 // owner 2026-09-13: 业务开单界面不放产品明细(保持干净), 改由生产主管接单后在这里选产品; 选完存进 qtItems + productionArranged=true → _pbCollectUnits 就能拆工序
 let _dispatchId = null, _dispatchItems = [];
+function _dispatchCrewRequired(p) {
+  return !!p?.stepNeeded && !(p.isSupplement && p.billOnly);
+}
+function _dispatchCrewRender(p) {
+  const box = $("dispatch-crew");
+  if (!box) return;
+  box.innerHTML = _dispatchCrewRequired(p)
+    ? _crewCellHTML(p)
+    : "ไม่ต้องเลือกช่างสำหรับงานที่ไม่ต้องติดตั้ง · 无安装工作免选师傅";
+  const hint = $("dispatch-crew-hint");
+  if (hint) hint.textContent = _dispatchCrewRequired(p) && !_crewOf(p) ? "กรุณาเลือกช่างบริษัทหรือช่างนอกก่อนจัดคิวให้แผนก · 派工前请选择安装类型" : "";
+}
 window._dispatchOpen = (id) => {
   if (typeof isFloorWorker === "function" && isFloorWorker()) return toast("คนหน้างานจ่ายงานเองไม่ได้ (ให้หัวหน้าจ่าย) · 现场工人不能派工,请主管派", "error");   // 🏭 现场工人不能派工(派工弹窗含单据) (owner 2026-10-12)
   // 🎨 ฝ่ายออกแบบต้องเปิดได้: 貼紙/車貼 ที่ฝ่ายผลิตส่งมาแบบ «只选大类» ต้องให้ design เลือกสินค้า/工序ต่อ (owner 2026-10-18)
@@ -29037,6 +31126,7 @@ window._dispatchOpen = (id) => {
   if (!isProductionStaff() && !(typeof _canPickSpecificProd === "function" && _canPickSpecificProd())) return toast("เฉพาะฝ่ายผลิต/ฝ่ายออกแบบ · 仅生产/设计可派工", "error");
   const p = projects.find(x => x.id === id); if (!p) return;
   _dispatchId = id;
+  _dispatchCrewRender(p);
   _dispatchItems = (Array.isArray(p.qtItems) ? p.qtItems : []).map(it => { const _ps = _parseSize(it.size); return ({ _orig: it, gfx: (it.gfx && typeof it.gfx === "object") ? { ...it.gfx } : null, desc: it.desc || it.productName || "", productName: it.productName || "", prodId: it.prodId || "", pickCat: it.pickCat || "", oldStock: it.oldStock ? { ...it.oldStock } : null, stepPar: it.stepPar || {}, stepOrder: it.stepOrder || {}, stepGroup: it.stepGroup || {}, extraSteps: Array.isArray(it.extraSteps) ? it.extraSteps.map(e => ({ ...e })) : [], size: it.size || "", sizeW: (it.sizeW != null && String(it.sizeW) !== "") ? it.sizeW : _ps.w, sizeH: (it.sizeH != null && String(it.sizeH) !== "") ? it.sizeH : _ps.h, sizeD: (it.sizeD != null && String(it.sizeD) !== "") ? it.sizeD : _ps.d, sizeUnit: it.sizeUnit || _ps.unit || "cm", qty: it.qty || "", unit: it.unit || "", prodSteps: it.prodSteps || {}, outsource: (it.outsource && it.outsource.active) ? { ...it.outsource } : null }); });
   if ($("dispatch-target")) $("dispatch-target").textContent = docLabel(p) + " · " + (p.customer || "").slice(0, 26);
   if ($("dispatch-qt-status")) $("dispatch-qt-status").textContent = "";
@@ -29393,13 +31483,60 @@ window._dispatchPickSub = async (i, val) => {
   _dispatchRenderRows();
 };
 // 🎨 外包路1(设计部): 改某单某项 qtItem 的 outsource 字段并存 (owner 2026-10-06)
-async function _osPatchItem(pid, idx, patch) {
-  const p = projects.find(x => x.id === pid); if (!p) return false;
-  const items = (Array.isArray(p.qtItems) ? p.qtItems : []).map(x => ({ ...x }));
-  if (!items[idx]) return false;
-  items[idx].outsource = { ...(items[idx].outsource || {}), ...patch };
+function _osRerouteCan() { return permCan("edit"); }
+function _osRerouteButton(p, it, idx) {
+  if (!_osRerouteCan()) return "";
+  const blocked = p.cancelPending ? "ใบงานรอยกเลิก" : printRerouteBlock(it);
+  return blocked ? `<span style="font-size:11px;color:#64748b;">${escapeHTML(blocked)}</span>`
+    : `<button type="button" class="btn-secondary" onclick="window._osReroutePrint('${escapeAttr(p.id)}',${idx})">↩ กลับกราฟิกงานพิมพ์ · 转印刷</button>`;
+}
+window._osReroutePrint = async (pid, idx) => {
+  if (!_osRerouteCan()) { toast("ไม่มีสิทธิ์แก้ไข · 无编辑权限", "error"); return; }
+  const p = projects.find(x => x.id === pid), original = p?.qtItems?.[idx];
+  if (!original) return;
+  const blocked = printRerouteBlock(original);
+  if (blocked) { toast(blocked, "error"); return; }
+  const expected = routingStamp(original);
+  const mode = prompt("เปลี่ยนเฉพาะรายการนี้กลับกราฟิก · 转回设计\n1 = พิมพ์อย่างเดียว\n2 = พิมพ์ + ไดคัท", "1");
+  if (mode === null) return;
+  if (!["1", "2"].includes(mode.trim())) { toast("เลือก 1 หรือ 2", "error"); return; }
+  const reason = prompt("เหตุผลแก้เส้นทาง (เก็บประวัติ) · 更改原因", "");
+  if (reason === null) return;
+  if (!reason.trim()) { toast("ต้องระบุเหตุผล", "error"); return; }
+  if (!confirm(`${docLabel(p)} · ${original.desc || ""}\nกลับกราฟิก: ${mode.trim() === "2" ? "พิมพ์ + ไดคัท" : "พิมพ์"}\nไม่สั่งร้านซ้ำ ไม่เปลี่ยนยอดหรือสถานะ SO · 确认更改路线?`)) return;
   try {
-    await setDoc(doc(db, "projects", pid), { qtItems: items, updatedAt: serverTimestamp() }, { merge: true });
+    const result = await runTransaction(db, async tx => {
+      const ref = doc(db, "projects", pid), snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error("ไม่พบใบงาน");
+      const cur = snap.data();
+      if (cur.status === "cancelled" || cur.cancelPending) throw new Error("ใบงานยกเลิกหรือรอยกเลิก");
+      if (routingStamp(cur.qtItems?.[idx]) !== expected) throw new Error("รายการเปลี่ยนแล้ว กรุณาเปิดใหม่ · 项目已变更");
+      const items = cur.qtItems.slice();
+      items[idx] = reroutePrintItem(items[idx], { diecut: mode.trim() === "2", reason, by: currentUser?.name || currentUser?.email || "", at: new Date().toISOString() });
+      tx.update(ref, { qtItems: items, updatedAt: serverTimestamp() });
+      return items;
+    });
+    p.qtItems = result;
+    toast("กลับคิวกราฟิกงานพิมพ์แล้ว · 已转回设计印刷", "success");
+    try { logActivity("update", "project", docLabel(p), `เปลี่ยนเส้นทางรายการ ${idx + 1} กลับกราฟิก: ${reason}`); } catch (_) {}
+    renderHomeTodos(); renderProdBoard();
+    if (window._curTodoKey) _showTodo(window._curTodoKey);
+  } catch (e) { toast("ไม่สำเร็จ · 失败: " + e.message, "error"); }
+};
+async function _osPatchItem(pid, idx, patch, expectedItem) {
+  const p = projects.find(x => x.id === pid); if (!p?.qtItems?.[idx]) return false;
+  const expected = routingStamp(expectedItem || p.qtItems[idx]);
+  try {
+    const items = await runTransaction(db, async tx => {
+      const ref = doc(db, "projects", pid), snap = await tx.get(ref);
+      const cur = snap.exists() ? snap.data() : null, item = cur?.qtItems?.[idx];
+      if (!item || cur.status === "cancelled" || cur.cancelPending || !item.outsource?.active) throw new Error("รายการไม่อยู่เส้นทางผู้รับเหมาแล้ว กรุณาเปิดใหม่");
+      if (routingStamp(item) !== expected) throw new Error("รายการเปลี่ยนแล้ว กรุณาเปิดใหม่ · 项目已变更");
+      const next = cur.qtItems.slice();
+      next[idx] = { ...item, outsource: { ...item.outsource, ...patch } };
+      tx.update(ref, { qtItems: next, updatedAt: serverTimestamp() });
+      return next;
+    });
     p.qtItems = items;
     return true;
   } catch (e) { toast("ไม่สำเร็จ · 失败: " + (e.message || e), "error"); return false; }
@@ -29465,7 +31602,8 @@ window._osSetPurchAmount = async (pid, idx, val) => {
 window._osPayOne = async (pid, idx) => {
   if (!_osPurchCan()) { toast("เฉพาะจัดซื้อ/บัญชี · 仅采购/会计可付", "error"); return; }
   const p = projects.find(x => x.id === pid); if (!p) return;
-  const o = ((Array.isArray(p.qtItems) ? p.qtItems : [])[idx] || {}).outsource; if (!o) return;
+  const originalItem = (Array.isArray(p.qtItems) ? p.qtItems : [])[idx];
+  const o = originalItem?.outsource; if (!o) return;
   const amount = _osAmt(o);
   if (!(amount > 0)) { toast("⚠ ยังไม่ใส่จำนวนเงิน · 先填金额", "error"); return; }
   if (o.paid) { toast("จ่ายครบแล้ว · 已付清", "info"); return; }
@@ -29482,7 +31620,7 @@ window._osPayOne = async (pid, idx) => {
   const now = new Date().toISOString(), by = currentUser?.name || currentUser?.email || "";
   const newPaid = prev + amt, fully = newPaid >= amount - 0.01;
   const pays = [...(Array.isArray(o.payments) ? o.payments : []), { amt, at: now, by, ps: psv }];
-  if (await _osPatchItem(pid, idx, { paidAmount: newPaid, payments: pays, paid: fully, paidAt: fully ? now : (o.paidAt || ""), paidBy: fully ? by : (o.paidBy || ""), lastPS: psv })) {
+  if (await _osPatchItem(pid, idx, { paidAmount: newPaid, payments: pays, paid: fully, paidAt: fully ? now : (o.paidAt || ""), paidBy: fully ? by : (o.paidBy || ""), lastPS: psv }, originalItem)) {
     try { logActivity("update", "project", docLabel(p), `📦 外包付款 ฿${amt.toLocaleString()}${fully ? "(付清)" : "(分期·剩฿" + (amount - newPaid).toLocaleString() + ")"} PS:${psv} · 分包商=${o.subName || ""}`); } catch (e) {}
     toast(fully ? "✅ จ่ายครบแล้ว · 已付清" : `💰 บันทึกจ่าย ฿${amt.toLocaleString()} · เหลือ ฿${(amount - newPaid).toLocaleString()} · 已登记,剩余下次付`, "success");
     renderHomeTodos(); if (window._curTodoKey) _showTodo(window._curTodoKey);
@@ -29577,6 +31715,12 @@ window._dispatchSaveDraft = async () => {
 window._dispatchSave = async () => {
   const id = _dispatchId; if (!id) return;
   const p = projects.find(x => x.id === id); if (!p) return;
+  if (_dispatchCrewRequired(p) && !_crewOf(p)) {
+    _dispatchCrewRender(p);
+    $("dispatch-crew")?.scrollIntoView({ block: "nearest" });
+    toast("กรุณาเลือก 🏢 ช่างบริษัท หรือ 🚚 ช่างนอก ก่อนจัดคิวให้แผนก · 派工前请选择安装类型", "error");
+    return;
+  }
   const items = _dispatchBuildItems();
   const _itemProd = it => it.prodId ? (products || []).find(x => x.id === it.prodId) : _prodByName(it.desc);
   if (!items.length) { if (!confirm("ยังไม่ได้เลือกสินค้า จะไม่มีขั้นตอนส่งให้แผนก · 没选产品, 这单不会拆出任何工序。仍要派工吗?")) return; }
@@ -30037,7 +32181,8 @@ function _crewCellHTML(p) {
         <input type="date" value="${escapeAttr(String(isoDate(p.installDate || "") || "").slice(0, 10))}" onchange="event.stopPropagation();window._crewSetDate('${p.id}',this.value)" style="font-size:10px;padding:1px 3px;border:1px solid #a5b4fc;border-radius:5px;width:110px;" />
       </div>
     </div>` : "";
-  const warn = _crewPending(p) ? `<div style="font-size:10px;color:#b91c1c;font-weight:700;margin-top:3px;">⏳ ยังไม่ระบุ — งานยังไม่ไปฝ่ายจัดซื้อ · 未指定,不会转采购</div>` : "";
+  const warn = (_pay100Block(p) ? `<div style="font-size:10px;color:#b91c1c;font-weight:800;margin-top:3px;white-space:normal;max-width:230px;">⛔ ลูกค้ายังไม่จ่ายครบ 100% — ยังเลือกช่างไม่ได้ · 未付清,不能指定师傅</div>` : "")
+    + (_crewPending(p) ? `<div style="font-size:10px;color:#b91c1c;font-weight:700;margin-top:3px;">⏳ ยังไม่ระบุ — งานยังไม่ไปฝ่ายจัดซื้อ · 未指定,不会转采购</div>` : "");
   return `<div style="margin-top:5px;padding-top:5px;border-top:1px dashed #e2e8f0;">
     <div style="font-size:9.5px;color:#94a3b8;font-weight:700;margin-bottom:3px;">🔧 ใครติดตั้ง · 谁安装</div>
     <div style="display:inline-flex;gap:5px;">${btn("inhouse")}${btn("outside")}</div>${inBox}${warn}${resend}</div>`;
@@ -30048,6 +32193,7 @@ window._setCrew = async (id, val) => {
   const p = projects.find(x => x.id === id); if (!p) return;
   if (typeof _ogPending === "function" && _ogPending(p)) { toast("⛔ ใบนี้รอคุณพอลอนุมัติก่อน — ยังจัดช่างไม่ได้ · 此单等Paul批准后才能排师傅", "error"); return; }   // 🚦 openGate没批→禁止排师傅 (Paul 2026-10-09)
   const next = (_crewOf(p) === val) ? "" : val;   // กดซ้ำปุ่มเดิม = ถอนการเลือก
+  if (next) { const _pb = _pay100Block(p); if (_pb) { toast(_pb, "error"); return; } }   // 💰 จ่าย 100% ยังไม่ครบ = เลือกช่างไม่ได้ (ถอนการเลือกยังทำได้)
   // ⚠️ จัดช่างไปแล้วแต่มากดเปลี่ยน → เตือนก่อน แต่ **ไม่ถอดช่างให้เอง** (เจ้าของสั่ง: ให้จัดซื้อไปถอดเอง)
   //    已排师傅又改类型: 只警告, 不自动移除师傅
   if (p.installerId && next !== _crewOf(p)) {
@@ -30061,6 +32207,7 @@ window._setCrew = async (id, val) => {
   try {
     await setDoc(doc(db, "projects", id), patch, { merge: true });
     Object.assign(p, { installCrew: next, installCrewBy: by, installCrewAt: now, installCrewLog: log });
+    if (_dispatchId === id && !$("dispatch-modal")?.classList.contains("hidden")) _dispatchCrewRender(p);
     logActivity("update", "project", docLabel(p), `🔧 生产指定安装类型: ${next || "(ถอนการเลือก·取消)"}`);
     toast(next === "inhouse" ? "🏢 ช่างบริษัท — ไม่ส่งไปจัดซื้อ · 公司师傅,不转采购"
         : next === "outside" ? "🚚 ช่างนอก — ส่งไปการ์ดจัดช่างของจัดซื้อ · 外包,已转采购"
@@ -30075,6 +32222,7 @@ window._crewSetInstaller = async (id, instId) => {
   const p = projects.find(x => x.id === id); if (!p) return;
   if (typeof _ogPending === "function" && _ogPending(p)) { toast("⛔ ใบนี้รอคุณพอลอนุมัติก่อน — ยังจัดช่างไม่ได้ · 此单等Paul批准后才能排师傅", "error"); return; }   // 🚦 openGate没批→禁止排师傅 (Paul 2026-10-09)
   if (!_crewIsInhouse(p)) { toast("ใบช่างนอก ให้ฝ่ายจัดซื้อจัดช่าง · 外包单由采购排师傅", "error"); return; }
+  if (instId) { const _pb = _pay100Block(p); if (_pb) { toast(_pb, "error"); return; } }   // 💰 จ่าย 100% ยังไม่ครบ = จัดช่างไม่ได้ (ถอดช่างยังทำได้)
   const inst = instId ? _installerById(instId) : null;
   const patch = { installerId: instId || "", installerName: inst?.name || "", installerSetBy: currentUser?.name || currentUser?.email || "-", installerSetAt: new Date().toISOString(), updatedAt: serverTimestamp() };
   try {
@@ -30090,6 +32238,7 @@ window._crewSetDate = async (id, val) => {
   if (!_crewCanSet()) { toast("เฉพาะฝ่ายผลิต · 仅生产部", "error"); return; }
   const p = projects.find(x => x.id === id); if (!p) return;
   if (!_crewIsInhouse(p)) { toast("ใบช่างนอก ให้ฝ่ายจัดซื้อกำหนดวัน · 外包单由采购定日期", "error"); return; }
+  if (val) { const _pb = _pay100Block(p); if (_pb) { toast(_pb, "error"); return; } }   // 💰 จ่าย 100% ยังไม่ครบ = ฝ่ายผลิตนัดวันออกติดตั้งไม่ได้
   try {
     await setDoc(doc(db, "projects", id), { installDate: val || "", updatedAt: serverTimestamp() }, { merge: true });
     Object.assign(p, { installDate: val || "" });
@@ -30103,7 +32252,7 @@ window._crewSetDate = async (id, val) => {
 //    ใช้ซ่อนออกจากยอด「ต้องทำ」ของการ์ดขั้นตอนผลิต (p-recv/p-torun/p-making) เท่านั้น — ดู [[หมายเหตุใน defs.production]]
 //    2 สัญญาณ: (1) ติดตั้งไปแล้วจริง (installApproved) → งานเดินไปไกลกว่าขั้นผลิตแล้วโดยธรรมชาติ
 //              (2) ฝ่ายผลิตกด「✅ เก็บเป็นเสร็จแล้ว」เอง (prodManualDone) → เคสอื่นที่ไม่เข้า(1) แต่ยืนยันว่าจบแล้ว
-function _prodStageDone(p) { return !!(p?.stages?.STEP?.installApproved) || !!p?.prodManualDone; }
+function _prodStageDone(p) { if (p?.variationProductionActive) return !!p.productionDone || !!p.prodManualDone; return !!(p?.stages?.STEP?.installApproved) || !!p?.prodManualDone; }
 // 🗂 ต่อการ์ด (key) จำไว้ว่ากำลังดู "ต้องทำ" หรือ "เสร็จแล้ว" อยู่ — ไม่รีเซ็ตเวลาเปิดการ์ดซ้ำในเซสชันเดียวกัน
 let _prodDoneShow = {};
 window._prodToggleDone = (key) => { _prodDoneShow[key] = !_prodDoneShow[key]; try { window._showTodo(key); } catch (e) {} };
@@ -30231,7 +32380,16 @@ function _salesTable(title, color, arr, withReason, withActions, withProdDates, 
 //    แน็ค (มีสิทธิ์ editInstall) แก้วันที่/ติ๊กเสร็จได้ตรงนี้เลย · คนอื่นเห็นเป็นข้อความอย่างเดียว
 //    แยกออกมาเพื่อให้ 2 ที่แสดงเหมือนกันเป๊ะ แก้ทีเดียวตรงกันทั้งคู่ (owner 2026-08-03)
 //    安装状态格: 列表和「待协调安装」卡共用一个函数, 保证两处完全一致
-function _installCellHTML(p) {
+function _installCellHTML(p, showDeliveryDate = false) {
+  if (showDeliveryDate && !p.stepNeeded && !effectiveInstallDate(p) && !p.stages?.STEP?.installApproved) {
+    const date = displayDate(isoDate(p.deliveryDate));
+    if (date) {
+      return _roundCompletionHTML(p) + `<span style="color:#0f766e;font-weight:600;">🚚 ส่งของ·送货 ${escapeHTML(date)}</span>`;
+    }
+  }
+  return _roundCompletionHTML(p) + _mainInstallCellHTML(p);
+}
+function _mainInstallCellHTML(p) {
   const _done = !!p.stages?.STEP?.installApproved;
   const _iiso = (typeof effectiveInstallDate === "function" ? isoDate(effectiveInstallDate(p)) : "") || isoDate(p.installDate || "");
   const _id = /^\d{4}-\d{2}-\d{2}/.test(_iiso || "") ? _iiso.slice(0, 10) : "";
@@ -30240,7 +32398,7 @@ function _installCellHTML(p) {
   if (typeof _canEditInstall === "function" && _canEditInstall()) {
     return `<div style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:#fffbeb;border:1px dashed #f59e0b;border-radius:6px;padding:2px 5px;" onclick="event.stopPropagation();" title="แก้ได้ตรงนี้ · 这里可以直接改">
       <input type="date" value="${escapeAttr(_id)}" onchange="window._setInstall('${p.id}','date',this.value)" title="👉 แก้ได้·可改" style="font-size:10px;padding:1px 3px;border:1px solid #f59e0b;border-radius:5px;width:112px;background:#fff;" />
-      <label style="font-size:10px;display:inline-flex;align-items:center;gap:2px;cursor:pointer;color:${_done ? "#16a34a" : "#64748b"};font-weight:700;"><input type="checkbox" ${_done ? "checked" : ""} onchange="window._setInstall('${p.id}','done',this.checked)" style="cursor:pointer;" />✅完成</label>
+      <label style="font-size:10px;display:inline-flex;align-items:center;gap:2px;cursor:pointer;color:${_done ? "#16a34a" : "#64748b"};font-weight:700;"><input type="checkbox" ${_done ? "checked" : ""} onchange="window._setInstall('${p.id}','done',this.checked)" style="cursor:pointer;" />ติดตั้งหลักเสร็จ·首装完成</label>
     </div>`;
   }
   if (_done) return `<span style="color:#16a34a;font-weight:700;">✅ ติดตั้งเสร็จ·安装完成</span>`;
@@ -30254,7 +32412,7 @@ function _flowStepHTML(p) {
   const hd = k => !!String(p?.stages?.[k]?.docNumber || "").trim();
   const st = (emoji, th, zh, color, bg) => `<span style="background:${bg};color:${color};font-weight:700;padding:2px 7px;border-radius:6px;font-size:10px;white-space:nowrap;">${emoji} ${th}·${zh}</span>`;
   if (!p?.closeStatus && _isPartialPaid(p)) return st("💰", "รับบางส่วน ยังค้าง", "部分收款·还欠", "#b45309", "#fef3c7");   // 🧾 有RE但只付一部分 → 不算结案(不看status标志) (owner 2026-10-12)
-  if (p?.closeStatus || p?.status === "paid" || hd("PAID")) return st("✅", "ปิดงาน/รับเงิน", "已结案", "#166534", "#dcfce7");
+  if (p?.closeStatus || (p?.status === "paid" && !_paidFlagRolledBack(p)) || hd("PAID")) return st("✅", "ปิดงาน/รับเงิน", "已结案", "#166534", "#dcfce7");
   if (hd("BI")) return st("💳", "วางบิลแล้ว", "已开账单", "#0e7490", "#cffafe");
   if (hd("IV")) return st("🧾", "ออก IV แล้ว", "已开发票", "#1e40af", "#dbeafe");
   if (p?.stages?.CM?.status === "done" || p?.cmSigned) return st("📦", "ส่งมอบแล้ว", "已交付", "#7c3aed", "#ede9fe");
@@ -30292,6 +32450,7 @@ function _salesTableBody(a, page) {
   const _dueCfg = (opts && opts.dueField) ? opts.dueField : null;
   const _biBad = !!(opts && opts.biBad);   // 🚧 การ์ด「วางบิลแล้วข้อมูลไม่ครบ」→ เพิ่มคอลัมน์บอกว่าใบนี้ขาดอะไร · 加一列标出缺什么
   const _pick = !!(opts && opts.pick);     // ☑ ติ๊กเลือกหลายใบเพื่อย้ายเข้าการ์ดหนี้ · 多选批量移动
+  const _dac = !!(opts && opts.docAcct);   // 📁 การ์ดบัญชี「ทั้งหมด」→ คอลัมน์ติ๊ก「เอกสารอยู่ที่บัญชี」(อั้ง 2026-11-30) · 「文件在会计」勾选列
   const _cxk = !!(opts && opts.capexKind); // 🔧/📄 การ์ด Capex ฝ่ายขาย → คอลัมน์เลือกประเภท ซ่อม/ปกติ + แถวยังไม่เลือกเป็นสีเหลือง (อั้ง 2026-09-12)
   // 📅 การ์ดที่มีวันครบกำหนด → เรียงใกล้ครบกำหนดขึ้นบน (เลยกำหนดบนสุด, ไม่มีวันที่ล่างสุด) ตามมติที่ประชุม
   //    ไม่มี dueField → เรียงแบบเดิม (ค้างขั้นนี้นานสุดขึ้นบน) · 无到期日的卡维持原排序
@@ -30319,7 +32478,7 @@ function _salesTableBody(a, page) {
   const _pickHead = _pick
     ? `<th title="ติ๊กทั้งหน้านี้ · 全选本页" style="text-align:left;padding:3px 6px;white-space:nowrap;border-bottom:1px solid #cbd5e1;position:sticky;top:0;z-index:3;background:#f1f5f9;"><input type="checkbox" class="df-ck-page" ${_pageAllOn ? "checked" : ""} onclick="event.stopPropagation();window._dfAllPage(this.checked)" style="cursor:pointer;width:15px;height:15px;" /></th>`
     : "";
-  const head = `<tr style="background:#f1f5f9;">${_pickHead}${th("ปี/ด·年/月")}${th("SO/SN")}${_cxk ? th(_cxFHead("s-capex-installed", "pick", "เลือกแล้ว/ยังไม่เลือก·已选/未选")) + th(_cxFHead("s-capex-installed", "kind", "🔧/📄 ประเภท Capex·类型")) : ""}${_docCols.map(k => th(`เลขที่ ${k} · ${k}号`)).join("")}${_biBad ? th("⚠ ขาดอะไร · 缺什么") : ""}${_dueCfg ? th(`📅 ${_dueCfg.label}`) : ""}${th("ลูกค้า·客户")}${th("ผู้ดูแล·负责人")}${th("ใบเสนอราคา·QT")}${th("Group")}${th("AMT")}${th("สาขา·分行")}${th("สถานะ·状态")}${th("📍อยู่การ์ดไหน·所在卡/步骤")}${th("🔧 ติดตั้ง·安装状态")}${withProdDates ? th("📅下单给生产") + th("📅生产接收") : ""}${th("หมายเหตุ·备注")}${withReason ? th("↩原因") : ""}${th("จัดการ·操作")}${th("แก้·编辑")}</tr>`;
+  const head = `<tr style="background:#f1f5f9;">${_pickHead}${th("ปี/ด·年/月")}${th("SO/SN")}${_cxk ? th(_cxFHead("s-capex-installed", "pick", "เลือกแล้ว/ยังไม่เลือก·已选/未选")) + th(_cxFHead("s-capex-installed", "kind", "🔧/📄 ประเภท Capex·类型")) : ""}${_dac ? th("📁 เอกสารอยู่ที่บัญชี·文件在会计") : ""}${_docCols.map(k => th(`เลขที่ ${k} · ${k}号`)).join("")}${_biBad ? th("⚠ ขาดอะไร · 缺什么") : ""}${_dueCfg ? th(`📅 ${_dueCfg.label}`) : ""}${th("ลูกค้า·客户")}${th("ผู้ดูแล·负责人")}${th("ใบเสนอราคา·QT")}${th("Group")}${th("AMT")}${th("สาขา·分行")}${th("สถานะ·状态")}${th("📍อยู่การ์ดไหน·所在卡/步骤")}${th(prodStage || handoff || opts?.showDeliveryDate ? "📅 ติดตั้ง / ส่งของ·安装 / 送货" : "🔧 ติดตั้ง·安装状态")}${withProdDates ? th("📅下单给生产") + th("📅生产接收") : ""}${th("หมายเหตุ·备注")}${withReason ? th("↩原因") : ""}${th("จัดการ·操作")}${th("แก้·编辑")}</tr>`;
   const rows = sorted.slice((pg - 1) * _ST_PAGE_SIZE, pg * _ST_PAGE_SIZE).map(p => {
     // ⚠ ป้ายเลยกำหนด — แยกบรรทัดใต้สถานะเสมอ (ไม่ห้อยติดท้ายข้อความยาว-สั้นไม่เท่ากัน) · 超期标签固定另起一行(不再跟在文字后面忽左忽右)
     const sla = slaStatus(p);
@@ -30335,12 +32494,14 @@ function _salesTableBody(a, page) {
     const _bp = sxBadgeParts(p);
     const _soCell = `<div><b style="display:inline-block;min-width:88px;color:#1d4ed8;text-decoration:underline;">${escapeHTML(p.docNumber || "")}</b></div>`
       + (String(_bp.tags || "").trim() ? `<div style="margin-top:2px;">${_bp.tags}</div>` : "")
-      + (_anyWho ? `<div style="margin-top:2px;min-height:15px;">${_bp.who}</div>` : "");
+      + (_anyWho ? `<div style="margin-top:2px;min-height:15px;">${_bp.who}</div>` : "")
+      + ((opts && opts.capexDocWait) ? _capexDocWaitBadge(p) : "");   // 🏷 Capex · รอส่งเอกสารให้บัญชี (อั้ง 2026-11-30)
     return `<tr data-lk="sales" data-hay="${escapeAttr(_hay)}" style="${_fkw ? (_hit ? "background:#fffbeb;" : "display:none;") : ""}${_debtForceOf(p) ? "background:#fffbf5;" : ""}${(_cxk && !_cxKindOf(p)) ? "background:#fefce8;box-shadow:inset 3px 0 0 #dc2626;" : ""}">
       ${_pick ? `<td style="text-align:center;width:24px;vertical-align:top;padding-top:6px;" onclick="event.stopPropagation();">${_dfCkHTML(p, _dfCard)}</td>` : ""}
       <td style="white-space:nowrap;vertical-align:top;color:#64748b;">${escapeHTML(String(p.year || ""))}${p.year && p.month ? "/" : ""}${escapeHTML(String(p.month || ""))}</td>
       <td style="white-space:nowrap;vertical-align:top;cursor:pointer;" onclick="window._openJob('${escapeAttr(p.id)}')" title="เปิดใบงาน · 打开工单">${_soCell}</td>
       ${_cxk ? `<td style="white-space:nowrap;vertical-align:top;text-align:center;background:#f0fdfa;" onclick="event.stopPropagation();">${_cxPickCell(p)}</td><td style="white-space:nowrap;vertical-align:top;background:#f0fdfa;" onclick="event.stopPropagation();">${_cxKindCell(p)}</td>` : ""}
+      ${_dac ? `<td style="white-space:nowrap;vertical-align:top;text-align:center;background:#ecfdf5;" onclick="event.stopPropagation();">${_cxDocAcctCell(p)}</td>` : ""}
       ${_docCols.map(k => `<td style="white-space:nowrap;vertical-align:top;"><code style="font-size:10.5px;">${escapeHTML(p.stages?.[k]?.docNumber || "—")}</code></td>`).join("")}
       ${_biBad ? `<td style="vertical-align:top;min-width:180px;">${_debtForceTag(p)}${(_debtForceOf(p) && canDebtForce()) ? `<button type="button" onclick="event.stopPropagation();window._dfRow('${p.id}','')" title="เอาออกจากการ์ดหนี้ กลับมารอเติมเอกสารตามปกติ · 移出追款卡" style="font-size:9.5px;font-weight:700;padding:1px 6px;border:1px solid #cbd5e1;background:#fff;color:#64748b;border-radius:6px;cursor:pointer;margin:1px 3px 1px 0;white-space:nowrap;">↩ ย้ายกลับ·移回</button>` : ""}${_biMissing(p).map(x => `<span title="${escapeAttr(x.z)}" style="display:inline-block;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:6px;margin:1px 3px 1px 0;white-space:nowrap;">⚠ ${escapeHTML(x.t)}</span>`).join("")}</td>` : ""}
       ${_dueCfg ? `<td style="white-space:nowrap;vertical-align:top;">${_dueCellHTML(p, _dueCfg)}</td>` : ""}
@@ -30351,10 +32512,12 @@ function _salesTableBody(a, page) {
       <td style="text-align:right;white-space:nowrap;vertical-align:top;"><span class="js-amt">${(Number(p.value) || 0).toLocaleString()}</span></td>
       <td style="vertical-align:top;">${escapeHTML(String(p.branch || "").slice(0, 18))}</td>
       <td style="vertical-align:top;"><div>${escapeHTML(String(p.statusText || ""))}</div>${over}</td>
-      <td style="white-space:nowrap;vertical-align:top;">${_paidNotDoneBadge(p)}<span style="background:#fef3c7;color:#92400e;font-weight:700;padding:2px 7px;border-radius:6px;font-size:10px;white-space:nowrap;">${escapeHTML(_whichCard(p))}</span></td>
-      <td style="white-space:nowrap;vertical-align:top;">${_installCellHTML(p)}</td>
+      <td style="white-space:nowrap;vertical-align:top;">${_paidNotDoneBadge(p)}${_pay100Badge(p, true)}<span style="background:#fef3c7;color:#92400e;font-weight:700;padding:2px 7px;border-radius:6px;font-size:10px;white-space:nowrap;">${escapeHTML(_thFirst(_whichCard(p)))}</span></td>
+      <td style="white-space:nowrap;vertical-align:top;">${_installCellHTML(p, prodStage || handoff || opts?.showDeliveryDate)}</td>
       ${withProdDates ? `<td style="white-space:nowrap;vertical-align:top;color:#0d9488;font-weight:600;">${_rel || "—"}</td><td style="white-space:nowrap;vertical-align:top;color:${_recv ? "#7c3aed" : "#dc2626"};font-weight:600;">${_recv || "รอรับ·待接收"}</td>` : ""}
-      <td style="vertical-align:top;">${escapeHTML(String(p.notes || p.statusText || "").slice(0, 28))}</td>
+      <td style="vertical-align:top;">${opts?.overdueReason
+        ? `<input type="text" value="${escapeAttr(p.installOverdueReason || "")}" onclick="event.stopPropagation();" onchange="window._setOverdueReason('${p.id}',this.value)" placeholder="ทำไมยังไม่ติดตั้ง·为什么还没安装" title="กรอกเหตุผลที่ยังไม่ติดตั้ง · 填还没安装的原因(自由打字)" style="width:100%;min-width:150px;box-sizing:border-box;font-size:11px;padding:3px 6px;border:1px solid ${p.installOverdueReason ? "#86efac" : "#fca5a5"};border-radius:5px;background:${p.installOverdueReason ? "#f0fdf4" : "#fff"};" />${p.installOverdueReasonBy ? `<div style="font-size:9px;color:#94a3b8;margin-top:1px;">${escapeHTML(p.installOverdueReasonBy)}${p.installOverdueReasonAt ? " · " + String(p.installOverdueReasonAt).slice(0, 10) : ""}</div>` : ""}`
+        : escapeHTML(String(p.notes || p.statusText || "").slice(0, 28))}</td>
       ${withReason ? `<td style="vertical-align:top;color:#991b1b;">${escapeHTML(String(last.reason || "").slice(0, 26))}</td>` : ""}
       <td style="vertical-align:top;min-width:170px;">
        <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-start;">
@@ -30365,7 +32528,7 @@ function _salesTableBody(a, page) {
           ? `<span style="font-size:10px;color:#0d9488;font-weight:800;white-space:nowrap;" title="业务已确认交采购付安装费">💸 ส่งจัดซื้อแล้ว·已交采购</span>`
           : `<button class="btn-primary" style="font-size:11px;padding:2px 8px;background:#0d9488;border-color:#0d9488;white-space:nowrap;" onclick="event.stopPropagation();window._payConfirmOpen('${p.id}')" title="ยืนยันงานเสร็จ → ส่งจัดซื้อจ่ายค่าติดตั้งช่าง (มีแก้ไขก็เลือกได้) · 确认完工→交采购付款(有更改也能选)">💸 ยืนยัน→จ่ายช่าง·交采购付款</button>`) : ((typeof _needSendToPurch === "function" && _needSendToPurch(p)) ? _sendPurchBtnHTML(p) : (p.sentToPurchArrange ? `<span style="font-size:10px;color:#7c3aed;font-weight:800;white-space:nowrap;" title="已送采购, 等采购安排/填安装费">✅ ส่งจัดซื้อแล้ว·已送采购</span>` : ((typeof _isFreeInstall === "function" && _isFreeInstall(p)) ? (p.installFreeVerified ? `<span style="font-size:10px;color:#16a34a;font-weight:800;white-space:nowrap;" title="免费安装·已验收">✅ ฟรี·ตรวจรับแล้ว·免费已验收</span>` : `<button style="font-size:11px;font-weight:700;padding:2px 8px;border:1px solid #16a34a;background:#f0fdf4;color:#166534;border-radius:6px;cursor:pointer;white-space:nowrap;" onclick="event.stopPropagation();window._freeInstallVerify('${p.id}')" title="免费无师傅费→确认安装验收完成(闭环)">✅ ตรวจรับ·确认验收(免费)</button>`) : "")))}
         ${_gfInTracking(p) ? `<button class="btn-primary" style="font-size:11px;padding:2px 8px;background:${_capexFuOpenId === p.id ? "#0f766e" : "#0d9488"};border-color:#0d9488;white-space:nowrap;" onclick="event.stopPropagation();window._capexFuToggle('${p.id}')" title="บันทึกการติดตาม · 记跟踪(和跟踪卡同一个)">📝 ติดตาม·跟进 ${_debtFollowUps(p).length || ""}</button>` : ""}
-        ${(opts && opts.capexHandoff && !p.capexToAcct) ? `<button class="btn-secondary" style="font-size:11px;padding:2px 8px;background:#f5f3ff;border-color:#a78bfa;color:#6d28d9;white-space:nowrap;" onclick="event.stopPropagation();window._capexToAcctToggle('${p.id}','acct')" title="เอกสารครบ/มีหลักฐานที่บัญชี(แนน) → ส่งเข้าการ์ดบัญชี · 证明齐(在会计/แนน)→转去会计卡, 从业务卡消失">→ ส่งบัญชี·转会计</button>` : ""}
+        ${(opts && opts.capexHandoff && !p.capexToAcct) ? `<button class="btn-secondary" style="font-size:11px;padding:2px 8px;background:#f5f3ff;border-color:#a78bfa;color:#6d28d9;white-space:nowrap;" onclick="event.stopPropagation();window._capexToAcctToggle('${p.id}','acct')" title="แจ้งบัญชีว่าส่งเอกสารแล้ว — ใบจะย้ายเข้าการ์ดบัญชีเมื่อบัญชีติ๊ก「เอกสารอยู่ที่บัญชี」· 通知会计文件已交, 会计勾「文件在会计」后才转去会计卡">📨 แจ้งส่งเอกสารให้บัญชี·通知会计已交</button>` : ""}
        </div>
       </td>
       <td style="vertical-align:top;white-space:nowrap;"><button class="btn-secondary" style="font-size:11px;padding:2px 7px;" onclick="event.stopPropagation();window._openJob('${p.id}')" title="เปิด · 打开/编辑">✏️ แก้ไข·编辑</button></td>
@@ -31633,7 +33796,7 @@ function isOutstandingTracking(p) {
   // ลดหนี้ (CN/SR) เต็มจำนวน — ไม่เหลือยอดที่ต้องเก็บ (SO − SR + DR ≤ 0)
   if (p.closeStatus === "ลดหนี้" && computeRERemaining(p) <= 0) return false;
   // สถานะรวม = paid/cancelled (แต่จ่ายมาบางส่วนยังต้องตาม) · 部分付款的即使status=paid也还要追
-  if (p.status === "paid" && !_isPartialPaid(p)) return false;
+  if (p.status === "paid" && !_paidFlagRolledBack(p) && !_isPartialPaid(p)) return false;
   if (p.status === "cancelled") return false;
   // อยู่ใน stage PAID (RE) แล้ว — ปิดงานเรียบร้อย (แต่ถ้ารับเงินมาแค่บางส่วน ยังต้องตามต่อ) · 在PAID阶段=收款完成, 但明确只付一部分的仍要继续追 (owner 2026-10-12)
   if (p.currentStage === "PAID" && !_isPartialPaid(p)) return false;
@@ -32666,6 +34829,17 @@ function populateOwnerSelect(current) {
   html += list.map(n => `<option value="${escapeAttr(n)}">${escapeHTML(n)}</option>`).join("");
   sel.innerHTML = html;
   sel.value = current || "";
+  const status = $("f-primary-owner-status");
+  if (status) {
+    status.textContent = ownerUsersState === "error"
+      ? "โหลดรายชื่อผู้รับผิดชอบไม่สำเร็จ กดลองใหม่ · 负责人加载失败，请重试"
+      : ownerUsersState === "loading"
+        ? "กำลังโหลดรายชื่อผู้รับผิดชอบ… · 正在加载负责人…"
+        : !list.length ? "ไม่พบผู้รับผิดชอบที่เลือกได้ กรุณาแจ้งผู้ดูแล · 无可选负责人，请联系管理员" : "";
+    status.style.color = ownerUsersState === "error" ? "#b91c1c" : "#64748b";
+  }
+  const retry = $("f-primary-owner-retry");
+  if (retry) retry.hidden = ownerUsersState !== "error";
 }
 // 👤 通用用户下拉 — 全部「有邮箱」的注册用户 (不限部门)
 function populateUserSelect(selId, current) {
@@ -33130,6 +35304,9 @@ function _readQtRowsFromDOM() {
         }))
       : (Array.isArray(prev.subSizes) ? prev.subSizes : []);
     return {
+      // Preserve dispatch/variation metadata with no editable input (extraSteps, step
+      // definitions, variationId, gfx…) together with its completed prodSteps records.
+      ...prev,
       desc: (r.querySelector(".qi-desc")?.value || "").trim(),
       size: (r.querySelector(".qi-size")?.value || "").trim(),
       qty: (r.querySelector(".qi-qty")?.value || "").trim(),
@@ -33172,6 +35349,18 @@ window._qtStepClaim = (i, k) => { _qtItemsState = _readQtRowsFromDOM(); const it
 window._qtStepDone = (i, k) => { _qtItemsState = _readQtRowsFromDOM(); const it = _qtItemsState[i]; if (!it) return; const who = currentUser?.name || currentUser?.email || ""; it.prodSteps = it.prodSteps || {}; const cur = it.prodSteps[k] || {}; it.prodSteps[k] = { claimedBy: cur.claimedBy || who, claimedAt: cur.claimedAt || new Date().toISOString(), doneBy: who, doneAt: new Date().toISOString() }; _qtOpenSet.add(i); _renderQtItemsTable(); };
 window._qtStepReset = (i, k) => { _qtItemsState = _readQtRowsFromDOM(); const it = _qtItemsState[i]; if (!it || !it.prodSteps) return; delete it.prodSteps[k]; _qtOpenSet.add(i); _renderQtItemsTable(); };
 $("btn-add-qt-item")?.addEventListener("click", () => window._qtAddRow());
+// 🆓 SF 免费/样品单: 打开或切到 SF 且还没任何项目行 → 自动留一空行让用户直接填「做什么」
+//    (空行保存时被 _readQtRowsFromDOM 的过滤剔除, 不填不残留; 只在空时补, 不重复插) (owner 2026-12-03)
+function _sfEnsureItemRow() {
+  if (($("f-order-type")?.value || "") !== "SF") return;
+  const rows = _readQtRowsFromDOM();
+  if (rows.length) return;   // 已有行(含编辑旧SF)不插
+  _qtItemsState = rows;
+  _qtItemsState.push({ desc: "", size: "", qty: "", unit: "", price: "", amount: "", subSizes: [], prodSteps: {}, crFlag: false, crNote: "" });
+  _qtOpenSet.clear();
+  try { _renderQtItemsTable(); } catch (e) {}
+}
+window._sfEnsureItemRow = _sfEnsureItemRow;
 // 从 PDF buffer 抓项目 → 填表
 async function _extractQtItemsFromBuffer(buf, hint) {
   // 🔍 先看是不是 PDF — 很多QT其实是拍照/截图(图片), pdf.js 读不了图片
@@ -33749,6 +35938,11 @@ $("f-parent-so")?.addEventListener("change", () => { const el = $("f-parent-so")
 $("f-doc-number")?.addEventListener("input", renderProjectLink);
 
 function openModal(id) {
+  if (modal.classList.contains("department-inline")) { document.body.append(modal); modal.classList.remove("department-inline"); }
+  modal.querySelector(".department-sections")?.remove();
+  modal.querySelectorAll(".department-filtered").forEach(el => el.classList.remove("department-filtered"));
+  modal.classList.remove("department-editor");
+  modal.querySelectorAll(".department-excluded").forEach(el => el.classList.remove("department-excluded"));
   editingId = id;
   const p = id ? projects.find(x => x.id === id) : null;
   // 📄 ล้างผลอ่าน QT ของใบก่อนหน้า · 清掉上一张单的读QT结果
@@ -33832,8 +36026,8 @@ function openModal(id) {
   populateCustomerDatalist();
   refreshBranchDatalist();
   if ($("f-cust-hint")) $("f-cust-hint").style.display = "none";
-  // 🔗 กลุ่มลิงก์จากลูกค้า (อ่านอย่างเดียว) — ใช้กลุ่มของลูกค้าปัจจุบัน, ไม่มีลูกค้า/กลุ่มก็ใช้ค่าที่บันทึกไว้
-  linkGroupFromCustomer(p?.customerCode, p?.customer, p?.group);
+  // 🔗 ใบเดิมคงกลุ่มที่บันทึกไว้; เติมจากลูกค้าเฉพาะเมื่อใบยังไม่มีกลุ่ม (กัน QC/save เปลี่ยนกลุ่มเงียบ ๆ)
+  linkGroupFromCustomer(p?.customerCode, p?.customer, p?.group, { preserveSaved: true });
   $("f-phone").value      = p?.phone     || "";
   if ($("f-cm-person-name")) $("f-cm-person-name").value = p?.cmPersonName || "";
   if ($("f-cm-person-phone")) $("f-cm-person-phone").value = p?.cmPersonPhone || "";
@@ -33844,6 +36038,12 @@ function openModal(id) {
   if ($("f-price-final"))    $("f-price-final").value    = p?.priceFinal    ?? "";
   if ($("f-qt-gross"))       $("f-qt-gross").value       = p?.qtGross       ?? "";   // 💰 แยกราคาใบเสนอราคา (ฝ่ายขาย)
   if ($("f-qt-discount"))    $("f-qt-discount").value    = p?.qtDiscount    ?? "";
+  if ($("f-online-terms")) $("f-online-terms").value = p?.onlineTerms || "";
+  if ($("f-online-validity")) $("f-online-validity").value = p?.onlineValidity || "";
+  if ($("f-qt-number")) $("f-qt-number").readOnly = !!p?.onlineDocuments?.QT;
+  try { _qtDupHint(); } catch (e) {}   // 🔢 打开单时刷新QT撞号提示(避免切单残留 + 已存在的撞号也显示)
+  try { _docDupHint(); } catch (e) {}   // 🔢 同上, SO/单号撞号提示
+  if ($("f-doc-number")) $("f-doc-number").readOnly = !!p?.onlineDocuments?.SO;
   if ($("f-qt-vat"))         $("f-qt-vat").value         = p?.qtVat         ?? "";
   if ($("f-qt-amount"))      $("f-qt-amount").value      = p?.qtAmount      ?? "";   // = ราคาสุทธิของใบเสนอราคา
   // 🧾 ธง「ไม่มี VAT」— ใบที่เคยติ๊กไว้ใช้ค่าที่บันทึก · ใบเก่า/ใบใหม่ยังไม่มีธง เดาจากประเภทออเดอร์/เลข SN ให้ก่อน (แก้เองได้)
@@ -33867,7 +36067,6 @@ function openModal(id) {
   if ($("f-doc-req-type")) $("f-doc-req-type").value = p?.docReqType || "";
   populateInstallerSelect(p?.installerId || "");                                  // 🔧 安装师傅
   if ($("f-install-price")) $("f-install-price").value = p?.installPrice ?? "";
-  try { renderInstallerSection(); } catch (e) {}
   try { renderSoVariationSection(); } catch (e) {}                                // 🧩 增减项目面板
   _installRevisions = Array.isArray(p?.installRevisions) ? p.installRevisions.map(r => ({ ...r })) : [];
   // 🆕 开新单: 自动把登录的业务员设为主负责人 (业务部门用户)
@@ -33886,6 +36085,7 @@ function openModal(id) {
   if ($("opt-cancel-collect")) $("opt-cancel-collect").checked = p ? !!p.cancelCollect : false;   // 🅿️ 取消·但还可能收钱
   if ($("cancel-collect-wrap")) $("cancel-collect-wrap").style.display = (typeof canCancelOrder === "function" && canCancelOrder()) ? "" : "none";   // 🔒 限有「取消单」权限的人(可给OH授予) · owner 2026-07-31
   if ($("opt-step")) $("opt-step").checked = p ? !!p.stepNeeded : false;
+  renderInstallerSection();
   try { window._toggleBillOnly(); } catch (e) {}   // 💰 ต้องเรียกซ้ำ**หลัง**ตั้งค่า opt-step/opt-cm — เปิดใบเดิมจะได้ล็อกช่องถูก (เรียกก่อนหน้าโดน seed ทับ)
   if ($("opt-sr")) $("opt-sr").checked = p ? !!p.srNeeded : false;
   if ($("opt-dr")) $("opt-dr").checked = p ? !!p.drNeeded : false;
@@ -33897,6 +36097,13 @@ function openModal(id) {
   $("opt-cm").checked      = p ? !!p.cmNeeded : false;
   $("opt-capex").checked   = p ? !!p.capexNeeded : false;
   if ($("opt-ai")) $("opt-ai").checked = p ? !!p.aiNeeded : false;   // 💰 มีเก็บเงินมัดจำ (AI) · 含预收订金
+  // 💰 จ่าย 100% ก่อนออกติดตั้ง — ติ๊กแล้วบันทึกแล้ว เอาออกได้เฉพาะ แอดมิน/พอล/บัญชี (กันเอาติ๊กออกเพื่อหลบด่าน) · 已勾保存后只有管理员/Paul/会计能取消
+  if ($("opt-payfull")) {
+    const _pf = $("opt-payfull"), _pfLock = !!(p && p.payFullFirst) && !_pay100CanUntick();
+    _pf.checked = p ? !!p.payFullFirst : false;
+    _pf.disabled = _pfLock;
+    _pf.title = _pfLock ? "🔒 เอาออกได้เฉพาะ แอดมิน/คุณพอล/ฝ่ายบัญชี · 只有管理员/Paul/会计能取消" : "";
+  }
   if ($("opt-ivwait")) $("opt-ivwait").checked = p ? !!p.ivWaitNeeded : false;   // 🕓 รอเปิด IV — ต้อง populate/reset ไม่งั้น save ทับ flag เป็น false + รั่วข้ามงาน
   $("opt-billing").checked = p ? p.billingNeeded !== false : true;
   // ชนิด workflow (GR/Capex/Both)
@@ -33946,6 +36153,7 @@ function openModal(id) {
   if ($("qt-cr-fallback-amt")) $("qt-cr-fallback-amt").value = (Number(_fbRow.amount) || 0) ? String(Number(_fbRow.amount)) : "";
   _qtOpenSet.clear();   // 🏭 生产面板默认收起
   try { _renderQtItemsTable(); } catch (e) {}
+  try { _sfEnsureItemRow(); } catch (e) {}   // 🆓 SF: 载入时若无项目自动留一空行
   if ($("qt-items-hint")) $("qt-items-hint").textContent = (p && p.qtApproved) ? "" : "💡 อนุมัติใบเสนอราคาแล้วจึงจะ「อ่าน QT สร้างรายการ」ได้ (เพิ่มแถวเองได้ตลอด) · 报价单审批通过后可「读QT生成明细」(手动加行随时可用)";
   if ($("f-design-url")) $("f-design-url").value = p?.designDraftUrl || "";
   // 📐📄 没有设计图/PO: 勾框在文件中心「设计图」「PO」格(由 _fcSeed 设 _noDesignChk/_noPoChk); 这里回填共用原因+显隐
@@ -34915,6 +37123,7 @@ $("f-install-date")?.addEventListener("change", () => { if ($("stages-editor")?.
 $("opt-cm")?.addEventListener("change", () => { toggleCMFields(); renderStagesEditor(getCurrentForm()); });
 $("opt-capex").addEventListener("change", () => { toggleWFTypeField(); renderStagesEditor(getCurrentForm()); });
 $("opt-billing").addEventListener("change", () => renderStagesEditor(getCurrentForm()));
+$("opt-payfull")?.addEventListener("change", () => { try { renderJobSummary(); } catch (e) {} });   // 💰 ติ๊กจ่าย 100% → ป้ายบนหัวใบงานเปลี่ยนทันที
 $("opt-ai")?.addEventListener("change", () => renderStagesEditor(getCurrentForm()));   // 💰 ติ๊กมัดจำ → โชว์/ซ่อนการ์ด AI · 勾订金→显示/隐藏AI卡
 
 // 🔄 สถานะข้อความ → sync สถานะปิดงาน (ทางกลับ)
@@ -35096,6 +37305,7 @@ function getCurrentForm() {
     capexNeeded: $("opt-capex").checked,
     ivWaitNeeded: $("opt-ivwait")?.checked || false,   // 🕓 รอเปิด IV · 等待开发票
     aiNeeded: $("opt-ai")?.checked || false,   // 💰 มีเก็บเงินมัดจำ (AI) · 含预收订金
+    payFullFirst: $("opt-payfull") ? $("opt-payfull").checked : !!p?.payFullFirst,   // 💰 จ่าย 100% ก่อนออกติดตั้ง · ไม่มีช่องบนจอ = คงค่าเดิม
     billingNeeded: $("opt-billing").checked,
     stages: { ...(p?.stages || {}), ...stagesFromForm }
   };
@@ -35569,7 +37779,7 @@ function renderJobSummary() {
         <div class="jd-sm-cust">${cust ? escapeHTML(cust) : "— ยังไม่ระบุลูกค้า · 未指定客户 —"}</div>
         <div class="jd-sm-doc">${docNum ? "📄 "+escapeHTML(docNum) : (($("f-qt-number")?.value || "").trim() ? "📝 "+escapeHTML(($("f-qt-number")?.value || "").trim())+" <small style=\"color:var(--text-muted);font-weight:400;\">(QT · ยังไม่มี SO · 还没SO号)</small>" : "ยังไม่มีเลขเอกสาร · 无文件编号")}${branch ? " · 🏢 "+escapeHTML(branch) : ""}</div>
       </div>
-      <div class="jd-sm-badges">${billBadge}<span class="jd-sm-badge">📍 ${escapeHTML(curLbl)}</span>${closeBadge}</div>
+      <div class="jd-sm-badges">${billBadge}<span class="jd-sm-badge">📍 ${escapeHTML(curLbl)}</span>${closeBadge}${_pay100HeaderBadge()}</div>
     </div>
     <div class="jd-sm-grid">
       <div class="jd-sm-cell"><div class="jd-sm-k">กลุ่ม · 组别</div><div class="jd-sm-v">${escapeHTML(gLabel)}</div></div>
@@ -35870,6 +38080,7 @@ let _autoCreditClose = false;   // (คงไว้กันโค้ดเก�
 //    งานเสร็จ = ต้องติดตั้ง → ติ๊กติดตั้งเสร็จแล้ว · ไม่ต้องติดตั้ง → ผลิตเสร็จแล้ว · 付清但没做工的单(reopenForWork): 做完前不自动结案
 function _reopenHold(p) {
   if (!p?.reopenForWork) return false;
+  if (p.variationProductionActive) return !p.productionDone && !p.prodManualDone;
   if (p.stepNeeded) return !p.stages?.STEP?.installApproved;
   return !p.productionDone && !p.prodManualDone;
 }
@@ -37687,11 +39898,140 @@ $("btn-add-comment").addEventListener("click", () => {
     .catch(e => toast("บันทึกไม่สำเร็จ · 保存失败: " + e.message, "error"));
 });
 
+// Online document UI uses existing project fields, capability checks and approval gates.
+function _onlineCheckSo(p) {
+  if (!(permCan("enterSO") && permCan("edit") && permCan("editAmount"))) throw new Error("ต้องมีสิทธิ์กรอก SO บันทึกใบงาน และกรอกยอด SO");
+  if (!p.qtApproved || !p.openSoApproved || !p.qtSentToOpenSO) throw new Error("รออนุมัติ QT และอนุมัติเปิด SO ตามขั้นตอนเดิม");
+  if (["pending", "rejected"].includes(p.openGate?.status)) throw new Error("ใบนี้ยังติดเงื่อนไขอนุมัติเปิดงาน");
+  if (_ogCustLocked(p)) throw new Error("ลูกค้ายังติดเงื่อนไขเปิดงาน กรุณาตรวจตามขั้นตอนเดิม");
+  const files = _qtFilesReady(p);
+  if (!files.ok && !_ogApproved(p) && !_ogCompliant(p)) throw new Error("ยังขาดเอกสาร: " + files.miss.join(", "));
+}
+const _onlineStore = onlineDocumentStore({ db, doc, getDoc, getDocs: getDocsFromServer, collection, query, where, limit, runTransaction, serverTimestamp,
+  today: _todayStr, actor: () => currentUser?.name || currentUser?.email || "",
+  customerOf: p => findBestCustomerMatch(p.customer, p.customerCode),
+  isAdmin: () => permIsAdmin(), canIssue: kind => permCan("edit") && (kind === "QT" ? permCan("create") : permCan("enterSO") && permCan("editAmount")), checkSo: _onlineCheckSo });
+installOnlineDocuments({ ..._onlineStore,
+  project: () => editingId ? projects.find(p => p.id === editingId) : null,
+  customerOf: p => findBestCustomerMatch(p.customer, p.customerCode),   // 📄 所见即所得纸抬头: 客户地址/税号来自客户档案
+  // 📇 #305(aom): 在报价单纸上直接选客户 + 手填单号 + 开SO后跳去填IV号
+  customers: () => customers.map(rec => ({ ...rec, name: custName(rec) })),
+  customerHeader: () => ({ code: $("f-customer-code")?.value || "", name: $("f-customer")?.value || "", branch: $("f-branch")?.value || "" }),
+  pickCustomer: rec => {
+    if ($("f-customer")) $("f-customer").value = rec.name || custName(rec);
+    if ($("f-branch")) $("f-branch").value = rec.branch || "";
+    applyCustomerRecord(rec);
+    refreshBranchDatalist();
+    updateAutoStepsFromGroup();
+    renderDeliverySigns();
+    _showCustCreditBanner(rec);
+  },
+  setBranch: value => { if ($("f-branch")) $("f-branch").value = value; },
+  settlementAllowed: () => isAccountantAccept() && permCan("edit") && permCan("editAmount"),
+  openSettlement: async kind => {
+    const p = projects.find(item => item.id === editingId);
+    if (!p) return;
+    try {
+      await openSettlement({
+        escape: escapeHTML, today: _todayStr, actor: () => currentUser.email, timestamp: serverTimestamp,
+        allowed: () => isAccountantAccept() && permCan("edit") && permCan("editAmount"),
+        adjustmentAllowed: project => !project.closeStatus && project.status !== "cancelled" && !["pending","rejected"].includes(project.openGate?.status),
+        ref: number => doc(db, "accountingDocuments", number),
+        read: async number => (await getDoc(doc(db, "accountingDocuments", number))).data(),
+        list: async code => (await getDocsFromServer(query(collection(db, "accountingDocuments"), where("customerCode","==",code)))).docs.map(s => s.data()),
+        transact: callback => runTransaction(db, callback)
+      }, p, kind);
+    } catch (err) { toast(err.message, "error"); }
+  },
+  openIV: async () => {
+    const p = projects.find(item => item.id === editingId);
+    if (!p) return;
+    if (p.stages?.IV?.docNumber) {
+      const section = modal.querySelector('.department-sections button[data-key="stages"]');
+      if (modal.classList.contains("department-editor") && !section) {
+        toast("เลข IV ของงานนี้ " + p.stages.IV.docNumber + " · ส่วนเอกสารแต่ละขั้นถูกซ่อนในมุมมองนี้", "info");
+        return;
+      }
+      section?.click();
+      return window._jumpStage("IV");
+    }
+    const kind = p.soiNumber ? "IV" : "SOI";
+    let sourceDocument = p.onlineDocuments?.SO;
+    if (kind === "IV") {
+      try {
+        const saved = await getDoc(doc(db, "accountingDocuments", p.soiNumber));
+        if (!saved.exists() || saved.data().projectId !== p.id || saved.data().kind !== "SOI") throw new Error("ไม่พบ SOI ของใบงานนี้");
+        sourceDocument = saved.data();
+      } catch (error) { toast(error.message, "error"); return; }
+    }
+    const blockers = project => invoiceBlockers(project, {
+      documentsReady: _billDocsReadyP, accepted: _billAcceptedByHuman, onHold: _cxHoldSales,
+      allowed: () => isAccountantAccept() && permCan("edit") && canSeeAmount()
+    });
+    openInvoicePage({ kind, sourceDocument, escape: escapeHTML, today: _todayStr, blockers,
+      issue: async (id, values, original) => {
+        const number = values.number.trim().toUpperCase();
+        if (!new RegExp("^" + kind + "[A-Z0-9_-]+$").test(number) || !values.date || values.due < values.date) throw new Error("ตรวจเลข IV และวันครบกำหนด");
+        if (projects.some(other => String(other.stages?.IV?.docNumber || "").trim().toUpperCase() === number)) throw new Error("เลข IV นี้ถูกใช้แล้ว");
+        const ref = doc(db, "projects", id);
+        const invoice = doc(db, "accountingDocuments", number);
+        await runTransaction(db, async tx => {
+          const saved = await tx.get(ref), existing = await tx.get(invoice);
+          if (!saved.exists() || existing.exists()) throw new Error("ไม่พบงานหรือเลข IV ถูกใช้แล้ว");
+          const latest = saved.data(), missing = blockers(latest);
+          if (missing.length) throw new Error(missing.join(" · "));
+          if ((latest.soiNumber || "") !== (p.soiNumber || "") || (kind === "IV" && latest.soiNumber !== original.number) || (kind === "SOI" && latest.soiNumber)) throw new Error("เอกสารต้นทางเปลี่ยน กรุณาเปิดใหม่");
+          const source = kind === "SOI" ? latest.onlineDocuments?.SO : (await tx.get(doc(db, "accountingDocuments", latest.soiNumber))).data();
+          if (!source || JSON.stringify(source.totals) !== JSON.stringify(original.totals) || source.number !== original.number) throw new Error("ข้อมูล SO เปลี่ยน กรุณาเปิดใหม่");
+          const balance = Math.round(source.totals.total * 100);
+          if (!Number.isSafeInteger(balance) || balance <= 0) throw new Error("ตรวจยอด SO ก่อนออก IV");
+          tx.set(invoice, { ...source, kind, number, date: values.date, due: values.due, sourceSO: latest.onlineDocuments.SO.number, sourceSOI: kind === "IV" ? source.number : "",
+            projectId: id, ...(kind === "IV" ? {balance} : {}), issuedBy: currentUser.email, createdAt: serverTimestamp() });
+          tx.update(ref, kind === "SOI" ? {soiNumber: number} : { "stages.IV.docNumber": number, "stages.IV.startDate": values.date, "stages.IV.amount": source.totals.total });
+        });
+        const refreshed = await getDoc(ref);
+        if (refreshed.exists()) Object.assign(p, refreshed.data());
+        openModal(id);
+      }
+    }, p);
+  },
+
+  canEdit: () => permCan("edit") && canEditThisOrder(), canPrint: () => permCan("print"), canSeeAmount,
+  isAdmin: () => permIsAdmin(), canIssue: kind => permCan("edit") && (kind === "QT" ? permCan("create") : permCan("enterSO") && permCan("editAmount")),
+  checkSo: _onlineCheckSo, formItems: () => _readQtRowsFromDOM(),
+  products: () => (Array.isArray(products) ? products : []),   // 📇 产品库(含code/thaiName/name)→ QT自动跳号用
+  error: e => toast(e.message || "ไม่สำเร็จ", "error"),
+  refresh: async id => {
+    try { const snap = await getDoc(doc(db, "projects", id)); const p = projects.find(x => x.id === id); if (p && snap.exists()) Object.assign(p, snap.data()); openModal(id); }
+    catch (e) { toast("ออกเลขสำเร็จแล้ว แต่โหลดหน้าจอไม่สำเร็จ กรุณาเปิดใบงานใหม่ก่อนแก้ไข", "error"); }
+  },
+  isSaved: p => {
+    const fields = { "f-customer": p.customer, "f-customer-code": p.customerCode, "f-primary-owner": p.primaryOwner,
+      "f-title": p.title, "f-branch": p.branch, "f-online-terms": p.onlineTerms, "f-online-validity": p.onlineValidity };
+    if (Object.entries(fields).some(([id, v]) => String($(id)?.value || "").trim() !== String(v || "").trim())) return false;
+    if (Number($("f-qt-discount")?.value || 0) !== Number(p.qtDiscount || 0) || Number($("f-qt-amount")?.value || 0) !== Number(p.qtAmount || 0) || !!$("f-no-vat")?.checked !== !!p.noVat) return false;
+    const rows = xs => (xs || []).filter(x => !x.crOnly).map(x => [String(x.desc || "").trim(), String(x.size || "").trim(), Number(x.qty), String(x.unit || "").trim(), Number(x.price), Number(x.amount)]);
+    return JSON.stringify(rows(_readQtRowsFromDOM())) === JSON.stringify(rows(p.qtItems));
+  },
+  apply: (totals, terms, validity) => {
+    if ($("f-no-vat")?.checked || $("f-order-type")?.value !== "SO") throw new Error("รุ่นนี้รองรับ SO มี VAT ใช้ช่องทางเดิมสำหรับ SN/งานพิเศษ");
+    const old = _readQtRowsFromDOM();
+    _qtItemsState = totals.lines.map((line, i) => ({ ...(old[i] || {}), ...line }));
+    _renderQtItemsTable();
+    for (const [id, val] of Object.entries({ "f-qt-gross": totals.gross, "f-qt-discount": totals.discount, "f-qt-vat": totals.vat, "f-qt-amount": totals.total, "f-online-terms": terms, "f-online-validity": validity })) if ($(id)) $(id).value = val;
+    $("f-qt-gross")?.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+});
+
 // ====== Save ======
 $("btn-save").addEventListener("click", async () => {
   // 🔤 保存前再补一次单号前缀(防 change 没触发)
   if ($("f-qt-number")) $("f-qt-number").value = _ensureDocPrefix($("f-qt-number").value, "QT");
   if ($("f-doc-number")) $("f-doc-number").value = _ensureDocPrefix($("f-doc-number").value, _DOC_PFX[$("f-order-type")?.value] || "SO");
+  // 🚫 QT号撞号拦截 (owner 2026-11-30「一个QT只能开一个SO, 撞号就是错的, 直接拦」): QT号别单已用 → 不让保存, 要先改成别的号
+  { const _qtv = ($("f-qt-number")?.value || "").trim(); if (_qtv && /^QT\d/i.test(_qtv)) { const _dup = (typeof _qtNumDup === "function") ? _qtNumDup(_qtv) : ""; if (_dup) { toast(`🚫 QT号 ${_qtv} ซ้ำกับ ${_dup} — เลข QT หนึ่งเลขใช้ได้ใบเดียว โปรดเปลี่ยนเลข · 这个QT号 ${_dup} 已经用了,一个QT只能开一张单,请改用别的号`, "error"); try { _qtDupHint(); $("f-qt-number").focus(); } catch (e) {} return; } } }
+  // 🚫 SO/SN/SS/SF/SX 单号撞号拦截 (owner 2026-11-30「QT SO 都不可以重复」): 单号别单已用 → 不让保存
+  { const _dv = ($("f-doc-number")?.value || "").trim(); if (_dv && /^(SO|SN|SS|SF|SX)\d/i.test(_dv)) { const _dup = (typeof _docNumDup === "function") ? _docNumDup(_dv) : ""; if (_dup) { toast(`🚫 เลขเอกสาร ${_dv} ซ้ำกับ ${_dup} — เลขเอกสารห้ามซ้ำ โปรดเปลี่ยน · 这个单号 ${_dup} 已经用了,单号不能重复,请改`, "error"); try { _docDupHint(); $("f-doc-number").focus(); } catch (e) {} return; } } }
   // 🔒 ด่านใส่เลข SO: QT ยังไม่อนุมัติ + ใบยังไม่เคยมีเลข → ห้ามบันทึกเลขใหม่ (กันทุกทาง รวมแถว SO ในตารางขั้นตอน)
   //    ใบที่มีเลขอยู่แล้ว = ของเก่าผ่านมาแล้ว ไม่ย้อนหลัง แก้อย่างอื่นในใบได้ปกติ · 已有SO号的老单不受影响
   if (typeof _soNumQtLocked === "function" && _soNumQtLocked()) {
@@ -38164,7 +40504,7 @@ $("btn-save").addEventListener("click", async () => {
     branch: $("f-branch").value.trim(),
     customer: $("f-customer").value.trim(),
     customerCode: $("f-customer-code").value.trim(),
-    group: $("f-group").value.trim(),
+    group: _workGroupForSave($("f-group")?.value, editingProj, $("f-customer-code")?.value, $("f-customer")?.value),
     brandTag: $("f-brand-tag")?.value.trim() || "",
     phone: $("f-phone").value.trim(),
     cmPersonName: $("f-cm-person-name")?.value.trim() || "",
@@ -38176,6 +40516,8 @@ $("btn-save").addEventListener("click", async () => {
     priceFinal:    Number($("f-price-final")?.value)    || 0,   // 最终价格
     // 💸 ค่าธรรมเนียมการโอน (transferFee) — เจ้าของสั่งเอาช่องออก 2026-07-31 · ไม่เขียนทับ ข้อมูลเก่าที่เคยกรอกไว้ยังอยู่ครบ (setDoc merge)
     qtGross:       Number($("f-qt-gross")?.value)       || 0,   // 💰 ราคารวมในใบเสนอราคา · 报价总价
+    onlineTerms: $("f-online-terms")?.value || "",
+    onlineValidity: $("f-online-validity")?.value || "",
     qtDiscount:    Number($("f-qt-discount")?.value)    || 0,   // 💰 ส่วนลดในใบเสนอราคา · 报价减价
     qtVat:         Number($("f-qt-vat")?.value)         || 0,   // 💰 VAT 7% ในใบเสนอราคา · 报价税7%
     qtAmount:      Number($("f-qt-amount")?.value)      || 0,   // 💰 报价金额(业务填, 校验SO一致) = ราคาสุทธิของใบเสนอราคา
@@ -38206,7 +40548,7 @@ $("btn-save").addEventListener("click", async () => {
     poNumber: $("f-po-number")?.value.trim() || "",
     poFileUrl: $("f-po-file-url")?.value.trim() || "",
     custSysShotUrl: $("f-cust-sys-shot")?.value.trim() || "",   // 📸 MINOR: 客户系统截图(证明我们的工作已进客户系统) owner 2026-09-03
-    files: Array.isArray(_fcFiles) ? _fcFiles.map(f => ({ id: f.id || "", url: f.url || "", name: f.name || "", at: f.at || "", by: f.by || "", tags: { ...(f.tags || {}) } })) : [],   // 📎 放单文件中心 owner 2026-09-04
+    files: Array.isArray(_fcFiles) ? _fcFiles.map(f => ({ ...(f.installRoundSeq ? {installRoundSeq: f.installRoundSeq} : {}), id: f.id || "", url: f.url || "", name: f.name || "", at: f.at || "", by: f.by || "", tags: { ...(f.tags || {}) } })) : [],   // 📎 放单文件中心 owner 2026-09-04
     qtDocUrl: $("f-qt-doc-url")?.value.trim() || "",
     qtVersions: _qtVersionsForSave(),   // 📋 QT 版本历史(旧版全保留)
     qtItems: _readQtItemsFromDOM(),   // 📋 QT 项目明细(读PDF/手动)
@@ -38264,6 +40606,8 @@ $("btn-save").addEventListener("click", async () => {
     capexNeeded: $("opt-capex").checked,
     ivWaitNeeded: $("opt-ivwait")?.checked || false,   // 🕓 รอเปิด IV · 等待开发票
     aiNeeded: $("opt-ai")?.checked || false,   // 💰 มีเก็บเงินมัดจำ (AI) · 含预收订金
+    // 💰 จ่าย 100% ก่อนออกติดตั้ง · ไม่มีช่องบนจอ = คงค่าเดิม · เคยติ๊กแล้ว คนไม่มีสิทธิ์เอาออกไม่ได้ (กันแก้ผ่าน DOM)
+    payFullFirst: (!!editingProj?.payFullFirst && !_pay100CanUntick()) ? true : ($("opt-payfull") ? $("opt-payfull").checked : !!editingProj?.payFullFirst),
     wfType: $("f-wf-type")?.value || "",
     billingNeeded: $("opt-billing").checked,
     currentStage,
@@ -38296,6 +40640,17 @@ $("btn-save").addEventListener("click", async () => {
   // 📦 Stock单从「+Stock」入口开的常没填号 → 自动补 ST 号 (和「加库存」按钮同一套编号) (owner 2026-09-12)
   if (data.orderType === "Stock" && !String(data.docNumber || "").trim()) {
     data.docNumber = (typeof _stkNextNo === "function") ? _stkNextNo() : ("ST" + Date.now());
+  }
+  // 🆓 SF 免费/样品单没填号(空或只有前缀"SF") → 自动发 SF 号(SF+年2位+流水5, 同 SS 用事务防重 _nextSeqDocNo, 如 SF6900001) (owner 2026-12-03)
+  if (data.orderType === "SF") {
+    const _sfDn = String(data.docNumber || "").trim().toUpperCase();
+    if (!_sfDn || _sfDn === "SF") {
+      const _sfIso = (typeof isoDate === "function") ? (isoDate(data.startDate) || isoDate(data.soDate) || "") : "";
+      const _sfG = /^\d{4}/.test(_sfIso) ? Number(_sfIso.slice(0, 4)) : new Date().getFullYear();
+      const _sfYr = String((_sfG + 543) % 100).padStart(2, "0");
+      try { data.docNumber = await _nextSeqDocNo("SF", _sfYr); }
+      catch (e) { console.warn("SF auto-no failed:", e); }
+    }
   }
   // 🧾 上传了PO图片/链接(新加或改了) → 强制要填PO号码; 老单原有的不影响 (owner 2026-07-31)
   if (String(data.poFileUrl || "").trim() && !String(data.poNumber || "").trim() && String(data.poFileUrl).trim() !== String(editingProj?.poFileUrl || "").trim()) {
@@ -38453,6 +40808,17 @@ $("btn-save").addEventListener("click", async () => {
   }
   // 🚫 取消已统一走「取消图标弹窗 + Paul 批准」(owner 2026-10-14) — 特殊通道的「待取消」选项已移除;
   //    保存时不再在这里碰 cancelPending/cancelKind/cancelApproved(由取消弹窗 + Paul审批管理, setDoc merge 会保留它们)。
+  // 💰 จ่าย 100% ก่อนออกติดตั้ง (อัง 2026-11-30): ยังรับเงินไม่ครบ → บันทึกแบบ「ติ๊กติดตั้งเสร็จใหม่」หรือ「เลื่อนเข้าขั้นติดตั้ง」ไม่ได้
+  //    คิดจากข้อมูลที่กำลังจะบันทึก (ยอด/ตารางรับเงิน/ช่องติ๊กบนจอ) · บัญชีคีย์รับเงินครบในรอบเดียวกันก็ผ่านเลย · 按即将保存的数据判断
+  {
+    const _exP = editingId ? projects.find(x => x.id === editingId) : null;
+    const _pb = _pay100Block({ ...(_exP || {}), ...data, stages: { ...(_exP?.stages || {}), ...(data.stages || {}), STEP: { ...(data.stages?.STEP || {}), installApproved: false } } });
+    if (_pb) {
+      const _newDone = !!data.stages?.STEP?.installApproved && !_exP?.stages?.STEP?.installApproved;
+      const _toStep = data.currentStage === "STEP" && (_exP?.currentStage || "") !== "STEP";
+      if (_newDone || _toStep) { toast(_pb, "error"); return; }
+    }
+  }
   // 🚪 ประตู 4 อย่าง (PO/รูปภาพ/ใบส่งมอบ/ติดตั้งเสร็จ) ครบ → เด้งขั้นตามสายของใบ · 四门齐 → 按单的走向自动推进
   //    ใบ Capex/GR →「รอ Capex/GR」→ (เอกสารครบ) →「Capex/GR」 · ใบทั่วไป →「รอเปิด IV」ตรง ๆ
   //    รันทุกครั้งที่บันทึก = self-healing (ถ้ามีอะไรดึงขั้นถอยกลับ บันทึกรอบหน้าเด้งคืนเอง)
@@ -38586,6 +40952,8 @@ $("btn-save").addEventListener("click", async () => {
   try {
     if (editingId) {
       const p = projects.find(x => x.id === editingId);
+      if (p?.onlineDocuments?.QT && (data.stages?.QT?.docNumber ?? p.stages?.QT?.docNumber) !== p.onlineDocuments.QT.number) throw new Error("เลข QT ออนไลน์ออกแล้ว แก้เลขผ่านฟอร์มเดิมไม่ได้");
+      if (p?.onlineDocuments?.SO && (data.docNumber !== p.onlineDocuments.SO.number || (data.stages?.SO?.docNumber ?? p.stages?.SO?.docNumber) !== p.onlineDocuments.SO.number)) throw new Error("เลข SO ออนไลน์ออกแล้ว แก้เลขผ่านฟอร์มเดิมไม่ได้");
       data.history = p.history || [];
       // 📝 「添加进度记录」框里有字但没单独点「保存进度」→ 一起写进历史。
       //    (用户常填了字后直接点大💾保存, 之前这些字会被整个丢掉 → 以为"记录不显示") owner 2026-09-28
@@ -38603,6 +40971,7 @@ $("btn-save").addEventListener("click", async () => {
           { k: "poNumber", lb: "PO号" }, { k: "stages.SO.docNumber", lb: "SO号" },
           { k: "stages.IV.docNumber", lb: "IV号" }, { k: "stages.BI.docNumber", lb: "BI号" },
           { k: "customer", lb: "ลูกค้า·客户" }, { k: "group", lb: "กลุ่ม·组别" }, { k: "noPO", lb: "ไม่มี PO·没有PO", bool: true },
+          { k: "qcPassed", lb: "QC ผ่าน·QC通过", bool: true },
         ];
         _FLD_WATCH.forEach(f => {
           const nv = _fv(data, f.k); if (nv === undefined) return;   // data 没带=没改到 → 跳过(防误报清空)
@@ -38701,7 +41070,7 @@ $("btn-delete").addEventListener("click", async () => {
   const p = projects.find(x => x.id === editingId);
   if (!confirm(`⚠ ยืนยันลบงานนี้ถาวร? · 确认永久删除这张单?\n\n${p?.docNumber || ""} · ${p?.customer || ""}\n\nลบแล้วกู้คืนไม่ได้(นอกจากไฟล์สำรอง) · 删了无法恢复(除非从备份)`)) return;
   try {
-    await deleteDoc(doc(db, "projects", editingId));
+    await archiveThenDelete("projects", editingId, { reason: "ลบเอกสาร/ออเดอร์·删除单据", label: p?.docNumber });
     logActivity("delete", "project", p?.docNumber || editingId, `ลูกค้า: ${p?.customer || "-"}`);
     toast("ลบแล้ว · 已删除", "success");
     closeModal();
@@ -41245,7 +43614,7 @@ window._lumiKbSave = async (id) => {
 };
 window._lumiKbDel = async (id) => {
   if (!confirm("ลบข้อนี้ออกจากคลัง Lumi? · 从 Lumi 知识库删掉这条?")) return;
-  try { await deleteDoc(doc(db, "lumiKB", id)); toast("🗑 ลบแล้ว · 已删", "success"); window._lumiKbView(); }
+  try { await archiveThenDelete("lumiKB", id, { reason: "ลบความรู้ Lumi·删除Lumi知识" }); toast("🗑 ลบแล้ว · 已删", "success"); window._lumiKbView(); }
   catch (e) { toast("删除失败 · ลบไม่สำเร็จ: " + (e.message || e), "error"); }
 };
 function _lumiGreet() {
@@ -41618,7 +43987,7 @@ function _pcTabsList() {
   if (_pcIsPay()) tabs.push(["pay", "รอโอน", _pcPayTodo().length]);
   if (_pcIsDoc()) tabs.push(["clear", "รอเคลียร์", (pettyReqs || []).filter(r => r.status === "clear" || r.docPending).length]);
   if (_pcIsDoc() || _pcIsOwner()) { tabs.push(["batch", "เบิกชดเชย", _pcBatchTodo().length]); tabs.push(["all", "ทั้งหมด", null]); tabs.push(["ledger", "สมุด", null]); }
-  if (_pcIsPay()) tabs.push(["setup", "ตั้งค่า", null]);
+  if (_pcIsPay()) { tabs.push(["links", "🔗 ลิงก์คนนอก", null]); tabs.push(["setup", "ตั้งค่า", null]); }
   return tabs;
 }
 var PC_RULES = {   // 🧹 คำอธิบายแท็บ บรรทัดเดียว (อัง 2026-10-28)
@@ -41629,6 +43998,7 @@ var PC_RULES = {   // 🧹 คำอธิบายแท็บ บรรทั�
   all: ["กดเลขใบเพื่อดูรายละเอียด สลิป และประวัติ"],
   ledger: ["แก้ยอดใช้จริง/เงินทอนจากหน้าใบเบิก · รายการอื่นบันทึกผิดกด ↩ กลับรายการ"],
   batch: ["เลือกใบที่เคลียร์ครบ → คุณเจสซี่/คุณพอลติ๊กทีละใบ → บันทึกเงินเติม · ใบที่ถูกตีกลับไปรอบหน้า"],
+  links: ["สร้างลิงก์ขอเบิกรายคน → คัดลอกส่งให้ HR หรือผู้ไม่มีบัญชี → เปิดกรอกและแนบรูปได้โดยไม่ต้องล็อกอิน · 外部人员免登录申请"],
   setup: ["หัวหน้าที่อนุมัติ ตั้งที่หน้าจัดการผู้ใช้ → ติ๊ก「💵 หัวหน้าแผนก」"],
 };
 function renderPetty() {
@@ -41640,6 +44010,7 @@ function renderPetty() {
     ${_pcBalanceHTML()}
     <div class="pc-toolbar">
       <button type="button" class="btn-primary" onclick="window._pcForm()">➕ ขออนุมัติจ่าย <span class="zh-inline">付款申请</span></button>
+      ${_pcIsPay() ? `<button type="button" class="btn-secondary" onclick="window._pcLinkForm()">🔗 สร้างลิงก์ให้คนนอก <span class="zh-inline">外部申请链接</span></button>` : ""}
       ${_pcIsPay() ? `<button type="button" class="btn-secondary" onclick="window._pcTopupForm()">🏦 บันทึกเงินเข้า <span class="zh-inline">登记入账</span></button>` : ""}
       <input id="pc-search" class="search-input" type="text" placeholder="🔍 ค้นหา เลขใบ / ชื่อ / รายการ / เลข Express · 搜索" value="${escapeAttr(_pcKw)}" oninput="window._pcSearch(this.value)" />
     </div>
@@ -41657,6 +44028,7 @@ function _pcPaneHTML() {
   const t = _pcTab;
   if (t === "ledger") return _pcLedgerHTML();
   if (t === "setup") return _pcSetupHTML();
+  if (t === "links") return _pcIsPay() ? _pcLinksHTML() : "";
   if (t === "batch") return _pcBatchPaneHTML();
   if (t === "approve") {
     const mineA = _pcMyApprovals();
@@ -41713,7 +44085,6 @@ function _pcSetupHTML() {
     <div class="pc-sec" style="margin-top:14px;">👔 หัวหน้าที่อนุมัติของแต่ละแผนก (จากสิทธิ์ 💵 หัวหน้าแผนก) · 各部门审批主管</div>
     <div class="pc-depts">${depts.map(d => { const h = heads(d); return `<div class="pc-dept"><span>${escapeHTML(d)}</span>${h.length ? `<span class="pc-chip g">${escapeHTML(h.join(", "))}</span>` : `<span class="pc-chip y">ยังไม่มี → คุณเจสซี่/คุณพอล · 未设→老板/Paul</span>`}</div>`; }).join("")}</div>
     <div class="pc-sub" style="margin-top:6px;">ตั้งหัวหน้า: หน้าจัดการผู้ใช้ → เลือกคน → ติ๊ก「💵 หัวหน้าแผนก: อนุมัติเงินสดย่อย」 ระบบจับคู่กับแผนกในโปรไฟล์ของคนนั้น · 在用户管理勾选, 按资料里的部门匹配</div>
-    ${_pcLinksHTML()}
   </div>`;
 }
 window._pcSaveCfg = async () => {

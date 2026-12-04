@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ใบเสนอราคา (ตัวอย่าง) · 报价单预览</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#e9edf2;color:#17212a;font:14px Tahoma,"Leelawadee UI",sans-serif;padding:14px}
+  .note{max-width:900px;margin:0 auto 10px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;border-radius:8px;padding:8px 12px;font-size:12.5px;font-weight:700}
+  .toolbar{max-width:900px;margin:0 auto 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px}
+  .toolbar label{font-size:12.5px;font-weight:700}
+  .toolbar select,.toolbar button{font:inherit;padding:6px 10px;border-radius:7px;border:1px solid #94a3b8;cursor:pointer}
+  .toolbar button{background:#0f766e;color:#fff;border-color:#0f766e;font-weight:700}
+  .toolbar button.ghost{background:#fff;color:#0f766e}
+  /* paper */
+  .paper{max-width:900px;margin:0 auto;background:#fff;color:#151515;border:1px solid #9aa4ae;padding:22px 26px;box-shadow:0 2px 10px #0002}
+  .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #333;padding-bottom:8px;margin-bottom:10px}
+  .co-name{font-size:20px;font-weight:800;letter-spacing:1px}
+  .co-sub{font-size:11.5px;color:#333;line-height:1.5;margin-top:2px}
+  .doc-title{text-align:right;font-size:22px;font-weight:800;white-space:nowrap}
+  .doc-title span{display:block;font-size:13px;font-weight:700;color:#555}
+  .info{display:grid;grid-template-columns:1.4fr 1fr;gap:14px;margin-bottom:10px;font-size:12.5px}
+  .info .lb{display:inline-block;min-width:78px;color:#444;font-weight:700}
+  .info .row{display:flex;align-items:center;gap:6px;margin:3px 0}
+  .info input{font:inherit;border:none;border-bottom:1px dashed #9aa4ae;padding:2px 4px;background:#fcfdff;min-width:0;flex:1}
+  .info input.wide{width:100%;display:block;margin:3px 0}
+  .info input:focus,.items input:focus{outline:2px solid #5eead4;background:#f0fdfa}
+  .meta{border-left:1px solid #cbd5e1;padding-left:14px}
+  table.items{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px}
+  table.items th,table.items td{border:1px solid #565656;padding:5px 6px;vertical-align:top}
+  table.items th{background:#f1f5f9;text-align:center;font-size:11px;line-height:1.3}
+  table.items th small,.zh{color:#64748b;font-weight:600;font-size:.86em}
+  table.items td input{font:inherit;border:none;width:100%;background:transparent;padding:1px 2px}
+  td.n input{text-align:right}
+  td.c{text-align:center;color:#777}
+  td.amt{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .del{border:none;background:#fee2e2;color:#b91c1c;border-radius:5px;cursor:pointer;font-weight:800;padding:2px 7px}
+  .foot{display:grid;grid-template-columns:1fr 300px;gap:0;margin-top:0;border:1px solid #565656;border-top:none}
+  .words{padding:8px 10px;font-size:12px;color:#333;border-right:1px solid #565656;display:flex;align-items:flex-end}
+  .totals{font-size:12.5px}
+  .trow{display:flex;justify-content:space-between;gap:8px;padding:5px 10px;border-bottom:1px solid #cbd5e1}
+  .trow:last-child{border-bottom:none}
+  .trow span:last-child,.trow .val{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .trow input{font:inherit;width:90px;text-align:right;border:1px solid #cbd5e1;border-radius:5px;padding:1px 4px}
+  .trow.grand{font-weight:800;background:#f0fdfa;font-size:13.5px}
+  .sign{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:22px;font-size:12px;color:#333}
+  .sign div{text-align:center}
+  @media print{body{background:#fff;padding:0}.note,.toolbar{display:none}.paper{box-shadow:none;border:none;max-width:none}.del{display:none}@page{size:A4;margin:12mm}}
+  @media(max-width:700px){.info{grid-template-columns:1fr}.meta{border-left:none;padding-left:0;border-top:1px solid #cbd5e1;padding-top:8px}.foot{grid-template-columns:1fr}.words{border-right:none;border-bottom:1px solid #565656}}
+  /* 产品自动跳弹窗 */
+  .pp{position:absolute;z-index:9999;background:#fff;border:1.5px solid #0f766e;border-radius:9px;box-shadow:0 8px 28px #0f172a44;max-height:300px;overflow:auto;font-size:12.5px}
+  .pp-i{display:flex;align-items:baseline;gap:9px;padding:6px 10px;cursor:pointer;border-bottom:1px solid #f1f5f9}
+  .pp-i:hover{background:#f0fdfa}
+  .pp-c{color:#0f766e;font-weight:800;font-family:Consolas,monospace;min-width:94px;white-space:nowrap}
+  .pp-n{color:#0f172a;flex:1;min-width:0}
+  .pp-z{color:#94a3b8;font-size:10.5px;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+  .pp-e{padding:10px;color:#94a3b8}
+  /* 设计图位 */
+  .dslot{margin-top:3px;font-size:9.5px;color:#a16207;background:#fffbeb;border:1px dashed #fcd34d;border-radius:5px;padding:1px 5px;display:inline-block;white-space:nowrap;cursor:help}
+  .dslot img{max-width:60px;max-height:44px;border-radius:4px;display:block;margin-top:2px}
+  /* 中文解释(仅系统显示, 打印隐藏) + 每行备注 */
+  .zh-hint{font-size:10px;color:#64748b;margin-top:2px;line-height:1.3}
+  .note-in{display:block;width:100%;margin-top:4px;font-size:11.5px;border:none;border-top:1px dotted #cbd5e1;padding:3px 2px 1px;color:#9a3412;background:#fffdf5;resize:none;overflow:hidden;line-height:1.45;font-family:inherit;box-sizing:border-box;min-height:20px}
+  .note-in::placeholder{color:#cbd5e1;font-weight:400}
+  @media print{ .zh-hint{display:none!important} .note-in{border-top:none;background:transparent;color:#222} .note-in::placeholder{color:transparent} }
+</style>
+</head>
+<body>
+<div class="note">🧪 预览原型 · ตัวอย่าง(ข้อมูลสมมติ)— 随便填、随便改,<b>不会存进系统</b>。价格和单号都你手填。<br>📇 <b>在「รายละเอียด·明细」或「รหัส·编号」格里输入产品名/编号 → 自动跳出产品编号列表,点一下自动填</b>(共 206 个产品,来自代码总表)。<br>📝 每行可填「<b>หมายเหตุ·备注</b>」(客户名/细节,<b>会打印</b>);🇨🇳 中文解释只在屏幕显示,<b>打印不显示</b>(客户看泰文)。</div>
+<div class="toolbar">
+  <label>ประเภทราคา·价格类型
+    <select id="vatType"><option value="vat">มี VAT 7% · 含税</option><option value="novat">ไม่มี VAT (SN) · 不含税</option></select>
+  </label>
+  <button id="addRow" class="ghost">+ เพิ่มรายการ · 加一行</button>
+  <button id="print">🖨 พิมพ์ / บันทึก PDF · 打印</button>
+</div>
+
+<div class="paper" id="paper">
+  <div class="hd">
+    <div>
+      <div class="co-name">บริษัท หงต๋า อินทีเรีย จำกัด</div>
+      <div class="co-sub">เลขที่ 981/81-82 ถนนบางขุนเทียน-ชายทะเล แขวงแสมดำ เขตบางขุนเทียน กรุงเทพมหานคร 10150</div>
+      <div class="co-sub">โทร (02)416 3839 · FAX (02)416 3839 ต่อ 10 · เลขประจำตัวผู้เสียภาษี 0105542063607 (สำนักงานใหญ่)</div>
+    </div>
+    <div class="doc-title">ใบเสนอราคา<span>报价单 · QT</span></div>
+  </div>
+
+  <div class="info">
+    <div class="cust">
+      <div class="row"><span class="lb">ลูกค้า·客户</span><input id="custCode" value="01-ค-150"></div>
+      <input class="wide" id="custName" value="บริษัท ลูกค้าตัวอย่าง จำกัด">
+      <input class="wide" id="custAddr" value="ที่อยู่ลูกค้า แขวง... เขต... กรุงเทพมหานคร 10xxx">
+      <div class="row"><span class="lb">เลขภาษี·税号</span><input id="custTax" value="0105xxxxxxxxx"></div>
+      <div class="row"><span class="lb">โทร·电话</span><input id="custTel" value=""></div>
+      <div class="row"><span class="lb">อ้างอิง·参考</span><input id="ref" value="TSM-TRUE DIGITAL PARK"></div>
+    </div>
+    <div class="meta">
+      <div class="row"><span class="lb">เลขที่·单号</span><input id="qtNo" value="QT6902017"></div>
+      <div class="row"><span class="lb">วันที่·日期</span><input id="date" value="24/11/69"></div>
+      <div class="row"><span class="lb">ยืนราคา·有效</span><input id="valid" value="30" style="max-width:48px;flex:none"> วัน</div>
+      <div class="row"><span class="lb">ครบกำหนด·到期</span><input id="due" value="24/12/69"></div>
+      <div class="row"><span class="lb">พนักงาน·销售</span><input id="sales" value="JESSIE"></div>
+      <div class="row"><span class="lb">แปลงเป็น SO·转SO</span><input id="soNo" value="SO6901510"></div>
+    </div>
+  </div>
+
+  <table class="items">
+    <thead><tr>
+      <th style="width:34px">No.</th>
+      <th style="width:88px">รหัส<br><small>编号</small></th>
+      <th>รายละเอียด<br><small>明细</small></th>
+      <th style="width:60px">จำนวน<br><small>数量</small></th>
+      <th style="width:58px">หน่วย<br><small>单位</small></th>
+      <th style="width:92px">ราคา/หน่วย<br><small>单价</small></th>
+      <th style="width:84px">ส่วนลด<br><small>折扣</small></th>
+      <th style="width:104px">จำนวนเงิน<br><small>金额</small></th>
+      <th style="width:30px"></th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <div class="foot">
+    <div class="words" id="words"></div>
+    <div class="totals">
+      <div class="trow"><span>รวมเป็นเงิน·小计</span><span class="val" id="subtotal">0.00</span></div>
+      <div class="trow"><span>หักส่วนลด·减价</span><input id="headDisc" value="0"></div>
+      <div class="trow"><span>ยอดหลังหักส่วนลด·折后</span><span class="val" id="afterDisc">0.00</span></div>
+      <div class="trow"><span>VAT <span id="vatRate">7</span>%·增值税</span><span class="val" id="vat">0.00</span></div>
+      <div class="trow grand"><span>รวมทั้งสิ้น·总计</span><span class="val" id="grand">0.00</span></div>
+    </div>
+  </div>
+
+  <div class="sign">
+    <div>______________________<br>ผู้เสนอราคา · 报价人</div>
+    <div>______________________<br>ผู้อนุมัติ / ลูกค้า · 客户确认</div>
+  </div>
+</div>
+
+<script src="qt-products.js"></script>
+<script>
+const SAMPLE = [
+  {code:"F8A0Z", desc:"ป้ายซิงค์ ไฟออกหน้า", zh:"鍍鋅板圍邊噴漆亞克力正面發光字/Logo", note:"โลโก้หน้าร้าน สาขาเซ็นทรัลเวสต์เกต", qty:2, unit:"ชิ้น", price:8500, disc:0},
+  {code:"F5A6Z", desc:"กล่องไฟ ซิงค์ 1 หน้า", zh:"鍍鋅板圍邊噴漆車貼單面亞克力燈箱", note:"ป้ายหน้าร้าน ขนาด 120×80 ซม.", qty:1, unit:"ชิ้น", price:12000, disc:0},
+  {code:"", desc:"ค่าดำเนินงานการติดตั้ง (ไม่มีรหัส)", zh:"", note:"", qty:1, unit:"งาน", price:1500, disc:0},
+];
+const el = id => document.getElementById(id);
+const money = n => (Number(n)||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+function autoGrow(ta){ if(!ta) return; ta.style.height="auto"; ta.style.height=(ta.scrollHeight+2)+"px"; }
+let rows = SAMPLE.map(x=>({...x}));
+
+function rowHTML(r,i){
+  return `<tr data-i="${i}">
+    <td class="c">${i+1}</td>
+    <td><input value="${escH(r.code)}" data-f="code">${_designSlot(r)}</td>
+    <td><input value="${escH(r.desc)}" data-f="desc">${r.zh?`<div class="zh-hint">🇨🇳 ${escH(r.zh)}</div>`:""}<textarea class="note-in" data-f="note" rows="1" placeholder="📝 หมายเหตุ·备注 (ชื่อลูกค้า/รายละเอียด·客户名/细节)">${escH(r.note)}</textarea></td>
+    <td class="n"><input value="${r.qty??""}" data-f="qty" inputmode="decimal"></td>
+    <td><input value="${r.unit??""}" data-f="unit" style="text-align:center"></td>
+    <td class="n"><input value="${r.price??""}" data-f="price" inputmode="decimal"></td>
+    <td class="n"><input value="${r.disc??0}" data-f="disc" inputmode="decimal"></td>
+    <td class="amt" data-amt>0.00</td>
+    <td class="c"><button class="del" title="ลบ·删行">✕</button></td>
+  </tr>`;
+}
+function renderRows(){ el("rows").innerHTML = rows.map(rowHTML).join(""); el("rows").querySelectorAll("textarea.note-in").forEach(autoGrow); calc(); }
+function lineAmt(r){ return Math.max(0,(Number(r.qty)||0)*(Number(r.price)||0) - (Number(r.disc)||0)); }
+
+function calc(){
+  let sub=0;
+  document.querySelectorAll("#rows tr").forEach(tr=>{
+    const r = rows[+tr.dataset.i];
+    const a = lineAmt(r);
+    tr.querySelector("[data-amt]").textContent = money(a);
+    sub += a;
+  });
+  const headDisc = Number(el("headDisc").value)||0;
+  const after = Math.max(0, sub - headDisc);
+  const vatOn = el("vatType").value === "vat";
+  const vat = vatOn ? after*0.07 : 0;
+  const grand = after + vat;
+  el("subtotal").textContent = money(sub);
+  el("afterDisc").textContent = money(after);
+  el("vatRate").textContent = vatOn ? "7" : "0";
+  el("vat").textContent = money(vat);
+  el("grand").textContent = money(grand);
+  el("words").textContent = "(" + thaiBaht(grand) + ")";
+}
+
+// Thai baht in words
+function thaiBaht(amount){
+  amount = Math.round((Number(amount)||0)*100)/100;
+  const baht = Math.floor(amount), satang = Math.round((amount-baht)*100);
+  const num=["","หนึ่ง","สอง","สาม","สี่","ห้า","หก","เจ็ด","แปด","เก้า"];
+  const unit=["","สิบ","ร้อย","พัน","หมื่น","แสน"];
+  function readGroup(s){
+    let out=""; const len=s.length;
+    for(let i=0;i<len;i++){
+      const d=+s[i], pos=len-1-i;
+      if(d===0) continue;
+      if(pos===0 && d===1 && len>1) out+="เอ็ด";
+      else if(pos===1 && d===2) out+="ยี่"+unit[1];
+      else if(pos===1 && d===1) out+=unit[1];
+      else out+=num[d]+unit[pos];
+    }
+    return out;
+  }
+  function readNum(nStr){
+    if(nStr==="0"||nStr==="") return "ศูนย์";
+    const groups=[]; let s=nStr;
+    while(s.length>6){ groups.unshift(s.slice(-6)); s=s.slice(0,-6); }
+    groups.unshift(s);
+    let res="";
+    for(let i=0;i<groups.length;i++){
+      const g=readGroup(groups[i]);
+      if(g){ res+=g; if(i<groups.length-1) res+="ล้าน"; }
+      else if(res && i<groups.length-1) res+="ล้าน";
+    }
+    return res||"ศูนย์";
+  }
+  let t = readNum(String(baht)) + "บาท";
+  t += satang===0 ? "ถ้วน" : (readNum(String(satang)) + "สตางค์");
+  return t;
+}
+
+// events
+el("rows").addEventListener("input", e=>{
+  const inp=e.target.closest("input[data-f],textarea[data-f]"); if(!inp) return;
+  const tr=inp.closest("tr"); const r=rows[+tr.dataset.i];
+  r[inp.dataset.f] = (["qty","price","disc"].includes(inp.dataset.f)) ? inp.value.replace(/,/g,"") : inp.value;
+  if(inp.tagName==="TEXTAREA") autoGrow(inp);
+  calc();
+});
+el("rows").addEventListener("click", e=>{
+  if(e.target.classList.contains("del")){
+    const tr=e.target.closest("tr"); rows.splice(+tr.dataset.i,1); renderRows();
+  }
+});
+el("addRow").onclick=()=>{ rows.push({code:"",desc:"",qty:1,unit:"",price:0,disc:0}); renderRows(); };
+el("headDisc").addEventListener("input", calc);
+el("vatType").addEventListener("change", calc);
+el("print").onclick=()=>window.print();
+
+// ===== 📇 产品编号自动跳 + 设计图位 =====
+const PRODUCTS = window.QT_PRODUCTS || [];
+const escH = s => String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function _prodByCode(c){ c=String(c||"").trim(); return c ? PRODUCTS.find(p=>p.c===c) : null; }
+function _designSlot(r){
+  if(!r.code) return "";
+  const p=_prodByCode(r.code);
+  if(p&&p.img) return `<div class="dslot" title="设计图 · แบบ">📐<img src="${escH(p.img)}"></div>`;
+  return `<div class="dslot" title="ฝ่ายออกแบบใส่แบบให้ภายหลัง · 设计部之后放设计图">📐 รอแบบ·待设计图</div>`;
+}
+// 自动跳弹窗
+const pp=document.createElement("div"); pp.className="pp"; pp.style.display="none"; document.body.appendChild(pp);
+let ppInput=null;
+const ppNorm=s=>String(s||"").toLowerCase().replace(/\s+/g," ").trim();
+function ppHide(){ pp.style.display="none"; ppInput=null; }
+function ppShow(input){
+  ppInput=input;
+  const q=ppNorm(input.value), toks=q.split(" ").filter(Boolean);
+  const m = !toks.length ? PRODUCTS.slice(0,40)
+    : PRODUCTS.filter(p=>{ const h=ppNorm(p.n+" "+p.c+" "+p.z); return toks.every(t=>h.includes(t)); }).slice(0,60);
+  pp.innerHTML = m.length
+    ? m.map(p=>`<div class="pp-i" data-c="${escH(p.c)}" data-n="${escH(p.n)}" data-z="${escH(p.z)}"><b class="pp-c">${escH(p.c)}</b><span class="pp-n">${escH(p.n)}</span><span class="pp-z">${escH(p.z)}</span></div>`).join("")
+    : `<div class="pp-e">ไม่พบ · 没找到 — พิมพ์ชื่อสินค้า/รหัส · 输入产品名或编号</div>`;
+  const r=input.getBoundingClientRect(), w=Math.min(470, window.innerWidth-16);
+  pp.style.width=w+"px";
+  pp.style.left=Math.max(8, Math.min(r.left, window.innerWidth-w-8))+"px";
+  pp.style.top=(r.bottom+window.scrollY+2)+"px";
+  pp.style.display="block";
+}
+pp.addEventListener("mousedown", e=>{ const it=e.target.closest(".pp-i"); if(!it||!ppInput) return; e.preventDefault();
+  const tr=ppInput.closest("tr"), row=rows[+tr.dataset.i];
+  row.code=it.dataset.c; row.desc=it.dataset.n; row.zh=it.dataset.z;   // 中文解释跟着产品走(仅系统显示)
+  const p=_prodByCode(it.dataset.c); if(p && p.note) row.note=p.note;   // 📝 投标固定产品: 备注跟着产品(自动带); 普通客户=保留自己填的
+  renderRows(); ppHide(); });
+el("rows").addEventListener("focusin", e=>{ const inp=e.target.closest('input[data-f="desc"],input[data-f="code"]'); if(inp) ppShow(inp); });
+el("rows").addEventListener("input", e=>{ const inp=e.target.closest('input[data-f="desc"],input[data-f="code"]'); if(inp) ppShow(inp); });
+el("rows").addEventListener("focusout", ()=>setTimeout(ppHide,180));
+window.addEventListener("keydown", e=>{ if(e.key==="Escape") ppHide(); });
+window.addEventListener("scroll", ppHide, true);
+
+renderRows();
+</script>
+</body>
+</html>
