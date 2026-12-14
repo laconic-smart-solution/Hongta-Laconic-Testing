@@ -24,5 +24,30 @@ export function passToolbarFilters(project: any, filter: JobListFilter): boolean
   if (close && project.closeStatus !== close) return false;
   const stageDepts = (STAGE_DEPT as Record<string, string[]>)[String(project.currentStage || "")] || [];
   if (dept && !stageDepts.includes(dept)) return false;
+  const search = String(filter.search || "").trim().toLowerCase();
+  if (search) {
+    const haystack = [
+      project.docNumber,
+      project.qtNumber,
+      project.poNumber,
+      project.stages?.SO?.docNumber,
+      project.stages?.QT?.docNumber,
+      project.stages?.PO?.docNumber,
+      project.stages?.IV?.docNumber,
+      project.stages?.BI?.docNumber,
+      project.stages?.PAID?.docNumber,
+      project.customer,
+      project.customerCode,
+      project.branch,
+      project.group,
+      project.primaryOwner,
+      project.title,
+      project.detail,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    if (!haystack.includes(search)) return false;
+  }
   return true;
 }

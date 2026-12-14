@@ -78,7 +78,7 @@ export function ListPage() {
     const passed = (projects as any[]).filter((p) => passToolbarFilters(p, filter));
     const open = passed.filter((p) => isOutstandingTracking(p)).sort(sortByStageThenDate);
     const closed = passed.filter((p) => !isOutstandingTracking(p)).sort(sortByStageThenDate);
-    const showAll = showClosed || Boolean(filter.close);
+    const showAll = showClosed || Boolean(filter.close) || Boolean(filter.search?.trim());
     const visible = showAll ? [...open, ...closed] : open;
     const yearSet = new Set(projects.map((p: any) => String(displayYear(p.year) || "").trim()).filter(Boolean));
     return { visible, hiddenClosed: closed.length, years: [...yearSet].sort((a, b) => Number(b) - Number(a)) };

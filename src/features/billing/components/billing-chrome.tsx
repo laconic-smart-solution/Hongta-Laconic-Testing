@@ -107,18 +107,69 @@ export function BillingChrome() {
     if (!jobs) return [];
     return jobs
       .filter((job) =>
-        [job.qtNo, job.soNo, job.customerName, job.owner, job.currentStage].join(" ").toLowerCase().includes(q),
+        [
+          job.qtNo,
+          job.soNo,
+          job.poNo,
+          job.ivNo,
+          job.biNo,
+          job.reNo,
+          job.customerName,
+          job.customerCode,
+          job.branch,
+          job.owner,
+          job.currentStage,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(q),
       )
       .map((job) => ({
         id: job.id,
-        qtNo: job.qtNo,
+        qtNo: job.soNo || job.qtNo,
         customerName: job.customerName,
         owner: job.owner,
       }));
   }, [card, dashHits, isDashboard, jobs, query]);
 
-  function exportJobs(openOnly: boolean) {
-    const source = (openOnly ? (jobs ?? []).filter((job) => !job.closeStatus) : jobs) ?? [];
+  async function exportJobs(openOnly: boolean) {
+    const fallbackJobs = (viewData?.projects ?? []).map((p) => ({
+      id: String(p.id ?? ""),
+      year: Number(p.year) || new Date().getFullYear(),
+      date: String(p.startDate || p.soDate || p.qtDate || "").slice(0, 10),
+      code: String(p.stages?.SO?.docNumber || p.docNumber || p.stages?.QT?.docNumber || p.qtNumber || p.id || ""),
+      qtNo: String(p.stages?.QT?.docNumber || p.qtNumber || ""),
+      soNo: String(p.stages?.SO?.docNumber || p.docNumber || ""),
+      poNo: String(p.poNumber || ""),
+      ivNo: String(p.stages?.IV?.docNumber || ""),
+      biNo: String(p.stages?.BI?.docNumber || ""),
+      reNo: String(p.stages?.PAID?.docNumber || ""),
+      customerName: String(p.customer || ""),
+      branch: String(p.branch || ""),
+      group: String(p.group || ""),
+      description: String(p.title || p.detail || ""),
+      currentStage: (p.currentStage || "QT") as "QT",
+      amount: Number(p.value) || 0,
+      owner: String(p.primaryOwner || ""),
+      dept: String(p.dept || ""),
+      issue: String(p.issue || ""),
+      closeStatus: String(p.closeStatus || ""),
+      closeDate: String(p.closedDate || "").slice(0, 10),
+      ageDays: 0,
+      commissionState: "ontrack" as const,
+      orderType: (p.orderType || "SO") as "SO",
+    }));
+    let list = jobs && jobs.length > 0 ? jobs : fallbackJobs;
+    if (list.length === 0) {
+      try {
+        const { listJobs } = await import("@/shared/services/job.service");
+        const { filterJobs } = await import("@/util/filter-jobs");
+        list = filterJobs(await listJobs(), filter);
+      } catch {
+        list = [];
+      }
+    }
+    const source = openOnly ? list.filter((job) => !job.closeStatus) : list;
     downloadCsv(openOnly ? "hongta-open.csv" : "hongta-jobs.csv", jobsToCsvRows(source));
     toast.success(t("chrome.exported"));
   }
@@ -295,7 +346,11 @@ export function BillingChrome() {
 
       <Input
         value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        onChange={(event) => {
+          const val = event.target.value;
+          setQuery(val);
+          setBillingFilter({ search: val });
+        }}
         placeholder={t(`chrome.${deptView.findPlaceholderKey}`)}
         className="global-find h-auto rounded-[10px] px-[15px] py-3 text-sm"
       />

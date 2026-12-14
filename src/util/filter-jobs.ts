@@ -10,6 +10,7 @@ export interface JobListFilter {
   status?: string;
   close?: string;
   dept?: string;
+  search?: string;
 }
 
 export const EMPTY_JOB_FILTER: JobListFilter = {
@@ -22,6 +23,7 @@ export const EMPTY_JOB_FILTER: JobListFilter = {
   status: "",
   close: "",
   dept: "",
+  search: "",
 };
 
 function jobMonth(job: Job) {
