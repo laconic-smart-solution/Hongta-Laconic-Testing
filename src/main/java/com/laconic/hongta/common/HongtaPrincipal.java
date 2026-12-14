@@ -20,7 +20,11 @@ public record HongtaPrincipal(
     }
 
     public boolean hasCap(String cap) {
-        return admin() || caps.contains(cap);
+        if (admin() || caps.contains(cap)) {
+            return true;
+        }
+        return "editAmount".equals(cap)
+                && (paul || "exec".equalsIgnoreCase(positionKey) || "accounting".equalsIgnoreCase(positionKey));
     }
 
     public boolean hasPage(String page) {
