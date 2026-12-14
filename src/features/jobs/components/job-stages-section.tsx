@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useFormContext } from "react-hook-form";
 import { toast } from "sonner";
 
@@ -43,10 +43,18 @@ export function JobStagesSection() {
   const ivAmount = Number(watch("ivAmount")) || 0;
   const biAmount = Number(watch("biAmount")) || 0;
   const reAmount = Number(watch("reAmount")) || 0;
+  const rePaid = Number(watch("rePaid")) || 0;
+  const reDate = watch("reDate");
 
   const [acctAccepted, setAcctAccepted] = useState(false);
   const [biDueDate, setBiDueDate] = useState("");
   const [payments, setPayments] = useState<PaymentRow[]>(() => [emptyPaymentRow()]);
+
+  useEffect(() => {
+    if (rePaid > 0 && payments.length === 1 && !payments[0].received && !payments[0].reNo) {
+      setPayments([{ ...payments[0], date: reDate || "", received: rePaid, reNo: reNo || "" }]);
+    }
+  }, [rePaid, reDate, reNo, payments]);
 
   const totalPaid = payments.reduce((sum, r) => sum + (Number(r.received) || 0) + (Number(r.wht) || 0) + (Number(r.fee) || 0), 0);
   const reTarget = reAmount || Math.max(0, amount - aiAmount);

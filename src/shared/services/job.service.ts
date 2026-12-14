@@ -102,6 +102,8 @@ export interface Job {
   dmgSo?: string;
   dmgProduct?: string;
   dmgParty?: string;
+  dmgPerson?: string;
+  dmgInstaller?: string;
   dmgDeduct?: number;
   dmgReason?: string;
   qtItems?: QtItem[];
@@ -389,6 +391,27 @@ function extraPayload(job: Job): Record<string, unknown> {
     group: job.group ?? "",
     prodNote: job.prodNote ?? "",
     qcPassed: job.qcPassed ?? false,
+    priceGross: job.priceGross ?? 0,
+    priceDiscount: job.priceDiscount ?? 0,
+    priceVat: job.priceVat ?? 0,
+    priceFinal: job.priceFinal ?? 0,
+    aiDate: job.aiDate ?? "",
+    aiAmount: job.aiAmount ?? 0,
+    aiPaid: job.aiPaid ?? 0,
+    ivDate: job.ivDate ?? "",
+    ivAmount: job.ivAmount ?? 0,
+    biDate: job.biDate ?? "",
+    biAmount: job.biAmount ?? 0,
+    reDate: job.reDate ?? "",
+    reAmount: job.reAmount ?? 0,
+    rePaid: job.rePaid ?? 0,
+    dmgSo: job.dmgSo ?? "",
+    dmgProduct: job.dmgProduct ?? "",
+    dmgParty: job.dmgParty ?? "",
+    dmgPerson: job.dmgPerson ?? "",
+    dmgInstaller: job.dmgInstaller ?? "",
+    dmgDeduct: job.dmgDeduct ?? 0,
+    dmgReason: job.dmgReason ?? "",
   };
 }
 
