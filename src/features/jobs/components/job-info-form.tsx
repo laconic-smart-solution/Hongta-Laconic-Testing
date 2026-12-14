@@ -28,6 +28,8 @@ import { calcVat, NEW_JOB_ID } from "@/features/jobs/job-form-map";
 import type { JobFormValues } from "@/features/jobs/job-form-schema";
 import { useOps } from "@/shared/queries/ops.query";
 import { useReleaseProd, useRrCatalog } from "@/shared/queries/rr.query";
+import { useStaffUsers } from "@/shared/queries/staff-user.query";
+import { getAllSalespeople } from "@/features/billing/legacy/views.legacy";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { formatBaht } from "@/util/money";
 
@@ -121,6 +123,20 @@ export function JobInfoForm({ expanded, sectionPrefs }: JobInfoFormProps) {
   const qtGross = watch("qtGross");
   const qtDiscount = watch("qtDiscount");
   const amount = watch("amount");
+  const dmgParty = watch("dmgParty");
+  const currentOwner = watch("owner");
+  const staffQ = useStaffUsers();
+  const ownerOptions = Array.from(
+    new Set([
+      ...JOB_OWNERS,
+      ...(getAllSalespeople() as string[]),
+      ...(staffQ.data ?? [])
+        .filter((u) => !u.resigned)
+        .map((u) => u.nickname || u.firstName || u.email.split("@")[0])
+        .filter(Boolean),
+      ...(currentOwner ? [currentOwner] : []),
+    ]),
+  );
 
   useEffect(() => {
     if (!qtGross && !qtDiscount) return;
@@ -197,7 +213,7 @@ export function JobInfoForm({ expanded, sectionPrefs }: JobInfoFormProps) {
                   </label>
                   <select id="owner" className={FILTER_SELECT_CLASS} {...register("owner")}>
                     <option value="">— เลือกผู้รับผิดชอบ · 选负责人 —</option>
-                    {JOB_OWNERS.map((name) => (
+                    {ownerOptions.map((name) => (
                       <option key={name} value={name}>
                         {name}
                       </option>
@@ -518,6 +534,20 @@ export function JobInfoForm({ expanded, sectionPrefs }: JobInfoFormProps) {
                       { value: "installer", label: `🔧 ${t("job.form.dmg_party_installer")}` },
                     ]}
                   />
+                  {dmgParty === "employee" ? (
+                    <JobTextField name="dmgPerson" label="🧑‍🏭 ชื่อพนักงานผู้ทำเสีย · 责任员工" placeholder="เช่น แน็ค / ฝ่ายสต็อก" />
+                  ) : null}
+                  {dmgParty === "installer" ? (
+                    <JobSelectField
+                      name="dmgInstaller"
+                      label="🔧 ช่างผู้ทำเสีย · 责任师傅"
+                      placeholder={t("job.form.select")}
+                      options={(catalog.data?.installers ?? []).map((inst) => ({
+                        value: inst.name,
+                        label: inst.phone ? `${inst.name} (${inst.phone})` : inst.name,
+                      }))}
+                    />
+                  ) : null}
                   <JobTextField name="dmgDeduct" label={`💸 ${t("job.form.dmg_deduct")}`} type="number" />
                   <JobTextField name="dmgReason" label={`📝 ${t("job.form.dmg_reason")}`} className="sm:col-span-2" />
                 </div>

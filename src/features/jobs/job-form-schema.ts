@@ -42,6 +42,8 @@ export const jobFormSchema = z.object({
   dmgSo: z.string(),
   dmgProduct: z.string(),
   dmgParty: z.string(),
+  dmgPerson: z.string(),
+  dmgInstaller: z.string(),
   dmgDeduct: z.number(),
   dmgReason: z.string(),
   qtItems: z.array(
