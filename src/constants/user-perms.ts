@@ -135,11 +135,11 @@ export const PERM_POSITIONS: PermPosition[] = [
     editDepts: ["ฝ่ายผลิต/หน้างาน"] },
   { key: "accounting", label: "ฝ่ายบัญชี/การเงิน · 会计/财务", role: "member", dept: "ฝ่ายบัญชี",
     pages: ["dashboard", "outstanding", "board", "list", "issues", "qtrriv", "customers", "groups", "warehouse"],
-    caps: { create: false, edit: true, editData: false, enterSO: true, enterPO: true, editDesign: false, editAllOrders: true, delete: false, export: false, print: true, manageCustomers: true, seeCustomer: true, seeGroup: true, acceptBilling: true, editWorkflow: true, seeAmount: true },
+    caps: { create: false, edit: true, editData: false, enterSO: true, enterPO: true, editAmount: true, editDesign: false, editAllOrders: true, delete: false, export: false, print: true, manageCustomers: true, seeCustomer: true, seeGroup: true, acceptBilling: true, editWorkflow: true, seeAmount: true },
     editDepts: ["ฝ่ายบัญชี", "ฝ่ายการเงิน"] },
   { key: "exec", label: "ผู้บริหาร · 管理层/主管(看全部)", role: "member", dept: "ผู้บริหาร",
     pages: ["dashboard", "outstanding", "board", "list", "issues", "qtrriv", "activity", "warehouse"],
-    caps: { create: true, edit: true, editData: true, enterSO: true, enterPO: true, editDesign: false, editAllOrders: true, delete: false, export: true, print: true, manageCustomers: true, seeCustomer: true, seeGroup: true, releaseProduction: true, acceptBilling: true, qc: true, editWorkflow: true, manageInstallers: true, seeAmount: true, manageProducts: true, stockReceive: true, stockIssue: true, stockApprove: true, pinPriority: true },
+    caps: { create: true, edit: true, editData: true, enterSO: true, enterPO: true, editAmount: true, editDesign: false, editAllOrders: true, delete: false, export: true, print: true, manageCustomers: true, seeCustomer: true, seeGroup: true, releaseProduction: true, acceptBilling: true, qc: true, editWorkflow: true, manageInstallers: true, seeAmount: true, manageProducts: true, stockReceive: true, stockIssue: true, stockApprove: true, pinPriority: true },
     editDepts: [...DEPARTMENTS] },
   // 👁 只读观察(审计/ERP/外部合作) — 看全部页面+全部单+可导出报表, 但一律不能改
   { key: "readonly", label: "👁 ผู้ดูอย่างเดียว(ตรวจ/ERP) · 只读观察(审计/ERP，只看+下载报表)", role: "member", dept: "ผู้บริหาร",

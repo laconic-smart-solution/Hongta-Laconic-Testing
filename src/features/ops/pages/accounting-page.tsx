@@ -6,6 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { applySdDeduction, createDamageOrder, saveAccountingInvoice, saveAccountingSettlement } from "@/shared/services/phase2.service";
 
+function formatAccountingError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : "Failed";
+  if (msg.includes("editAmount")) {
+    return `${msg} — กรุณาเปิดสิทธิ์ "แก้ราคา/ยอดเงิน SO (editAmount)" ในหน้าจัดการผู้ใช้ (/users)`;
+  }
+  return msg;
+}
+
 export function AccountingPage() {
   const [invoiceNo, setInvoiceNo] = useState("");
   const [settlementNo, setSettlementNo] = useState("");
@@ -28,7 +36,7 @@ export function AccountingPage() {
             onClick={() =>
               void saveAccountingInvoice({ docNo: invoiceNo, status: "draft" })
                 .then(() => toast.success("Invoice saved"))
-                .catch((err) => toast.error(err instanceof Error ? err.message : "Failed"))
+                .catch((err) => toast.error(formatAccountingError(err)))
             }
           >
             Save invoice
@@ -46,7 +54,7 @@ export function AccountingPage() {
             onClick={() =>
               void saveAccountingSettlement({ docNo: settlementNo, status: "draft" })
                 .then(() => toast.success("Settlement saved"))
-                .catch((err) => toast.error(err instanceof Error ? err.message : "Failed"))
+                .catch((err) => toast.error(formatAccountingError(err)))
             }
           >
             Save settlement
