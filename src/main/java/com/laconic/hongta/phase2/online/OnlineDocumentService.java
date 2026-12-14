@@ -66,8 +66,13 @@ public class OnlineDocumentService {
             throw new BusinessException("kind must be QT or SO");
         }
         Map<String, Object> settings = new LinkedHashMap<>(getSettings());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> cfg = new LinkedHashMap<>(cast((Map<?, ?>) settings.getOrDefault(kind, Map.of())));
+        Map<String, Object> cfg = cast(settings.get(kind) instanceof Map<?, ?> m ? m : null);
+        if (cfg.isEmpty()) {
+            cfg.put("prefix", "QT".equals(kind) ? "QT69" : "SO69");
+            cfg.put("from", "2026-01-01");
+            cfg.put("to", "2026-12-31");
+            cfg.put("last", 0);
+        }
         String today = LocalDate.now(BANGKOK).toString();
         int counter = intVal(cfg.get("allocated"));
         Map<String, Object> nextNum = OnlineDocumentSupport.nextDocumentNumber(kind, cfg, counter, today);
@@ -90,6 +95,9 @@ public class OnlineDocumentService {
 
     private static Map<String, Object> cast(Map<?, ?> map) {
         Map<String, Object> out = new LinkedHashMap<>();
+        if (map == null) {
+            return out;
+        }
         for (Map.Entry<?, ?> e : map.entrySet()) {
             out.put(String.valueOf(e.getKey()), e.getValue());
         }

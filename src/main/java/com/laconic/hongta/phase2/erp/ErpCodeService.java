@@ -48,16 +48,14 @@ public class ErpCodeService {
     public Map<String, Object> allocate(String kind, Map<String, Object> body) {
         access.requireCap("edit");
         Map<String, Object> reg = new LinkedHashMap<>(registry());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> seqMap = new LinkedHashMap<>((Map<String, Object>) reg.getOrDefault("seq", Map.of()));
+        Map<String, Object> seqMap = reg.get("seq") instanceof Map<?, ?> m ? castMap(m) : new LinkedHashMap<>();
         int next = intVal(seqMap.get(kind)) + 1;
         String code = ErpCodeSupport.generate(kind, body == null ? Map.of() : body, next);
         Set<String> existing = collectCodes(reg, kind);
         ErpCodeSupport.requireUnique(code, existing);
         ErpCodeSupport.validateKind(kind, code);
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> bucket = new LinkedHashMap<>((Map<String, Object>) reg.getOrDefault(kind, Map.of()));
+        Map<String, Object> bucket = reg.get(kind) instanceof Map<?, ?> b ? castMap(b) : new LinkedHashMap<>();
         Map<String, Object> entry = new LinkedHashMap<>(body == null ? Map.of() : body);
         entry.put("code", code);
         entry.put("kind", kind);
@@ -81,8 +79,7 @@ public class ErpCodeService {
         Set<String> existing = collectCodes(reg, kind);
         String normalized = ErpCodeSupport.normalize(code);
         ErpCodeSupport.requireUnique(normalized, existing);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> bucket = new LinkedHashMap<>((Map<String, Object>) reg.getOrDefault(kind, Map.of()));
+        Map<String, Object> bucket = reg.get(kind) instanceof Map<?, ?> b ? castMap(b) : new LinkedHashMap<>();
         Map<String, Object> entry = new LinkedHashMap<>(meta == null ? Map.of() : meta);
         entry.put("code", normalized);
         entry.put("kind", kind);
@@ -101,6 +98,16 @@ public class ErpCodeService {
         if (bucket instanceof Map<?, ?> map) {
             for (Object key : map.keySet()) {
                 out.add(ErpCodeSupport.normalize(String.valueOf(key)));
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, Object> castMap(Map<?, ?> map) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (map != null) {
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                out.put(String.valueOf(e.getKey()), e.getValue());
             }
         }
         return out;
