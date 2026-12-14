@@ -438,7 +438,7 @@ export async function listUrgentJobs(): Promise<Job[]> {
   }
 }
 
-function storeProjectToJob(raw: Record<string, unknown>, id: string): Job {
+export function storeProjectToJob(raw: Record<string, unknown>, id: string): Job {
   const str = (v: unknown) => (v == null ? "" : String(v).trim());
   const num = (v: unknown) => Number(v) || 0;
   const stages = (raw.stages && typeof raw.stages === "object" ? raw.stages : {}) as Record<
@@ -462,6 +462,36 @@ function storeProjectToJob(raw: Record<string, unknown>, id: string): Job {
   const dateStr = str(raw.startDate || raw.soDate || raw.qtDate).slice(0, 10);
   const year = num(raw.year) || (dateStr ? Number(dateStr.slice(0, 4)) : new Date().getFullYear());
   const value = num(raw.value);
+  const noVat = Boolean(raw.noVat) || ["SN", "SF", "SS", "Stock"].includes(orderType);
+  const priceGross = num(raw.priceGross);
+  const priceDiscount = num(raw.priceDiscount);
+  const priceVat = num(raw.priceVat);
+  const priceFinal = num(raw.priceFinal);
+  const rawQtGross = num(raw.qtGross);
+  const rawQtAmount = num(raw.qtAmount);
+  const rawQtVat = num(raw.qtVat);
+  // Tracker's qtAmount often stores the VAT-inclusive total (equal to value/priceFinal); prefer pre-VAT priceGross or back-calculate from value.
+  const qtGross =
+    rawQtGross > 0
+      ? rawQtGross
+      : priceGross > 0
+        ? priceGross
+        : noVat
+          ? rawQtAmount || value
+          : rawQtAmount > 0 && Math.abs(rawQtAmount - value) > 0.01
+            ? rawQtAmount
+            : value > 0
+              ? Math.round((value / 1.07) * 100) / 100
+              : 0;
+  const qtDiscount = num(raw.qtDiscount) || priceDiscount;
+  const qtVat =
+    rawQtVat > 0
+      ? rawQtVat
+      : priceVat > 0
+        ? priceVat
+        : noVat
+          ? 0
+          : Math.round(Math.max(0, qtGross - qtDiscount) * 0.07 * 100) / 100;
 
   return {
     id,
@@ -497,10 +527,14 @@ function storeProjectToJob(raw: Record<string, unknown>, id: string): Job {
     startDate: str(raw.startDate).slice(0, 10),
     siteVisit: Boolean(raw.needSiteVisit || raw.siteVisit),
     wiring: Boolean(raw.wiring),
-    noVat: Boolean(raw.noVat),
-    qtGross: num(raw.qtGross || raw.qtAmount),
-    qtDiscount: num(raw.qtDiscount),
-    qtVat: num(raw.qtVat),
+    noVat,
+    qtGross,
+    qtDiscount,
+    qtVat,
+    ...(priceGross > 0 ? { priceGross } : {}),
+    ...(priceDiscount > 0 ? { priceDiscount } : {}),
+    ...(priceVat > 0 ? { priceVat } : {}),
+    ...(priceFinal > 0 ? { priceFinal } : {}),
     cmName: str(raw.cmName),
     cmPhone: str(raw.cmPhone),
     mapsUrl: str(raw.installMap || raw.mapsUrl),

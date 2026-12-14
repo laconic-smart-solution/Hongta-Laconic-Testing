@@ -12,8 +12,17 @@ export function calcVat(gross: number, discount: number, noVat: boolean) {
 }
 
 export function jobToForm(job: Job): JobFormValues {
-  const noVat = job.noVat ?? job.orderType === "SN";
-  const qtGross = job.qtGross ?? job.amount;
+  const noVat = job.noVat ?? ["SN", "SF", "SS", "Stock"].includes(job.orderType ?? "");
+  const qtGross =
+    job.qtGross && job.qtGross > 0
+      ? job.qtGross
+      : job.priceGross && job.priceGross > 0
+        ? job.priceGross
+        : noVat
+          ? job.amount
+          : job.amount > 0
+            ? Math.round((job.amount / 1.07) * 100) / 100
+            : 0;
   const qtDiscount = job.qtDiscount ?? 0;
   const computed = calcVat(qtGross, qtDiscount, noVat);
   return {
@@ -67,10 +76,10 @@ export function jobToForm(job: Job): JobFormValues {
     parentSo: job.parentSo ?? "",
     billOnly: job.billOnly ?? false,
     noProd: job.noProd ?? false,
-    priceGross: job.priceGross ?? computed.amount,
-    priceDiscount: job.priceDiscount ?? 0,
+    priceGross: job.priceGross && job.priceGross > 0 ? job.priceGross : qtGross,
+    priceDiscount: job.priceDiscount ?? qtDiscount,
     priceVat: job.priceVat ?? computed.vat,
-    priceFinal: job.priceFinal ?? computed.amount,
+    priceFinal: job.priceFinal && job.priceFinal > 0 ? job.priceFinal : computed.amount,
     qcPassed: job.qcPassed ?? false,
     prodNote: job.prodNote ?? "",
     prodImages: job.prodImages ?? "",
