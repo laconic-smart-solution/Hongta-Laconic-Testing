@@ -168,8 +168,37 @@ export function JobModal() {
                 toast.error(tCommon("error"));
               }
             }}
-            onRequestSo={() => {
-              document.getElementById("sec-so")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            onRequestSo={async () => {
+              if (isNew || !source?.id) {
+                toast.error("กรุณาบันทึก QT ก่อนขอเปิด SO · 请先保存QT");
+                return;
+              }
+              const vals = form.getValues();
+              if (vals.soNo?.trim()) {
+                toast.info("ใบนี้มีเลข SO แล้ว · 此单已有SO号");
+                document.getElementById("sec-so")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                return;
+              }
+              if (!vals.qtApproved) {
+                toast.error("⚠ รอผู้จัดการ/เจ้านายอนุมัติ QT ก่อน · 等批准QT后再申请开SO");
+                document.getElementById("sec-qt")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                return;
+              }
+              const missing: string[] = [];
+              if (!vals.designUrl?.trim()) missing.push("แบบ·设计图");
+              if (vals.optPo && !vals.poNo?.trim()) missing.push("PO");
+              if (missing.length > 0) {
+                toast.warning(`ยังขาดเอกสาร: ${missing.join(", ")} — กรุณาแนบหรือกรอกในส่วน SO · 缺少: ${missing.join(", ")}`);
+                document.getElementById("sec-so")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                return;
+              }
+              try {
+                await saveJob.mutateAsync(formToJob(vals, source));
+                toast.success("✅ บันทึกและส่งคำขอเปิด SO แล้ว · 已申请开SO");
+                document.getElementById("sec-so")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              } catch {
+                toast.error(tCommon("error"));
+              }
             }}
           />
         </div>
