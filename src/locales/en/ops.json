@@ -92,7 +92,7 @@
     "kpi_done_sub": "IV already issued",
     "kpi_overdue_sub": "Stuck too long",
     "kpi_net_sub": "THB",
-    "avg_max": "Max {n} days",
+    "avg_max": "Max {{n}} days",
     "avg_target": "Target",
     "avg_target_val": "≤ 20 days per step",
     "empty_brand": "No data yet",
