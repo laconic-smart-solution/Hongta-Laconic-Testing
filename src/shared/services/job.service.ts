@@ -1,4 +1,5 @@
 import { getAllPages, httpClient } from "@/app/api/http-client";
+import { recordActivity } from "@/features/ops/lib/activity-log";
 import type { InstallMode, OrderType } from "@/constants/order-types";
 import type { StageKey } from "@/constants/stages";
 import { STAGES } from "@/constants/stages";
@@ -662,11 +663,17 @@ export async function saveJob(job: Job): Promise<Job> {
   }
   await persistExtras(merged);
   await linkDocs(merged);
+  void recordActivity(
+    job.id ? "update" : "create",
+    merged.soNo || merged.qtNo || merged.code || merged.id,
+    `${merged.customerName || ""} (${merged.orderType || "SO"})`.trim(),
+  );
   return mergeExtras(saved);
 }
 
 export async function deleteJob(id: string): Promise<boolean> {
   await httpClient.delete(`/api/v1/projects/${id}`);
+  void recordActivity("delete", id, "ลบงาน · 删除工单");
   return true;
 }
 
@@ -685,6 +692,7 @@ export async function closeJobApi(id: string, closeStatus = "รับชำร�
 
 export async function cancelJob(id: string): Promise<Job> {
   const { data } = await httpClient.post<ProjectDto>(`/api/v1/projects/${id}/cancel`, { cancelStatus: "ยกเลิก" });
+  void recordActivity("update", id, "ยกเลิกงาน · 取消工单");
   return projectToJob(data);
 }
 

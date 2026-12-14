@@ -1,4 +1,5 @@
 import { getAccessToken, httpClient, setAccessToken } from "@/app/api/http-client";
+import { recordActivity } from "@/features/ops/lib/activity-log";
 import { storeSave } from "@/shared/services/store.service";
 
 interface MeDto {
@@ -71,7 +72,9 @@ export async function login(email: string, password: string): Promise<SessionUse
   try {
     const { data } = await httpClient.post<LoginDto>("/api/v1/auth/login", { email, password });
     setAccessToken(data.token);
-    return toSession(data.user);
+    const session = toSession(data.user);
+    void recordActivity("login", session.email, "เข้าสู่ระบบ · 登录", session);
+    return session;
   } catch {
     throw new AuthError("invalid_credentials");
   }
@@ -81,7 +84,9 @@ export async function register(email: string, password: string): Promise<Session
   try {
     const { data } = await httpClient.post<LoginDto>("/api/v1/auth/register", { email, password });
     setAccessToken(data.token);
-    return toSession(data.user);
+    const session = toSession(data.user);
+    void recordActivity("login", session.email, "เข้าสู่ระบบ · 登录", session);
+    return session;
   } catch {
     throw new AuthError("invalid_credentials");
   }
@@ -100,6 +105,7 @@ export async function changePassword(currentPassword: string, newPassword: strin
   }
   const session = await getSession();
   if (!session) throw new AuthError("unauthenticated");
+  void recordActivity("update", session.email, "🔐 ตั้ง/เปลี่ยนรหัสผ่าน · 设置/修改密码", session);
   return session;
 }
 

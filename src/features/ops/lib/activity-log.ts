@@ -1,5 +1,6 @@
 // Port of the old client's `renderActivity` rules.
 import { toDate } from "@/features/ops/lib/staff-users";
+import { writeActivity } from "@/shared/services/staff-user.service";
 
 export interface ActivityEntry {
   id?: string;
@@ -87,4 +88,28 @@ export function userChoices(log: ActivityEntry[]): Array<[string, string]> {
     if (a.userEmail) users.set(a.userEmail, `${a.userName}${a.nickname ? ` (${a.nickname})` : ""}`);
   });
   return [...users.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+}
+
+export async function recordActivity(
+  action: "login" | "create" | "update" | "delete" | "import" | "cleanup" | "comment",
+  targetName: string,
+  details = "",
+  actor?: { email?: string; displayName?: string; department?: string; position?: string },
+) {
+  try {
+    const user = actor ?? (await (await import("@/shared/services/auth.service")).getSession().catch(() => null));
+    await writeActivity({
+      timestamp: new Date().toISOString(),
+      userEmail: user?.email || "",
+      userName: user?.displayName || user?.email || "",
+      nickname: user?.displayName || "",
+      department: user?.department || "",
+      position: (user as { position?: string } | null)?.position || "",
+      action,
+      targetName,
+      details,
+    });
+  } catch {
+    /* never block main operation */
+  }
 }
