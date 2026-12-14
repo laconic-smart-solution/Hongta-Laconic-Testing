@@ -1,11 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { PageHead } from "@/components/common/page-head";
-import { useIdleWarehouseItems, useWarehouse } from "@/shared/queries/warehouse.query";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { FILTER_SELECT_CLASS } from "@/constants/filter";
+import { useIdleWarehouseItems, useWarehouse, useWarehouseMutations } from "@/shared/queries/warehouse.query";
 import { cn } from "@/util/cn";
-import { downloadCsv } from "@/util/csv";
+import { downloadCsv, parseCsv } from "@/util/csv";
 
 const TEMPLATE_CSV = "sku,name,qty,unit,location\n";
 
@@ -14,8 +18,19 @@ export function WarehousePage() {
   const { t: tCommon } = useTranslation("common");
   const { data, isLoading, isError } = useWarehouse();
   const idle = useIdleWarehouseItems();
+  const mutations = useWarehouseMutations();
+  const importRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<"balance" | "flow" | "trace" | "report">("balance");
   const [query, setQuery] = useState("");
+  const [modal, setModal] = useState<"add" | "in" | "out" | null>(null);
+  const [sku, setSku] = useState("");
+  const [name, setName] = useState("");
+  const [unit, setUnit] = useState("");
+  const [location, setLocation] = useState("");
+  const [itemId, setItemId] = useState("");
+  const [qty, setQty] = useState("1");
+  const [reason, setReason] = useState("");
+  const [soRef, setSoRef] = useState("");
 
   const items = useMemo(() => {
     const list = data?.items ?? [];
@@ -36,6 +51,73 @@ export function WarehousePage() {
 
   const unavailable = () => toast.info(t("write_unavailable"));
 
+  function openModal(kind: "add" | "in" | "out") {
+    setSku("");
+    setName("");
+    setUnit("");
+    setLocation("");
+    setItemId((data?.items ?? [])[0]?.id ?? "");
+    setQty("1");
+    setReason("");
+    setSoRef("");
+    setModal(kind);
+  }
+
+  async function submitModal(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      if (modal === "add") {
+        if (!sku.trim() || !name.trim()) {
+          toast.error("กรุณากรอกรหัสและชื่อสินค้า · 请填写编码和名称");
+          return;
+        }
+        await mutations.create.mutateAsync({
+          sku: sku.trim(),
+          name: name.trim(),
+          unit: unit.trim() || "ชิ้น",
+          location: location.trim(),
+        });
+        toast.success("✅ เพิ่มสินค้าแล้ว · 已添加商品");
+      } else if (modal === "in" || modal === "out") {
+        const n = Number(qty) || 0;
+        if (!itemId || n <= 0) {
+          toast.error("กรุณาเลือกสินค้าและระบุจำนวน > 0 · 请选择商品并输入数量");
+          return;
+        }
+        if (modal === "in") {
+          await mutations.receive.mutateAsync({ itemId, qty: n, reason: reason.trim(), so: soRef.trim() });
+          toast.success("✅ บันทึกรับเข้าแล้ว · 已入库");
+        } else {
+          await mutations.issue.mutateAsync({ itemId, qty: n, reason: reason.trim(), so: soRef.trim() });
+          toast.success("✅ บันทึกเบิกออกแล้ว · 已出库");
+        }
+      }
+      setModal(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : tCommon("error"));
+    }
+  }
+
+  async function handleImportCsv(file: File) {
+    try {
+      const rows = parseCsv(await file.text());
+      let count = 0;
+      for (const r of rows) {
+        if (!r.sku && !r.name) continue;
+        await mutations.create.mutateAsync({
+          sku: r.sku || r.name,
+          name: r.name || r.sku,
+          unit: r.unit || "ชิ้น",
+          location: r.location || "",
+        });
+        count += 1;
+      }
+      toast.success(`✅ นำเข้าสำเร็จ ${count} รายการ · 已导入 ${count} 项`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : tCommon("error"));
+    }
+  }
+
   function downloadTemplate() {
     const blob = new Blob([TEMPLATE_CSV], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -50,14 +132,25 @@ export function WarehousePage() {
     <div>
       <PageHead crumb={t("wh.crumb")} title={t("wh.title")} subtitle={t("wh.sub")} />
       <div className="sd-filter-bar">
-        <button type="button" className="btn-primary" onClick={unavailable}>📥 {t("wh.in")}</button>
-        <button type="button" className="btn-secondary" onClick={unavailable}>📤 {t("wh.out")}</button>
-        <button type="button" className="btn-secondary" onClick={unavailable}>➕ {t("wh.add")}</button>
-        <button type="button" className="btn-secondary" onClick={unavailable}>📋 {t("wh.count")}</button>
+        <button type="button" className="btn-primary" onClick={() => openModal("in")}>📥 {t("wh.in")}</button>
+        <button type="button" className="btn-secondary" onClick={() => openModal("out")}>📤 {t("wh.out")}</button>
+        <button type="button" className="btn-secondary" onClick={() => openModal("add")}>➕ {t("wh.add")}</button>
+        <button type="button" className="btn-secondary" onClick={() => setTab("balance")}>📋 {t("wh.count")}</button>
         <button type="button" className="btn-secondary" onClick={unavailable}>📷 {t("wh.scan")}</button>
-        <button type="button" className="btn-secondary btn-wh-mts" onClick={unavailable}>🏭 {t("wh.mts")}</button>
+        <button type="button" className="btn-secondary btn-wh-mts" onClick={() => setTab("report")}>🏭 {t("wh.mts")}</button>
         <button type="button" className="btn-secondary btn-wh-tmpl" onClick={downloadTemplate}><span className="wh-tmpl-icon">⬇️</span> {t("wh.template")}</button>
-        <button type="button" className="btn-secondary btn-wh-import" onClick={unavailable}>⬆️ {t("wh.import")}</button>
+        <button type="button" className="btn-secondary btn-wh-import" onClick={() => importRef.current?.click()}>⬆️ {t("wh.import")}</button>
+        <input
+          ref={importRef}
+          type="file"
+          accept=".csv,text/csv"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void handleImportCsv(f);
+          }}
+        />
         <button
           type="button"
           className="btn-secondary"
@@ -181,6 +274,48 @@ export function WarehousePage() {
           </table>
         </div>
       )}
+
+      <Dialog open={modal !== null} onOpenChange={(open) => !open && setModal(null)}>
+        <DialogContent className="sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>
+              {modal === "add" ? `➕ ${t("wh.add")}` : modal === "in" ? `📥 ${t("wh.in")}` : `📤 ${t("wh.out")}`}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={(e) => void submitModal(e)} className="grid gap-3 pt-2">
+            {modal === "add" ? (
+              <>
+                <Input value={sku} onChange={(e) => setSku(e.target.value)} placeholder="รหัสสินค้า / SKU *" required />
+                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อสินค้า *" required />
+                <Input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="หน่วย (เช่น ชิ้น / แผ่น)" />
+                <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="ตำแหน่งเก็บ / คลัง" />
+              </>
+            ) : (
+              <>
+                <select className={FILTER_SELECT_CLASS} value={itemId} onChange={(e) => setItemId(e.target.value)} required>
+                  <option value="">— เลือกสินค้า · 选择商品 —</option>
+                  {(data?.items ?? []).map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.sku ? `${it.sku} · ` : ""}{it.name} ({it.qty} {it.unit})
+                    </option>
+                  ))}
+                </select>
+                <Input type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} placeholder="จำนวน · 数量" required />
+                <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="เหตุผล / หมายเหตุ · 原因/备注" />
+                <Input value={soRef} onChange={(e) => setSoRef(e.target.value)} placeholder="อ้างอิง SO (ถ้ามี) · 关联SO号" />
+              </>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setModal(null)}>
+                {tCommon("cancel")}
+              </Button>
+              <Button type="submit" disabled={mutations.create.isPending || mutations.receive.isPending || mutations.issue.isPending}>
+                {tCommon("save")}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
