@@ -62,7 +62,13 @@ export function CustomersPage() {
     });
   }, [customers, groupFilter, query]);
 
-  const groupCount = useMemo(() => new Set(rows.map((row) => row.group).filter(Boolean)).size, [rows]);
+  const groupCount = useMemo(
+    () =>
+      !query.trim() && !groupFilter && (groupsQ.data?.length ?? 0) > 0
+        ? groupsQ.data!.length
+        : new Set(rows.map((row) => row.group).filter(Boolean)).size,
+    [groupFilter, groupsQ.data, query, rows],
+  );
   const withContact = rows.filter((row) => Boolean(row.contact || row.contacts.length)).length;
   const needsCapex = rows.filter((row) => row.requiresCapex).length;
   const editing = editingId ? customers.find((row) => row.id === editingId) ?? null : null;
