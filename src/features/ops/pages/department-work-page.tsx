@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { PageHead } from "@/components/common/page-head";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { storeKeys, useStoreDocs } from "@/shared/queries/store.query";
 import { getDepartmentLayout, saveDepartmentLayout, saveDepartmentWork, saveProjectQc } from "@/shared/services/phase2.service";
 
 export function DepartmentWorkPage() {
+  const queryClient = useQueryClient();
+  const workDocsQ = useStoreDocs("departmentWork");
   const [dept, setDept] = useState("design");
   const [layoutJson, setLayoutJson] = useState('{"columns":[],"fields":[]}');
   const [workNote, setWorkNote] = useState("");
@@ -48,8 +52,12 @@ export function DepartmentWorkPage() {
           type="button"
           size="sm"
           onClick={() =>
-            void saveDepartmentWork(dept, `${dept}-live`, { note: workNote, status: "open" })
-              .then(() => toast.success("Work saved"))
+            void saveDepartmentWork(dept, `${dept}-${Date.now()}`, { dept, note: workNote, status: "open" })
+              .then(() => {
+                toast.success("Work saved");
+                setWorkNote("");
+                void queryClient.invalidateQueries({ queryKey: storeKeys.col("departmentWork") });
+              })
               .catch((err) => toast.error(err instanceof Error ? err.message : "Failed"))
           }
         >
@@ -72,6 +80,28 @@ export function DepartmentWorkPage() {
             QC pass
           </Button>
         </div>
+      </section>
+
+      <section className="mt-4 rounded-[12px] border p-3">
+        <div className="mb-2 font-extrabold">Saved department work ({(workDocsQ.data ?? []).length})</div>
+        {(workDocsQ.data ?? []).length === 0 ? (
+          <p className="text-xs text-muted-foreground">No saved department work yet.</p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {(workDocsQ.data ?? []).map((doc) => (
+              <div
+                key={String(doc.id ?? "")}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="font-bold">{String(doc.dept ?? doc.id ?? "")}</span>
+                  <span>{String(doc.note ?? "")}</span>
+                </div>
+                <span className="text-muted-foreground">{String(doc.status ?? "open")}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );
