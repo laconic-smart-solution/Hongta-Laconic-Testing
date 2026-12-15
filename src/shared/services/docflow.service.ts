@@ -59,7 +59,41 @@ function str(value: unknown) {
 }
 
 export async function getDocflow(): Promise<DocflowOverview> {
-  const jobs = await storeList("qrJobs");
+  let jobs = await storeList("qrJobs");
+  if (jobs.length === 0) {
+    const projects = await storeList("projects");
+    jobs = projects
+      .filter((p) => {
+        const stages = (p.stages && typeof p.stages === "object" ? p.stages : {}) as Record<
+          string,
+          Record<string, unknown> | undefined
+        >;
+        return Boolean(p.installDate || p.qtApprovedAt || stages.IV?.docNumber || stages.QT?.docNumber);
+      })
+      .map((p) => {
+        const stages = (p.stages && typeof p.stages === "object" ? p.stages : {}) as Record<
+          string,
+          Record<string, unknown> | undefined
+        >;
+        return {
+          id: p.id,
+          jobId: p.id,
+          yearWeek: p.year,
+          soNumber: stages.SO?.docNumber ?? p.docNumber ?? "",
+          qtNumber: stages.QT?.docNumber ?? p.qtNumber ?? "",
+          rrNumber: p.rrNumber ?? "",
+          brand: p.brand ?? "",
+          installDate: p.installDate ?? "",
+          qtSign1Date: p.qtApprovedAt ?? stages.QT?.date ?? "",
+          ivNumber: stages.IV?.docNumber ?? "",
+          ivSign1Date: stages.IV?.date ?? "",
+          amount: Number(p.priceGross || p.value) || 0,
+          discount: Number(p.priceDiscount) || 0,
+          poNumber: p.poNumber ?? stages.PO?.docNumber ?? "",
+          creditNote: p.creditNote ?? "",
+        };
+      });
+  }
   const calculated = jobs.map((job) => {
     const calc = qrCalc(job);
     const install = str(job.installDate);
