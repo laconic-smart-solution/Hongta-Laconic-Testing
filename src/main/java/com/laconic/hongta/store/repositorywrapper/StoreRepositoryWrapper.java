@@ -16,7 +16,8 @@ public class StoreRepositoryWrapper implements StoreRepository {
 
     private static final String LIST = """
             SELECT DOC_KEY, BODY FROM (
-              SELECT DOC_KEY, BODY, ROW_NUMBER() OVER (ORDER BY DOC_KEY) RN
+              SELECT DOC_KEY, BODY,
+                     ROW_NUMBER() OVER (ORDER BY CASE WHEN :collection = 'activityLog' THEN UPDATED_AT END DESC, DOC_KEY) RN
                 FROM HT_JSON_DOC WHERE COLLECTION_NAME = :collection
             ) WHERE RN BETWEEN :startRow AND :endRow
             """;
