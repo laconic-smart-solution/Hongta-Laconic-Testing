@@ -5,6 +5,7 @@
       "firebase.json",
       ".firebaserc",
       "firestore.rules",
+      "web/**",
       "**/.*",
       "**/node_modules/**",
       "**/README*",

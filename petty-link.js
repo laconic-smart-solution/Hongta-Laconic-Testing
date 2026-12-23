@@ -4,13 +4,17 @@
 //   ลิงก์ขอเบิก (request): ขอใหม่ / ใบของฉัน / แก้แล้วส่งใหม่ / ยกเลิก / เคลียร์
 //   ลิงก์อนุมัติ (approve): ตั้ง PIN → อนุมัติ / ตีกลับ (PIN ตรวจที่เซิร์ฟเวอร์ หน้านี้ไม่เก็บ PIN ไว้ที่ไหนเลย)
 //   ⚠️ ข้อความทุกตัวผ่าน esc() ก่อนลง HTML · 所有文字先转义
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js";
-import { firebaseConfig } from "./firebase-config.js?v=5282";
-
-const fbApp = initializeApp(firebaseConfig);
-const fns = getFunctions(fbApp, "asia-southeast1");
-const pettyLinkFn = httpsCallable(fns, "pettyLink", { timeout: 180000 });
+const API_BASE = (typeof localStorage !== "undefined" && localStorage.getItem("hongta_api")) || "http://127.0.0.1:8088";
+async function pettyLinkFn(payload) {
+  const res = await fetch(API_BASE + "/api/v1/petty-link", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload || {})
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.success === false) throw new Error(body.message || "petty link failed");
+  return { data: body.data };
+}
 
 let TOKEN = "";
 try { TOKEN = decodeURIComponent(String(location.hash || "").replace(/^#/, "")).trim(); } catch (e) { TOKEN = ""; }
