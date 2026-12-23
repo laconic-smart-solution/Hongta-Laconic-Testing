@@ -16,4 +16,12 @@ Monorepo: Spring Boot API at the root, React frontend in `web/`.
 ## Build
 
 `build.bat` builds both: `target/hongta-api-0.1.0.jar` and `web/dist/`.
-Tests are skipped there; run them with `mvnw.cmd test`.
+Tests are skipped there. `mvnw.cmd test` runs the API tests, including those that need the Oracle database.
+
+## Contributing
+
+1. Once per computer: `node tools/setup.mjs` turns on the Git hooks.
+2. Before committing: `node tools/verify.mjs` runs the checks for what you changed.
+3. Every change goes through a pull request into `dev`.
+
+The full rules, for people and AI agents, are in [AGENTS.md](AGENTS.md). Guide for non-developers (Thai and Chinese): [docs/AI-GUIDE.md](docs/AI-GUIDE.md).
