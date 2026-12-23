@@ -10,6 +10,7 @@ The UI talks to the Spring API at the repo root (`/api/v1/...` on port **8088**)
 yarn install
 yarn dev
 yarn typecheck
+yarn test
 yarn build
 ```
 

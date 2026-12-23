@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import vm from "node:vm";
 
-const FILES = ["app.js", "firebase-config.js", "shared/utils.js", "shared/constants.js", "shared/xlsx.js", "shared/exports-basic.js", "shared/prints.js", "shared/ui.js", "shared/text.js", "shared/render-cards.js", "shared/form-helpers.js"];
+const FILES = ["app.js", "shared/utils.js", "shared/constants.js", "shared/xlsx.js", "shared/exports-basic.js", "shared/prints.js", "shared/ui.js", "shared/text.js", "shared/render-cards.js", "shared/form-helpers.js"];
 let bad = 0;
 for (const f of FILES) {
   const src = fs.readFileSync(new URL("./" + f, import.meta.url), "utf8");
